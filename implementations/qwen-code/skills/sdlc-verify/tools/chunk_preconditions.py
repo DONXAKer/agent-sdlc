@@ -131,9 +131,13 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     planned = set(files_to_touch(plan))
     if not plan_approved(plan):
         raise ValueError('Проверь поле «Одобрение» до prepare')
-    deferred = re.search(r"Уходит следующим chunk.ам:\*\*[^\n]*claim-\d+", plan, re.I)
-    if len(planned) > CHUNK_FILES and not deferred and not size_explained(plan):
-        raise ValueError('Раздели план или укажи: почему этот chunk больше ориентира')
+    # Отнесение пунктов приёмки следующему chunk'у не уменьшает этот: фактический
+    # размер измеряется по сохранённому патчу на Verify (flow-verdict → «размер chunk-N
+    # в ориентире или объяснён»). Освобождать от правила ссылкой на deferred здесь —
+    # значит иметь два разных условия у одного правила и ловить превышение постфактум.
+    if len(planned) > CHUNK_FILES and not size_explained(plan):
+        raise ValueError('Раздели план или укажи: почему этот chunk больше ориентира '
+                         '(«Уходит следующим chunk\'ам» размера не уменьшает)')
     targets = artifact_targets(root, d)
     if not planned:
         raise ValueError('План не содержит files_to_touch; предусловия не доказаны')

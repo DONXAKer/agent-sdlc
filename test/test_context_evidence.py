@@ -41,6 +41,27 @@ class ContextEvidenceTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_prepare_deferred_claims_do_not_waive_chunk_size(self):
+        """Перенос пунктов в следующий chunk не уменьшает этот (урок lesson-1 A3 #117).
+
+        Раньше prepare пропускал превышение по наличию строки «Уходит следующим
+        chunk'ам … claim-N», тогда как flow-verdict на Verify мерил фактический
+        патч и падал. Одно правило не может иметь два разных условия.
+        """
+        self.snapshot()
+        plan = self.plan.read_text(encoding='utf-8')
+        expanded = plan + ''.join(f'| file-{i}.py | [new] создать |\n' for i in range(8))
+        deferred = expanded + "- **Уходит следующим chunk'ам:** claim-1, chunk 2\n"
+        self.plan.write_text(deferred, encoding='utf-8')
+        result = self.prepare()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertFalse(chunk_preconditions.receipt_path(self.d, 1).exists())
+        self.assertIn('размера не уменьшает', result.stdout + result.stderr)
+        self.plan.write_text(deferred + '\nПочему этот chunk больше ориентира: общий контракт.\n',
+                             encoding='utf-8')
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_prepare_reports_conflicting_operations_for_missing_path(self):
         self.snapshot()
         plan = self.plan.read_text(encoding='utf-8') + '| future.py | [new] создать |\n'

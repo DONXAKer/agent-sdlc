@@ -1613,5 +1613,39 @@ class GateEnvironmentAndInputTests(unittest.TestCase):
             self.assertIn('повторившихся на ≥2 витках: 0', self.metrics_output(root))
 
 
+class CompactAcceptanceInputTests(unittest.TestCase):
+    """#135: компактная входная форма описана каноном, нормализация — работа раннера, форма артефакта не меняется."""
+
+    def test_canon_describes_both_input_forms_and_runner_normalization(self):
+        text = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.assertIn('`ID | Проверка и критерий`', text)
+        self.assertIn('Нормализация формы входа — работа раннера, не оператора', text)
+        self.assertIn('повтор текста ячейки в двух полях готовой приёмкой не считается', text)
+        self.assertIn('Форма артефакта `intent.md` остаётся трёхколоночной', text)
+
+    def test_profile_keeps_mechanical_transfer_and_intent_obligation(self):
+        text = (ROOT / 'profiles' / 'preparation-v2.md').read_text(encoding='utf-8')
+        self.assertIn('компактную `ID | Проверка и критерий`', text)
+        self.assertIn('без перефразирования', text)
+        self.assertIn('теги в начале той же ячейки', text)
+        self.assertIn('готовой приёмкой не считается', text)
+
+    def test_intent_artifact_form_stays_three_column(self):
+        text = (ROOT / 'templates' / 'intent.template.md').read_text(encoding='utf-8')
+        self.assertIn('| id | Пункт | Как проверить (процедура + критерий) |', text)
+        self.assertNotIn('| id | Проверка и критерий |', text)
+
+    def test_rule_reaches_every_implementation_copy(self):
+        impls = sorted(p.name for p in (ROOT / 'implementations').iterdir() if (p / 'skills').is_dir())
+        self.assertEqual(len(impls), 6)
+        for impl in impls:
+            copies = list((ROOT / 'implementations' / impl).rglob('references/SDLC.md'))
+            self.assertTrue(copies, impl)
+            for copy in copies:
+                with self.subTest(impl=impl, copy=str(copy)):
+                    self.assertIn('повтор текста ячейки в двух полях готовой приёмкой не считается',
+                                  copy.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

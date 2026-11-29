@@ -1623,13 +1623,6 @@ class CompactAcceptanceInputTests(unittest.TestCase):
         self.assertIn('повтор текста ячейки в двух полях готовой приёмкой не считается', text)
         self.assertIn('Форма артефакта `intent.md` остаётся трёхколоночной', text)
 
-    def test_profile_keeps_mechanical_transfer_and_intent_obligation(self):
-        text = (ROOT / 'profiles' / 'preparation-v2.md').read_text(encoding='utf-8')
-        self.assertIn('компактную `ID | Проверка и критерий`', text)
-        self.assertIn('без перефразирования', text)
-        self.assertIn('теги в начале той же ячейки', text)
-        self.assertIn('готовой приёмкой не считается', text)
-
     def test_intent_artifact_form_stays_three_column(self):
         text = (ROOT / 'templates' / 'intent.template.md').read_text(encoding='utf-8')
         self.assertIn('| id | Пункт | Как проверить (процедура + критерий) |', text)

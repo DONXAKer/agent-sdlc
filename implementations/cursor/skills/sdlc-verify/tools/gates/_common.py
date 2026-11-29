@@ -7,7 +7,10 @@
        "missing_tool": null | "<что отсутствует в среде>"}
   - статус считается по АРТЕФАКТУ прогона, не по коду возврата чужой команды; отказ инструмента
     среды — "skip" с "missing_tool", никогда "pass";
-  - код возврата: 0 — pass, 1 — fail, 3 — skip (исполнить нечем), 2 — неверный вызов.
+  - код возврата: 0 — pass, 1 — fail, 3 — skip (исполнить нечем), 2 — неверный вызов;
+  - отсутствующий или пустой обязательный вход (патч попытки, виток, её артефакт) — неверный
+    вызов (код 2) с явным сообщением и ожидаемым путём, никогда `pass`: сбой вызова не
+    доказательство отсутствия нарушений.
 """
 
 import json
@@ -21,6 +24,42 @@ from sdlc_common import (  # noqa: E402,F401  — реэкспорт для ге
 )
 
 EXIT = {"pass": 0, "fail": 1, "skip": 3}
+
+
+def read_required(path: Path, gate: str, what: str):
+    """Обязательный вход гейта. Отсутствие или пустота — ошибка использования (код 2), не pass.
+
+    Возвращает текст входа либо None; вызывающий гейт при None обязан вернуть 2.
+    «Вход есть и нарушений нет» и «входа нет» — разные исходы: сбой вызова (неверная
+    переменная окружения, опечатка в пути, ещё не записанный патч) не зелёный гейт.
+    """
+    if not path.is_file():
+        print(f"❌ {gate}: {what} не найден — {path}")
+        print(f"Ошибка использования: ожидается существующий непустой {what} по пути {path}; "
+              "отсутствующий вход не подтверждает отсутствие нарушений")
+        return None
+    text = read(path, "")
+    if not text.strip():
+        print(f"❌ {gate}: {what} пуст — {path}")
+        print(f"Ошибка использования: пустой {what} не подтверждает отсутствие нарушений; "
+              f"ожидается непустой вход по пути {path}")
+        return None
+    return text
+
+
+def require_cycle(root: Path, slug: str, gate: str, artifact: str):
+    """Виток и её обязательный артефакт должны существовать: иначе это ошибка вызова, не pass."""
+    cycle = root / ARTIFACTS_DIR / slug
+    if not cycle.is_dir():
+        print(f"❌ {gate}: виток «{slug}» не найден — {cycle}")
+        print(f"Ошибка использования: ожидается каталог витка {cycle}")
+        return None
+    path = cycle / artifact
+    if not path.is_file():
+        print(f"❌ {gate}: {artifact} витка «{slug}» не найден — {path}")
+        print(f"Ошибка использования: ожидается существующий {artifact} по пути {path}")
+        return None
+    return path
 
 
 def emit(gate: str, status: str, evidence, detail: str, missing_tool=None) -> int:

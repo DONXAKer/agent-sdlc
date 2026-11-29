@@ -380,11 +380,30 @@ def do_metrics(root: Path) -> int:
     over = [r for r in rows if str(r["budget"]).isdigit() and r["attempts"] > int(r["budget"])]
     print(f"Превысили бюджет попыток: {len(over)}/{len(rows)}"
           f" ({', '.join(r['slug'] for r in over) or 'нет'})")
+    # Реестр уроков ретроспектив переживает смену handoff: класс + slug витка из таблицы A3.
+    retro_classes = {}
+    retros = root / "retros"
+    if retros.is_dir():
+        for path in sorted(retros.glob("*.md")):
+            text = read(path) or ""
+            section = next((s for s in md_sections(text) if s.startswith("Текущее состояние")), "")
+            for line in section.splitlines():
+                cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                if len(cells) < 5 or not re.fullmatch(r"lesson-\d+", cells[0]):
+                    continue
+                slug, raw = cells[1], cells[2]
+                name, diagnostic = defect_class_name(raw, catalog)
+                if diagnostic:
+                    diagnostics.append(f"retros/{path.name}: {diagnostic}")
+                if name is not None and slug and "‹" not in slug and slug != "н/п":
+                    retro_classes.setdefault(name, set()).add(slug)
     seen = {}
     for r in rows:
         for c in r["classes"]:
-            seen.setdefault(c, []).append(r["slug"])
-    repeated = {c: v for c, v in seen.items() if len(v) > 1}
+            seen.setdefault(c, set()).add(r["slug"])
+    for c, slugs in retro_classes.items():
+        seen.setdefault(c, set()).update(slugs)
+    repeated = {c: sorted(v) for c, v in seen.items() if len(v) > 1}
     print(f"Классов дефектов с полем «Класс»: {len(seen)} · "
           f"повторившихся на ≥2 витках: {len(repeated)}")
     for c, v in sorted(repeated.items()):
@@ -579,6 +598,14 @@ def defect_record_errors(d, handoff):
         required.update(re.findall(r'^- \*\*Проскочивший дефект:\*\*\s*(\S+)', read(report) or '', re.M))
     blocks = re.split(r'(?=^- \*\*Имя:\*\*)', handoff or '', flags=re.M)[1:]
     errors, covered = list(history_errors), set()
+    # Запись вне блока невидима для разбора полей: «записей нет» и «запись есть, но нечитаема» — разные исходы.
+    compact = len(re.findall(r'\*\*Класс:\*\*', handoff or ''))
+    parsed = sum(len(re.findall(r'\*\*Класс:\*\*', block)) for block in blocks)
+    if compact > parsed:
+        errors.append('Запись о дефекте вне блока «- **Имя:**» не разобрана: '
+                      'вынеси поля отдельными строками блока (Имя, Класс, Повтор, Что проскочило, '
+                      'Какой гейт должен был поймать и почему не поймал, Действие, Кто утвердил, '
+                      'Где реализовано, Чем закреплено)')
     fields = ('Имя', 'Класс', 'Повтор', 'Что проскочило',
               'Какой гейт должен был поймать и почему не поймал', 'Действие', 'Кто утвердил',
               'Где реализовано', 'Чем закреплено')

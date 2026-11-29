@@ -22,7 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import ARTIFACTS_DIR, emit, files_to_touch, patch_files, read, sha256  # noqa: E402
+from _common import (ARTIFACTS_DIR, emit, files_to_touch, patch_files, read,  # noqa: E402
+                     read_required, require_cycle, sha256)
 import snapshot_base
 
 
@@ -31,7 +32,14 @@ def main() -> int:
         print(__doc__)
         return 2
     mode, root, slug, patch_path = sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])
-    plan = read(root / ARTIFACTS_DIR / slug / "plan.md", "")
+    gate = "Scope: файлы вне плана" if mode == "outside" else "Scope: пути плана без правок"
+    plan_path = require_cycle(root, slug, gate, "plan.md")
+    if plan_path is None:
+        return 2
+    patch_text = read_required(patch_path, gate, "патч попытки")
+    if patch_text is None:
+        return 2
+    plan = read(plan_path, "")
     try:
         snapshot_mode = snapshot_base.kind_of(plan) == 'snapshot'
         evidence = {}
@@ -47,12 +55,16 @@ def main() -> int:
         return emit('Scope: файлы вне плана' if mode == 'outside' else 'Scope: пути плана без правок',
                     'fail', [str(error)], 'База scope не подтверждена')
     planned = files_to_touch(plan)
+    directories = [p for p in planned if p.endswith("/")]
+    if directories:
+        return emit(gate, "fail", directories,
+                    "files_to_touch называет каталоги — назови точные пути файлов: одно правило не читается двумя способами (SDLC.md → форма plan)")
     from sdlc_common import artifact_targets, artifact_observed
     try:
         targets = artifact_targets(root, root / ARTIFACTS_DIR / slug)
     except ValueError as error:
         return emit('Scope: файлы вне плана', 'fail', [str(error)], 'Цели .sdlc не подтверждены')
-    touched = [f["path"] for f in patch_files(read(patch_path, ""))
+    touched = [f["path"] for f in patch_files(patch_text)
                if not f["path"].startswith(ARTIFACTS_DIR + "/") or artifact_observed(f["path"], targets, root / ARTIFACTS_DIR / slug)]
     if mode == "outside":
         gate = "Scope: файлы вне плана"

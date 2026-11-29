@@ -379,6 +379,46 @@ def gate_configuration_errors(text: str, root=None, slug=None):
     return errors
 
 
+def gate_prerequisites(text: str):
+    """{гейт: [предпосылки]} из секции «Предпосылки среды» и ошибки конфигурации.
+
+    Секция необязательна: без неё гейт проверяется только по исполнимости команды.
+    Предпосылки — среда сверх исполнителя (демон контейнеров, версия JDK, git-bash, ASCII-путь);
+    неизвестное имя — ошибка конфигурации, а не молчаливое «повезло».
+    """
+    known = {row[0] for row in gate_rows(text or "")}
+    allowed = CONSTANTS["gate_prerequisites"]
+    mapping, errors = {}, []
+    active = False
+    for line in (text or "").splitlines():
+        if line.strip() == "## Предпосылки среды":
+            active = True
+            continue
+        if active and line.startswith("## "):
+            break
+        if not active or not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 2 or cells[0] in ("Гейт", "") or set(cells[0]) <= {"-", ":"}:
+            continue
+        gate, raw = cells
+        if "‹" in gate or "‹" in raw:
+            errors.append(f"Предпосылки гейта «{gate}» не заполнены")
+            continue
+        if gate not in known:
+            errors.append(f"Предпосылки объявлены для гейта «{gate}», которого нет в наборе")
+            continue
+        if raw in ("н/п", "нет", ""):
+            continue
+        names = [n.strip() for n in raw.split(",") if n.strip()]
+        for name in names:
+            if name not in allowed:
+                errors.append(f"Неизвестная предпосылка «{name}» гейта «{gate}»; "
+                              f"допустимо: {', '.join(allowed)}")
+        mapping[gate] = names
+    return mapping, errors
+
+
 def enabled_gates(gates_text: str, stage=None):
     """[(имя, этап, чем)] включённых строк; stage — фильтр по колонке «Где отчитывается»."""
     return [(n, st, how) for n, on, st, how in gate_rows(gates_text)

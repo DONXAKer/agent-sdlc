@@ -29,7 +29,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import emit, is_test_or_config_path, is_test_path, patch_files, patch_hunks, read  # noqa: E402
+from _common import (emit, is_test_or_config_path, is_test_path, patch_files,  # noqa: E402
+                     patch_hunks, read, read_required)
 
 GATE = "Анти-обход тест-гейта"
 
@@ -139,7 +140,9 @@ def main() -> int:
     allow_loss = args.allow_net_loss
     extra_test = lambda path: any(fnmatch.fnmatchcase(path.replace('\\', '/'), pattern) for pattern in args.test_path)
     test_path = lambda path: is_test_path(path) or extra_test(path)
-    patch = read(Path(args.patch), "")
+    patch = read_required(Path(args.patch), GATE, "патч попытки")
+    if patch is None:
+        return 2
     evidence = []
     hunks = patch_hunks(patch)
     lua_declarations, uncertain = lua_patch_declarations(patch)

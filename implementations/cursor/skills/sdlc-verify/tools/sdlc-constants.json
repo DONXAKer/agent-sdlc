@@ -5,6 +5,7 @@
   "not_applicable": "н/п",
   "claim_id_pattern": "claim-[0-9]+",
   "scenario_id_pattern": "sc-[0-9]+",
+  "gate_prerequisites": ["docker", "podman", "git-bash", "ascii-path", "jdk-17", "jdk-21"],
   "artifacts_dir": ".sdlc",
   "attempt_default_budget": 3,
   "chunk_size_guideline": {

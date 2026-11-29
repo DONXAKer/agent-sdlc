@@ -1457,5 +1457,161 @@ class BasisContractTests(unittest.TestCase):
         self.assertIn('## Обязательные сценарии', text)
 
 
+class GateEnvironmentAndInputTests(unittest.TestCase):
+    """#132, #133, #134: предпосылки среды, обязательный вход гейта и читаемая запись о дефекте."""
+
+    TOOLS = ROOT / 'implementations' / 'claude-code' / 'skills' / 'sdlc-verify' / 'tools'
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(cls.TOOLS))
+        spec = importlib.util.spec_from_file_location('preflight_132', cls.TOOLS / 'gates-preflight.py')
+        cls.preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.preflight)
+        import sdlc_common
+        cls.common = sdlc_common
+
+    @classmethod
+    def tearDownClass(cls):
+        sys.path.remove(str(cls.TOOLS))
+
+    GATES = ('| Гейт | Вкл | Где отчитывается | Чем реализован |\n'
+             '|---|---|---|---|\n'
+             '| Сборка | да | этап 6 | `true` |\n'
+             '| Тесты | да | этап 6 | `true` |\n'
+             '| Scope: файлы вне плана | да | этап 6 | `true` |\n'
+             '| Анти-обход тест-гейта | да | этап 6 | `true` |\n'
+             '| Ревью независимым агентом | да | этап 6 | `true` |\n')
+
+    def test_prerequisites_parsing_and_unknown_name(self):
+        text = self.GATES + '\n## Предпосылки среды\n\n| Гейт | Предпосылки |\n|---|---|\n| Тесты | docker, jdk-21 |\n'
+        mapping, errors = self.common.gate_prerequisites(text)
+        self.assertEqual(mapping, {'Тесты': ['docker', 'jdk-21']})
+        self.assertEqual(errors, [])
+        unknown = text.replace('docker, jdk-21', 'docker, teleport')
+        _, errors = self.common.gate_prerequisites(unknown)
+        self.assertTrue(any('Неизвестная предпосылка «teleport»' in e for e in errors))
+        stranger = (self.GATES + '\n## Предпосылки среды\n\n| Гейт | Предпосылки |\n|---|---|\n'
+                    '| Чужой гейт | docker |\n')
+        _, errors = self.common.gate_prerequisites(stranger)
+        self.assertTrue(any('которого нет в наборе' in e for e in errors))
+        self.assertEqual(self.common.gate_prerequisites(self.GATES), ({}, []))
+
+    def test_preflight_blocks_on_unmet_prerequisite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'проект-кириллица'
+            (root / '.sdlc').mkdir(parents=True)
+            text = self.GATES + '\n## Предпосылки среды\n\n| Гейт | Предпосылки |\n|---|---|\n| Тесты | ascii-path |\n'
+            (root / '.sdlc' / 'gates.md').write_text(text, encoding='utf-8')
+            rows = self.preflight.preflight(root, 'этап 6')
+            missing = [r for r in rows if r['status'] == 'missing']
+            self.assertTrue(any(r['gate'] == 'Тесты' and r['token'] == 'ascii-path' for r in missing))
+            ascii_root = Path(tmp) / 'ascii-project'
+            (ascii_root / '.sdlc').mkdir(parents=True)
+            (ascii_root / '.sdlc' / 'gates.md').write_text(text, encoding='utf-8')
+            rows = self.preflight.preflight(ascii_root, 'этап 6')
+            self.assertFalse([r for r in rows if r['status'] == 'missing'])
+
+    def test_preflight_without_section_keeps_behaviour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.sdlc').mkdir()
+            (root / '.sdlc' / 'gates.md').write_text(self.GATES, encoding='utf-8')
+            rows = self.preflight.preflight(root, 'этап 6')
+            self.assertEqual(len(rows), 5)
+            self.assertTrue(all(r['status'] == 'ok' for r in rows))
+
+    def run_gate(self, script, *args):
+        return subprocess.run([sys.executable, str(self.TOOLS / 'gates' / script), *map(str, args)],
+                              capture_output=True, text=True, encoding='utf-8')
+
+    def test_missing_or_empty_patch_is_usage_error_not_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cycle = root / '.sdlc' / 'cycle-a'
+            cycle.mkdir(parents=True)
+            (cycle / 'plan.md').write_text('## files_to_touch\n\n| Путь | Что делаем |\n|---|---|\n| src/a.py | правка |\n', encoding='utf-8')
+            (cycle / 'intent.md').write_text('| claim-1 | поведение | процедура |\n', encoding='utf-8')
+            absent = root / '.sdlc' / 'net-takogo-fayla.patch'
+            empty = root / 'empty.patch'
+            empty.write_text('', encoding='utf-8')
+            for script, args in (('scope.py', ('outside', root, 'cycle-a', absent)),
+                                 ('tests_claims.py', (root, 'cycle-a', absent)),
+                                 ('anti_bypass.py', (absent,)),
+                                 ('scope.py', ('outside', root, 'cycle-a', empty)),
+                                 ('tests_claims.py', (root, 'cycle-a', empty)),
+                                 ('anti_bypass.py', (empty,)),
+                                 ('scope.py', ('outside', root, 'net-takogo-vitka', empty)),
+                                 ('tests_claims.py', (root, 'net-takogo-vitka', empty))):
+                with self.subTest(script=script, args=args[-1]):
+                    result = self.run_gate(script, *args)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertNotIn('"status": "pass"', result.stdout)
+                    self.assertIn('Ошибка использования', result.stdout)
+
+    def test_valid_patch_still_reaches_pass_and_directory_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cycle = root / '.sdlc' / 'cycle-a'
+            cycle.mkdir(parents=True)
+            plan = '## files_to_touch\n\n| Путь | Что делаем |\n|---|---|\n| src/a.py | правка |\n'
+            (cycle / 'plan.md').write_text(plan, encoding='utf-8')
+            (cycle / 'intent.md').write_text('| claim-1 | поведение | процедура |\n', encoding='utf-8')
+            patch = root / 'chunk-1-attempt-1-diff.patch'
+            patch.write_text('diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n'
+                             '@@ -1 +1 @@\n-x = 1\n+x = 2\n', encoding='utf-8')
+            for script, args in (('scope.py', ('outside', root, 'cycle-a', patch)),
+                                 ('tests_claims.py', (root, 'cycle-a', patch)),
+                                 ('anti_bypass.py', (patch,))):
+                with self.subTest(script=script):
+                    result = self.run_gate(script, *args)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('"status": "pass"', result.stdout)
+            (cycle / 'plan.md').write_text(plan.replace('| src/a.py |', '| src/gen/ |'), encoding='utf-8')
+            result = self.run_gate('scope.py', 'outside', root, 'cycle-a', patch)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('files_to_touch называет каталоги', result.stdout)
+
+    def test_compact_defect_record_is_reported_as_unreadable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycle = Path(tmp) / '.sdlc' / 'cycle-a'
+            cycle.mkdir(parents=True)
+            compact = ('- **ID:** `cycle-a:chunk-1:1` · **Класс:** неисполнимый гейт · '
+                       '**Обнаружен:** 2026-11-28, этап 6\n')
+            errors = flow.defect_record_errors(cycle, compact)
+            self.assertTrue(any('вне блока' in e for e in errors), errors)
+            clean = flow.defect_record_errors(cycle, '- записей о проскочивших дефектах нет\n')
+            self.assertFalse([e for e in clean if 'вне блока' in e], clean)
+
+    def metrics_output(self, root):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            flow.do_metrics(root)
+        return buffer.getvalue()
+
+    def test_repeats_counted_from_lesson_registry_by_unique_cycles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for slug in ('cycle-a', 'cycle-b'):
+                cycle = root / '.sdlc' / slug
+                cycle.mkdir(parents=True)
+                (cycle / 'intent.md').write_text('| claim-1 | поведение | процедура |\n', encoding='utf-8')
+            retros = root / 'retros'
+            retros.mkdir()
+            table = ('## Текущее состояние\n\n'
+                     '| ID | Виток | Класс дефекта | Наблюдаемый симптом | Свидетельство |\n'
+                     '|---|---|---|---|---|\n')
+            (retros / 'a3.md').write_text(
+                table + '| lesson-1 | cycle-a | неисполнимый гейт | симптом | файл:1 |\n'
+                        '| lesson-2 | cycle-b | неисполнимый гейт | симптом | файл:2 |\n', encoding='utf-8')
+            out = self.metrics_output(root)
+            self.assertIn('повторившихся на ≥2 витках: 1', out)
+            self.assertIn('ПОВТОР «неисполнимый гейт»', out)
+            (retros / 'a3.md').write_text(
+                table + '| lesson-1 | cycle-a | неисполнимый гейт | симптом | файл:1 |\n'
+                        '| lesson-2 | cycle-a | неисполнимый гейт | симптом | файл:2 |\n', encoding='utf-8')
+            self.assertIn('повторившихся на ≥2 витках: 0', self.metrics_output(root))
+
+
 if __name__ == '__main__':
     unittest.main()

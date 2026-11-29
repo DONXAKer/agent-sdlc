@@ -27,7 +27,9 @@ CLAUDE.md перечисляет сквозные инварианты («одн
  14. обязательные сценарии составного claim: формы в шаблонах intent/plan/verification-report/handoff,
      правила в каноне, скиллах всех реализаций и профилях, заполненный пример;
  15. источник basis — JSON-маркер, удалённая таблица не возвращается в форму; подъём машинночитаемого
-     контракта согласуется с реализацией до публикации.
+     контракта согласуется с реализацией до публикации;
+ 16. предпосылки среды гейта объявляются в наборе и проверяются предрейсом; отсутствующий вход гейта —
+     ошибка использования; реестр уроков несёт slug витка; files_to_touch называет точные пути файлов.
 
 Запуск: python tools/check-consistency.py   (код возврата 1 при расхождении)
 """
@@ -236,6 +238,7 @@ CONSUMERS = {
     "not_applicable": lambda: '"not_applicable"' in py_text,
     "claim_id_pattern": lambda: '"claim_id_pattern"' in py_text,
     "scenario_id_pattern": lambda: bool(re.search(C["scenario_id_pattern"], templates_text)) and "`sc-N`" in sdlc,
+    "gate_prerequisites": lambda: "gate_prerequisites" in py_text and all(name in py_text for name in C["gate_prerequisites"]),
     "artifacts_dir": lambda: '"artifacts_dir"' in py_text,
     "attempt_default_budget": lambda: '"attempt_default_budget"' in py_text,
     "chunk_size_guideline": lambda: '"chunk_size_guideline"' in py_text,
@@ -417,6 +420,18 @@ if "затирать требования при пустом результат
     fail("profiles/preparation-v2.md", "нет запрета затирать требования при пустом basis")
 if "машинночитаемый контракт" not in sdlc.casefold() or "контракт сначала согласовывается с реализацией" not in sdlc.casefold():
     fail("SDLC.md", "нет правила согласования машинночитаемого контракта до публикации подъёма формы")
+
+# --- 16. Предпосылки среды, обязательный вход гейта и форма записи о дефекте --------------------
+if "## Предпосылки среды" not in read("templates/gates.template.md"):
+    fail("templates/gates.template.md", "нет секции «Предпосылки среды»")
+if "| ID | Виток | Класс дефекта |" not in read("templates/retro-a3.template.md"):
+    fail("templates/retro-a3.template.md", "реестр уроков не несёт slug витка для метрики повторов")
+for rel, phrase in (("SDLC.md", "Объявляй их в секции «Предпосылки среды»"),
+                    ("SDLC.md", "Источник метрики повторов — реестр уроков ретроспектив"),
+                    ("SDLC.md", "каталог вместо файла запрещён"),
+                    ("implementation-contract.md", "Отсутствующий или пустой обязательный вход")):
+    if phrase not in read(rel):
+        fail(rel, f"правило «{phrase}» не найдено")
 
 # --- Итог --------------------------------------------------------------------------------------
 if failures:

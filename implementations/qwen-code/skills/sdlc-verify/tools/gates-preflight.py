@@ -10,7 +10,9 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
   - первое слово исполнимо: в PATH, либо путь от корня проекта (`./gradlew`, `make -C test`);
   - для интерпретаторов (`python`, `python3`, `node`, `bash`, `sh`) — что скрипт-аргумент
     существует: от корня проекта, абсолютно, либо через `~` (эталоны методологии живут в
-    `~/.claude/skills/sdlc-verify/tools/`).
+    `~/.claude/skills/sdlc-verify/tools/`);
+  - объявленные в секции «Предпосылки среды» предпосылки гейта — по факту ОС и окружения
+    (демон контейнеров, версия JDK, git-bash, ASCII-путь), без запуска команды гейта.
 Ничего не запускает.
 
   python gates-preflight.py <корень проекта> [--stage "этап 6"] [--json]
@@ -21,15 +23,82 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
 
 import argparse
 import json
+import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sdlc_common import ARTIFACTS_DIR, command_of, command_tokens, defect_class_catalog, enabled_gates, gate_configuration_errors, read  # noqa: E402
+from sdlc_common import (ARTIFACTS_DIR, command_of, command_tokens, defect_class_catalog,  # noqa: E402
+                         enabled_gates, gate_configuration_errors, gate_prerequisites, read)
 
 INTERPRETERS = {"python", "python3", "py", "node", "bash", "sh"}
 BUILTINS = {"true", "false", "echo", "cd", "export", "set", "test"}
+
+
+def _docker(root: Path):
+    if shutil.which("docker") is None:
+        return False, "исполнитель «docker» не найден в PATH"
+    endpoint = r"\\.\pipe\docker_engine" if os.name == "nt" else "/var/run/docker.sock"
+    if not Path(endpoint).exists():
+        return False, f"демон контейнеров недоступен: нет {endpoint}"
+    return True, ""
+
+
+def _podman(root: Path):
+    if shutil.which("podman") is None:
+        return False, "исполнитель «podman» не найден в PATH"
+    endpoints = ([r"\\.\pipe\podman-machine"] if os.name == "nt" else
+                 ["/run/podman/podman.sock",
+                  str(Path(os.environ.get("XDG_RUNTIME_DIR", "")) / "podman" / "podman.sock")])
+    if not any(Path(e).exists() for e in endpoints if e):
+        return False, "сокет podman не найден: демон/машина не поднята"
+    return True, ""
+
+
+def _git_bash(root: Path):
+    if os.name == "nt":
+        for candidate in (Path(r"C:\Program Files\Git\bin\bash.exe"),
+                          Path(r"C:\Program Files (x86)\Git\bin\bash.exe")):
+            if candidate.exists():
+                return True, ""
+        return False, r"git-bash не найден: нет C:\Program Files\Git\bin\bash.exe"
+    if shutil.which("bash") is None:
+        return False, "«bash» не найден в PATH"
+    return True, ""
+
+
+def _ascii_path(root: Path):
+    if not str(root).isascii():
+        return False, f"путь проекта содержит не-ASCII символы: {root}"
+    return True, ""
+
+
+def _jdk(version: str):
+    def check(root: Path):
+        candidates = []
+        home = os.environ.get("JAVA_HOME")
+        if home:
+            candidates.append(Path(home))
+        java = shutil.which("java")
+        if java:
+            candidates.append(Path(java).resolve().parent.parent)
+        for candidate in candidates:
+            release = candidate / "release"
+            if release.is_file():
+                match = re.search(r'JAVA_VERSION="(\d+)', read(release, ""))
+                if match and match.group(1) == version:
+                    return True, ""
+        return False, (f"JDK {version} не подтверждён: JAVA_HOME или каталог «java» "
+                       f'не содержит release с JAVA_VERSION="{version}"')
+    return check
+
+
+PREREQUISITE_CHECKS = {
+    "docker": _docker, "podman": _podman, "git-bash": _git_bash,
+    "ascii-path": _ascii_path, "jdk-17": _jdk("17"), "jdk-21": _jdk("21"),
+}
 
 
 def path_exists(token: str, root: Path) -> bool:
@@ -70,9 +139,19 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
     text = read(gates, "")
     problems = gate_configuration_errors(text, root=root, slug=slug)
     problems.extend(("Классы дефектов проекта", error) for error in defect_class_catalog(text)['errors'])
+    prerequisites, prereq_errors = gate_prerequisites(text)
+    problems.extend(("Предпосылки среды", error) for error in prereq_errors)
     rows = [{"gate": name, "command": None, "status": "invalid-command", "detail": detail}
             for name, detail in problems]
     for name, _, how in enabled_gates(text, stage):
+        for prereq in prerequisites.get(name, []):
+            check = PREREQUISITE_CHECKS.get(prereq)
+            if check is None:
+                continue
+            ok_pr, detail_pr = check(root)
+            if not ok_pr:
+                rows.append({"gate": name, "command": None, "token": prereq, "status": "missing",
+                             "detail": f"предпосылка «{prereq}» не подтверждена: {detail_pr}"})
         cmd = command_of(how)
         if cmd is None:
             if name == "Ревью независимым агентом" and builtin_review:

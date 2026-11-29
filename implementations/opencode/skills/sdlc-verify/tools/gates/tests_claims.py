@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import ARTIFACTS_DIR, claims_in, emit, patch_hunks, read  # noqa: E402
+from _common import (ARTIFACTS_DIR, claims_in, emit, patch_hunks, read,  # noqa: E402
+                     read_required, require_cycle)
 
 GATE = "Сверка тестов с claims"
 DECL = re.compile(r"^\s*(?:async\s+)?def (test_\w+)|@Test\b|\b(?:it|test)\s*\(\s*['\"`]([^'\"`]+)|"
@@ -32,8 +33,14 @@ def main() -> int:
         print(__doc__)
         return 2
     root, slug, patch_path = Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3])
-    intent_claims = claims_in(read(root / ARTIFACTS_DIR / slug / "intent.md", ""))
-    added = [(p, ln, t) for p, ln, s, t in patch_hunks(read(patch_path, "")) if s == "+"]
+    intent_path = require_cycle(root, slug, GATE, "intent.md")
+    if intent_path is None:
+        return 2
+    patch_text = read_required(patch_path, GATE, "патч попытки")
+    if patch_text is None:
+        return 2
+    intent_claims = claims_in(read(intent_path, ""))
+    added = [(p, ln, t) for p, ln, s, t in patch_hunks(patch_text) if s == "+"]
     without, unknown, mapping = [], [], {}
     for i, (path, ln, text) in enumerate(added):
         m = DECL.search(text)

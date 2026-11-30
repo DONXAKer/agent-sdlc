@@ -25,6 +25,7 @@ def tests_file(*bodies):
 
 class BaseCheckTests(unittest.TestCase):
     def test_context_is_passed_to_base_command(self):
+        self.fix_code()
         self.tests_cmd = f'"{PY}" -c "import os; assert os.environ.get(\'TASK\') == \'B-1\'; assert os.environ.get(\'LAYER\') == \'unit\'"'
         (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
             'version': 1, 'commands': [{'command': self.tests_cmd, 'inputs': {
@@ -190,6 +191,17 @@ class BaseCheckTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(TOOL), str(self.root), "B-1", "1", "1", "--tests-cmd"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(proc.returncode, 2)
+
+    def test_missing_and_empty_patches_are_usage_errors(self):
+        path = self.root / ".sdlc/B-1/chunk-1-attempt-1-diff.patch"
+        for empty in (False, True):
+            with self.subTest(empty=empty):
+                if empty:
+                    path.write_bytes(b"")
+                proc = subprocess.run([sys.executable, str(TOOL), str(self.root), "B-1", "1", "1"],
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn(path.name, proc.stdout)
 
 
 if __name__ == "__main__":

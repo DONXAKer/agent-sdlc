@@ -33,6 +33,66 @@ class ParserRegressions(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def test_verify_requires_signed_inapplicability_for_each_skipped_gate(self):
+        slug = 'green'
+        shutil.copytree(ROOT / 'test/flow-verdict-corpus' / slug, self.root, dirs_exist_ok=True)
+        path = self.root / '.sdlc' / slug / 'verification-report-1-attempt-1.md'
+        report = path.read_text(encoding='utf-8').replace('| Тесты | ✅ |', '| Тесты | ⏭ |')
+        table = '| Гейт | Почему бессмыслен для этого diff\'а | Утвердил (человек) |\n|---|---|---|\n'
+        for rows, expected in (('', 1), ('| Сборка | Нет исполняемого кода | Оператор |', 1),
+                               ('| Тесты | Нет исполняемого кода | — |', 1),
+                               ('| Тесты | Нет исполняемого кода | Оператор |', 0)):
+            with self.subTest(rows=rows):
+                path.write_text(report.replace('строк неприменимости нет', table + rows), encoding='utf-8')
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(flow.main(self.root, slug, at='verify'), expected, output.getvalue())
+        body = report.replace('| Тесты | ⏭ |', '| Тесты | ✅ |').replace(
+            '| claim-1 | пример работает | ✅ |', '| claim-1 | пример работает | ⏭ |')
+        path.write_text(body.replace('строк неприменимости нет', table + '| claim-1 | Причина | Оператор |'),
+                        encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(flow.main(self.root, slug, at='verify'), 1, output.getvalue())
+        self.assertIn('⏭ без подписанной неприменимости', output.getvalue())
+
+    def test_early_gate_pass_requires_an_existing_local_artifact(self):
+        report = ('## Гейты\n\n### Гейты ранних этапов\n\n'
+                  '| Вывод claims | 2 | ✅ | [Отчёт](exploration-report.md#результат) |\n')
+        self.assertEqual(flow.early_gate_status(self.root, report, 'Вывод claims', '2'), set())
+        (self.root / 'exploration-report.md').write_text('# Результат\n', encoding='utf-8')
+        self.assertEqual(flow.early_gate_status(self.root, report, 'Вывод claims', '2'), {'✅'})
+        (self.root / 'intent.md').write_text('# Задача\n', encoding='utf-8')
+        wrong_reference = report.replace('exploration-report.md', 'intent.md')
+        self.assertEqual(flow.early_gate_status(
+            self.root, wrong_reference, 'Вывод claims', '2', 'exploration-report.md'), set())
+
+    def test_verify_requires_early_gate_result_and_matching_plan_status(self):
+        slug = 'green'
+        shutil.copytree(ROOT / 'test/flow-verdict-corpus' / slug, self.root, dirs_exist_ok=True)
+        artifacts = self.root / '.sdlc'
+        gates = artifacts / 'gates.md'
+        gates.write_text(gates.read_text(encoding='utf-8').replace(
+            '## Долг', '| Полнота приёмочного листа | да | этап 4 | План |\n\n## Долг'), encoding='utf-8')
+        report = artifacts / slug / 'verification-report-1-attempt-1.md'
+        plan = artifacts / slug / 'plan.md'
+        early = ('### Гейты ранних этапов\n\n| Гейт | Этап | Статус | Где виден |\n'
+                 '|---|---|---|---|\n| Полнота приёмочного листа | 4 | ✅ | plan.md |\n\n')
+        body = report.read_text(encoding='utf-8')
+        for show_report, show_plan, expected in ((False, False, 1), (True, False, 1), (True, True, 0)):
+            with self.subTest(report=show_report, plan=show_plan):
+                if show_report:
+                    report.write_text(body.replace('## 1. Пункты', early + '## 1. Пункты'), encoding='utf-8')
+                if show_plan:
+                    with plan.open('a', encoding='utf-8') as stream:
+                        stream.write('\n## Полнота листа\n\n- **Статус:** ✅ — проверено\n')
+                    parser_receipt(artifacts / slug)
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(flow.main(self.root, slug, at='verify'), expected, output.getvalue())
+
+    def test_preparation_rejects_duplicate_claim_ids(self):
+        intent = '| claim-1 | Первый | Проверка |\n| `claim-1` [edge] | Второй | Проверка |\n'
+        checks = flow.preparation_checks(intent, '| claim-1 | Проверка |', '', small=True)
+        self.assertIn((False, 'claim-ID уникальны', 'повторные ID: claim-1'), checks)
+
     def test_plans_document_required_size_explanation(self):
         templates = [ROOT / 'templates/plan.template.md',
                      *(ROOT / 'implementations').glob('*/skills/*/templates/plan.template.md')]
@@ -276,6 +336,9 @@ class ParserRegressions(unittest.TestCase):
         archived_intent = d / '.chunk-1-intent.md'
         original_intent = archived_intent.read_text(encoding='utf-8')
         archived_intent.write_text(original_intent.replace('[git-result:parents]', '[manual]'), encoding='utf-8')
+        self.assertEqual(check({'claims': [{'id': 'claim-1', 'status': 'manual'}]}), [])
+        archived_intent.write_text(original_intent.replace('claim-1 [git-result:parents]', '`claim-1 [manual]`'),
+                                   encoding='utf-8')
         self.assertEqual(check({'claims': [{'id': 'claim-1', 'status': 'manual'}]}), [])
         self.assertTrue(check({'claims': [{'id': 'claim-1', 'status': 'failed'}]}))
         archived_intent.write_text(original_intent, encoding='utf-8')

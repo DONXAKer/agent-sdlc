@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import ARTIFACTS_DIR, emit, files_to_touch, git_out, read  # noqa: E402
+from _common import ARTIFACTS_DIR, emit, files_to_touch, git_out, read_required, require_cycle  # noqa: E402
 import snapshot_base
 
 GATE = "Scope: нетракованные файлы"
@@ -26,14 +26,20 @@ def main() -> int:
         print(__doc__)
         return 2
     root, slug = Path(sys.argv[1]).resolve(), sys.argv[2]
+    plan_path = require_cycle(root, slug, GATE, "plan.md")
+    if plan_path is None:
+        return 2
+    plan = read_required(plan_path, GATE, "план витка")
+    if plan is None:
+        return 2
     out = git_out(["ls-files", "--others", "--exclude-standard"], root)
     if out is None:
         return emit(GATE, "skip", [], "git недоступен — исполнить нечем", missing_tool="git")
-    planned = set(files_to_touch(read(root / ARTIFACTS_DIR / slug / "plan.md", "")))
+    planned = set(files_to_touch(plan))
     original = {}
     try:
-        if snapshot_base.kind_of(read(root / ARTIFACTS_DIR / slug / 'plan.md', '')) == 'snapshot':
-            _, original = snapshot_base.load(root, root / ARTIFACTS_DIR / slug)
+        if snapshot_base.kind_of(plan) == 'snapshot':
+            _, original = snapshot_base.load(root, plan_path.parent)
     except ValueError as error:
         return emit(GATE, 'fail', [str(error)], 'База нетракованных файлов не подтверждена')
     paths = [p for p in out.splitlines() if p.strip() and not p.startswith(ARTIFACTS_DIR + "/")]

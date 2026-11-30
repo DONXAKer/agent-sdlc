@@ -213,12 +213,67 @@ def plan_more_chunks(plan: str, cur: str) -> bool:
 
 
 def gate_row_in(report: str, gate: str) -> bool:
-    return re.search(rf"^\|\s*{re.escape(gate)}\s*\|", report, flags=re.M) is not None
+    statuses = re.findall(rf'^\|[ \t]*{re.escape(gate)}[ \t]*\|([^|\n]*)\|', report, re.M)
+    return any(row_glyphs(status) & set('✅❌⚠⏭') for status in statuses)
 
 
 def gate_passed(report, gate):
     return any('✅' in row_glyphs(status) for status in
                re.findall(rf'^\|[ \t]*{re.escape(gate)}[ \t]*\|([^|\n]*)\|', report, re.M))
+
+
+def inapplicable_gates(report):
+    section = next((part for part in md_sections(report) if part.splitlines()[:1] == ['Гейты']), '')
+    signed = set()
+    in_table = False
+    for line in section.splitlines():
+        if not line.lstrip().startswith('|'):
+            in_table = False
+            continue
+        cells = [cell.strip().strip('`*_').strip() for cell in line.strip().strip('|').split('|')]
+        if cells == ['Гейт', "Почему бессмыслен для этого diff'а", 'Утвердил (человек)']:
+            in_table = True
+            continue
+        if (in_table and len(cells) == 3 and
+                all(cell and PLACEHOLDER not in cell and not re.fullmatch(r'[-–—:]+|нет|н/п', cell, re.I)
+                    for cell in cells)):
+            signed.add(cells[0])
+    return signed
+
+
+def early_gate_status(d, report, gate, stage, expected_artifact=None):
+    section = next((part for part in md_sections(report) if part.splitlines()[:1] == ['Гейты']), '')
+    table = re.split(r'(?m)^### Гейты ранних этапов[^\S\n]*$', section, maxsplit=1)
+    if len(table) != 2:
+        return set()
+    rows = re.findall(
+        rf'^[ \t]*\|[ \t]*{re.escape(gate)}[ \t]*\|[ \t]*(?:этап[ \t]+)?{stage}[ \t]*\|([^|\n]*)\|([^|\n]*)\|',
+        table[1].split('\n### ', 1)[0], re.M)
+    if len(rows) != 1:
+        return set()
+    status, artifact = rows[0]
+    glyphs = row_glyphs(status) & set('✅❌⚠⏭')
+    if not artifact.strip() or PLACEHOLDER in artifact:
+        return set()
+    if glyphs != {'✅'}:
+        return glyphs
+    link = re.match(r'^\s*\[[^\]]+\]\(([^)]+)\)|^\s*`([^`]+)`|^\s*([^\s]+)', artifact)
+    if link is None:
+        return set()
+    name = next(group for group in link.groups() if group is not None).strip('<>').split('#', 1)[0]
+    if expected_artifact is not None and Path(name) != Path(expected_artifact):
+        return set()
+    try:
+        path = chunk_preconditions.artifact(d, name)
+        return glyphs if path.stat().st_size else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def plan_gate_status(plan, section_name):
+    section = next((part for part in md_sections(plan) if part.splitlines()[:1] == [section_name]), '')
+    status = re.search(r'(?m)^- \*\*Статус:\*\*[ \t]*(.+)$', section)
+    return row_glyphs(status.group(1)) & set('✅❌⚠⏭') if status else set()
 
 
 def row_glyphs(ln: str) -> set:
@@ -705,8 +760,12 @@ def review_report_errors(d, report_path, report):
                                 deferred.add(cid)
                 except (OSError, ValueError, TypeError):
                     deferred = set()
-            manual = {match.group(1) for line in intent.splitlines() if '[manual]' in line
-                      if (match := re.match(r'^\s*\|\s*(claim-\d+)\b', line))}
+            manual = set()
+            for line in intent.splitlines():
+                match = re.match(r'^\s*\|\s*`?(claim-\d+)\b([^|]*)\|([^|]*)\|([^|]*)\|', line)
+                if match and ('[manual]' in match[2] or any(
+                        re.match(r'^\s*`?(?:\[[a-z][a-z0-9-]*\]\s*)*\[manual\]', cell) for cell in match.groups()[2:])):
+                    manual.add(match[1])
             bad_status = sorted(claim.get('id', '?') for claim in claims
                                 if isinstance(claim, dict) and claim.get('id') in expected
                                 and claim.get('status') != 'passed'
@@ -1100,8 +1159,8 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                     f"минимум: «{g}» включён", "строки нет или в ней не «да» / «да — минимум»",
                     "обязательный минимум выключен среди витка — набор не собран")
     if gates and last_report:
-        enabled = [(name, command_of(how)) for name, on, stage, how in gate_rows(gates)
-                   if stage == 'этап 6' and switch_enabled(on)]
+        enabled = [(name, stage[-1], command_of(how)) for name, on, stage, how in gate_rows(gates)
+                   if re.fullmatch(r'этап [1-6]', stage) and switch_enabled(on)]
         n, k = map(int, re.findall(r'\d+', reports[-1].name))
         require_receipts = uses_gate_receipts(d, n)
         header = next((ln for ln in last_report.splitlines() if "Набор гейтов:" in ln), "")
@@ -1120,7 +1179,16 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             g, date, reason = m.group(2).strip(), m.group(1), m.group(4)
             if date >= enabled_rows.get(g, ("", ""))[0]:
                 enabled_rows[g] = (date, reason)
-        for g, command in enabled:
+        early_artifacts = {
+            'Готовность задачи': 'readiness.md',
+            'Заполненность артефактов': 'exploration-report.md',
+            'Независимый вывод claims вторым агентом': 'exploration-report.md',
+            'Полнота приёмочного листа': 'plan.md',
+            'Разбор последствий': 'plan.md',
+            "Бюджет итераций chunk'а": f'chunk-{n}-journal.md',
+            "Граница scope hook'ом": f'chunk-{n}-journal.md',
+        }
+        for g, stage, command in enabled:
             date, reason = enabled_rows.get(g, ("", ""))
             # позже даты набора из отчёта — введён после; та же дата различима только по причине:
             # запись ссылается на ТЕКУЩИЙ виток целым словом (slug-подстрока не считается)
@@ -1128,10 +1196,19 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                 date > report_gates_date
                 or (date == report_gates_date
                     and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", reason)))
-            if late and not gate_row_in(last_report, g):
+            reported = (gate_row_in(last_report, g) if stage == '6'
+                        else early_gate_status(d, last_report, g, stage, early_artifacts.get(g)))
+            if late and not reported:
                 v.ok(f"гейт «{g}» включён после отчёта ({date}) — строка не требуется")
                 continue
-            v.check(gate_row_in(last_report, g), f"строка гейта «{g}» в отчёте", "строки нет",
+            if stage != '6':
+                plan_section = {'Полнота приёмочного листа': 'Полнота листа',
+                                'Разбор последствий': 'Последствия шагов'}.get(g) if stage == '4' else None
+                if not reported or (plan_section and reported != plan_gate_status(plan, plan_section)):
+                    v.fail(f'результат раннего гейта «{g}»', 'нет согласованного статуса раннего гейта',
+                           'запиши статус и артефакт в таблице ранних гейтов и в указанном артефакте')
+                continue
+            v.check(reported, f"строка гейта «{g}» в отчёте", "строки нет",
                     "включённый гейт без строки — сверка отчёта с набором должна быть механической")
             needs_freshness = g == 'Тесты' and (d.parent / 'test-results.json').exists()
             needs_receipt = needs_freshness or (require_receipts and gate_evidence.needs_receipt(g, command))
@@ -1159,22 +1236,24 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                        'согласуй строку гейта с ответом ревьюера этой попытки и причиной отрицательного вердикта')
         m = re.search(r"\*\*passed:\*\*\s*(true|false)", last_report)
         claimed = m.group(1) if m else None
-        rows = [ln for ln in last_report.splitlines() if ln.strip().startswith("|")]
-        bad_rows, skipped_rows = [], []
-        for ln in rows:  # один проход по ячейкам строки на оба набора глифов сразу
-            glyphs = row_glyphs(ln)
-            if glyphs & set("❌⚠"):
-                bad_rows.append(ln)
-            if "⏭" in glyphs:
-                skipped_rows.append(ln)
-        # «строк неприменимости нет» — фраза шаблона для пустой таблицы неприменимости; регистр
-        # и bold-обёртка могут различаться. Сверка регистронезависимая.
-        has_inapplicability = not re.search(r"строк\s+неприменимости\s+нет", last_report, re.I)
-        unexcused_skips = skipped_rows and not has_inapplicability
+        bad_rows, unexcused_skips = [], []
+        signed = inapplicable_gates(last_report) & {name for name, on, _, _ in gate_rows(gates or '')
+                                                   if switch_enabled(on)}
+        for section in md_sections(last_report):
+            gate_section = section.splitlines()[:1] == ['Гейты']
+            for row in section.splitlines():
+                if not row.strip().startswith('|'):
+                    continue
+                glyphs = row_glyphs(row)
+                if glyphs & set("❌⚠"):
+                    bad_rows.append(row)
+                name = row.strip().split('|')[1].strip().strip('`*_').strip()
+                if "⏭" in glyphs and not (gate_section and name in signed):
+                    unexcused_skips.append(row)
         v.check(not (claimed == "true" and (bad_rows or unexcused_skips)),
                 "passed согласован со статусами таблиц",
                 f"passed=true при {len(bad_rows)} строк(е) ❌/⚠"
-                + (f" и {len(skipped_rows)} строк(е) ⏭ без подписанной неприменимости"
+                + (f" и {len(unexcused_skips)} строк(е) ⏭ без подписанной неприменимости"
                    if unexcused_skips else ""),
                 "главное правило вердикта (SDLC.md → этап 6, таблица) не проверялось "
                 "механически — passed=true могло стоять рядом с непройденным гейтом или пунктом")

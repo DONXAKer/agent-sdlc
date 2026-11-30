@@ -204,6 +204,22 @@ class IntentSectionsTests(unittest.TestCase):
         rc, res = self.check()
         self.assertEqual((rc, res["illegal"]), (1, ["Приёмочный лист"]))
 
+    def test_closed_question_cannot_be_rewritten_while_closing_another(self):
+        closed = "- [x] **[блокирующий]** TTL? → 24 часа"
+        pending = "- [ ] **[неблокирующий]** Повторять?"
+        text = INTENT.replace("- нет открытых вопросов", closed + "\n" + pending)
+        self.write(text)
+        self.assertEqual(run(SECTIONS, "--snapshot", self.root, "T-1").returncode, 0)
+        for separator in ("→", "—"):
+            self.write(text.replace(pending, pending.replace("[ ]", "[x]") + f" {separator} нет"))
+            self.assertEqual(self.check()[0], 0)
+        for replacement in ("", pending.replace("[ ]", "[x]"), pending.replace("Повторять?", "Повторить?")):
+            with self.subTest(replacement=replacement):
+                self.write(text.replace(pending, replacement))
+                self.assertEqual(self.check()[1]["illegal"], ["Открытые вопросы"])
+        self.write(text.replace("24 часа", "48 часов"))
+        self.assertEqual(self.check()[1]["illegal"], ["Открытые вопросы"])
+
     def test_added_claim_row_is_legal_edit_three(self):
         # человек дописал пункт по находке гейта этапа 4 — старые строки не тронуты
         self.write(INTENT.replace("| claim-2 [edge] | Пустой ключ отвергается | тест |",

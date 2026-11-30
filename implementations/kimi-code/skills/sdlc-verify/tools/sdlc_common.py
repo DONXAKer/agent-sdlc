@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import threading
+from collections import Counter
 from contextlib import contextmanager
 import sys
 from pathlib import Path
@@ -178,7 +179,9 @@ def profile_gate_errors(intent, gates):
 
 def preparation_checks(intent, plan, readiness, small=False):
     """Один контракт формы и mapping для раннего и итогового этапов."""
-    rows = [line for line in (intent or '').splitlines() if re.match(r'^\|\s*claim-\d+\b[^|]*\|', line)]
+    claim_rows = [(match.group(1), line) for line in (intent or '').splitlines()
+                  if (match := re.match(r'^\s*\|\s*`?(claim-\d+)\b[^|]*\|', line))]
+    rows = [line for _, line in claim_rows]
     cells = [[cell.strip() for cell in row.split('|')] for row in rows]
     ci, cp = claims_in(intent), claims_in(plan)
     checks = [
@@ -190,6 +193,10 @@ def preparation_checks(intent, plan, readiness, small=False):
         (set().union(*(claims_in(row.split("|")[1]) for row in rows)) == ci if rows else False,
          'все claim-ID заданы строками таблицы', 'claim-ID вне канонической таблицы'),
     ]
+    counts = Counter(cid for cid, _ in claim_rows)
+    duplicates = sorted(cid for cid, count in counts.items() if count > 1)
+    if duplicates:
+        checks.append((False, 'claim-ID уникальны', 'повторные ID: ' + ', '.join(duplicates)))
     if '**Профиль задачи:**' in (intent or '') or '**Маршрут:** пилотный' in (intent or '').splitlines():
         checks.append((bool(task_profile(intent)), 'профиль задачи распознан',
                        'укажи один профиль задачи на отдельной строке'))
@@ -843,8 +850,8 @@ def patch_files(patch: str):
     return files
 
 
-def patch_hunks(patch: str):
-    """[(путь, номер строки в новой/старой версии, '+'|'-', текст)] по всем hunk'ам."""
+def patch_hunks(patch: str, *, include_context=False):
+    """Верни строки изменений. При include_context добавь строки контекста с номерами новой версии."""
     out, path, new_ln, old_ln, in_header = [], None, 0, 0, False
     for ln in (patch or "").splitlines():
         m = DIFF_GIT.match(ln)
@@ -872,6 +879,8 @@ def patch_hunks(patch: str):
             out.append((path, old_ln, "-", ln[1:]))
             old_ln += 1
         elif not ln.startswith("\\"):
+            if include_context and ln.startswith(" "):
+                out.append((path, new_ln, " ", ln[1:]))
             new_ln += 1
             old_ln += 1
     return out

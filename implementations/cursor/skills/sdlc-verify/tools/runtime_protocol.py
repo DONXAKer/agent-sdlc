@@ -155,7 +155,9 @@ def compare(before, after):
             raise ValueError('Протокол или квитанции сеансов изменились после finish')
         specifications.append(saved['spec'])
     a, b = specifications
-    changed = [key for key in ('claim_id', 'material_conditions', 'inputs', 'procedure', 'readiness_state', 'expected', 'initial_state') if a[key] != b[key]]
+    comparable_fields = ('claim_id', 'material_conditions', 'inputs', 'procedure', 'readiness_state',
+                         'expected', 'initial_state', 'preparation', 'restoration', 'restart_required')
+    changed = [key for key in comparable_fields if a[key] != b[key]]
     for key in a['environment'].keys() | b['environment'].keys():
         if a['environment'].get(key) != b['environment'].get(key):
             if key not in a['nonmaterial_reasons'] or key not in b['nonmaterial_reasons']:

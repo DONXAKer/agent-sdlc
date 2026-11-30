@@ -34,7 +34,7 @@ CLI для скиллов (эти вызовы hook не блокирует — 
 
 Подключение — `.claude/settings.json` ПРОЕКТА (не глобально: hook — отдельный процесс на каждый
 вызов инструмента, платить за него всем проектам незачем):
-  {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+  {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob",
      "hooks": [{"type": "command", "command": "python ~/.claude/hooks/sdlc-guard.py"}]}]}}
 """
 

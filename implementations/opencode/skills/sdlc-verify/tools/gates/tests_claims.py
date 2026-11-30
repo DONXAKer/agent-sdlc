@@ -29,7 +29,11 @@ SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?
 
 
 JAVA_ANNOTATION = re.compile(r"^\s*@\w")
-JUNIT_TEST = re.compile(r"^\s*@Test\b")
+JUNIT_TEST = re.compile(
+    r"^\s*@(?:(?:org\.junit\.(?:jupiter\.api\.)?)?Test"
+    r"|(?:org\.junit\.jupiter\.api\.)?(?:RepeatedTest|TestFactory|TestTemplate)"
+    r"|(?:org\.junit\.jupiter\.params\.)?ParameterizedTest)(?![\w$.])"
+)
 JAVA_ANNOTATION_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|[()]')
 
 
@@ -95,13 +99,17 @@ def main() -> int:
     if patch_text is None:
         return 2
     intent_claims = claims_in(read(intent_path, ""))
-    added = [(p, ln, t) for p, ln, s, t in patch_hunks(patch_text) if s == "+"]
+    new_lines = [(p, ln, t, s) for p, ln, s, t in patch_hunks(patch_text, include_context=True) if s != "-"]
+    java_lines = [(p, ln, t) for p, ln, t, _ in new_lines if p.endswith(".java")]
+    java_positions = {(p, ln): index for index, (p, ln, _) in enumerate(java_lines)}
+    added = [(p, ln, t) for p, ln, t, s in new_lines if s == "+"]
     without, unknown, mapping = [], [], {}
     for i, (path, ln, text) in enumerate(added):
+        junit = path.endswith(".java") and JUNIT_TEST.match(text)
         m = DECL.search(text)
-        if not m:
+        if not (m or junit):
             continue
-        name = next((g for g in m.groups() if g), None)
+        name = next((g for g in m.groups() if g), None) if m else None
         # окно: до двух добавленных строк выше (не дальше предыдущей декларации) …
         window = [text]
         for p, _, t in reversed(added[max(0, i - 2):i]):
@@ -110,8 +118,8 @@ def main() -> int:
             window.append(t)
         # … и, для аннотации без имени (@Test, #[test], [Fact]), до трёх строк ниже — до сигнатуры:
         # там живут @Tag("claim-N")/@DisplayName и само имя метода
-        if path.endswith(".java") and JUNIT_TEST.match(text):
-            name, window = junit_declaration(added, i)
+        if junit:
+            name, window = junit_declaration(java_lines, java_positions[path, ln])
         elif ANNOTATION_ONLY.match(text):
             for p, _, t in added[i + 1:i + 4]:
                 if p != path or ANNOTATION_ONLY.match(t):

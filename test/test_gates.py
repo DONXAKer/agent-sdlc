@@ -315,6 +315,15 @@ class SecretsTests(Base):
 
 
 class UntrackedTests(Base):
+    def test_untracked_requires_nonempty_plan(self):
+        (self.d / 'plan.md').write_text('', encoding='utf-8')
+        for slug in ('S-1', 'missing'):
+            with self.subTest(slug=slug):
+                result = subprocess.run([sys.executable, str(GATES / 'untracked.py'), str(self.root), slug],
+                                        capture_output=True, text=True, encoding='utf-8', errors='replace')
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(slug, result.stdout)
+
     def test_untracked_outside_plan(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         (self.root / ".gitignore").write_text("*.log\n", encoding="utf-8")
@@ -402,6 +411,34 @@ class TestsClaimsTests(Base):
         self.assertIn('"claim-2": ["before", "after"]', out)
         self.assertEqual(len(res["evidence"]), 1)
         self.assertIn("unlabeled", res["evidence"][0])
+
+    def test_qualified_and_parameterized_junit_tests_require_claims(self):
+        p = self.write_patch({"src/test/java/XTest.java": ([], [
+            "@org.junit.jupiter.api.Test", "void ordinary() {}",
+            "@ParameterizedTest", "void parameterized() {}",
+            "@org.junit.jupiter.params.ParameterizedTest", "void test_claim_1() {}",
+        ])})
+        rc, result, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, result["status"]), (1, "fail"), out)
+        self.assertEqual(len(result["evidence"]), 2)
+        self.assertIn("ordinary", result["evidence"][0])
+        self.assertIn("parameterized", result["evidence"][1])
+        self.assertIn('"claim-1": ["test_claim_1"]', out)
+
+    def test_junit_other_annotations_and_unchanged_method_context(self):
+        p = self.write_patch({"src/test/java/XTest.java": ([], [
+            "@RepeatedTest(3)", "void repeated() {}",
+            "@org.junit.jupiter.api.TestFactory", "void factory() {}",
+            "@TestTemplate", "void template() {}",
+        ])})
+        rc, result, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, result["status"], len(result["evidence"])), (1, "fail", 3), out)
+        p.write_text("diff --git a/XTest.java b/XTest.java\n--- a/XTest.java\n+++ b/XTest.java\n"
+                     "@@ -1,3 +1,4 @@\n @RepeatedTest(3)\n void existing() {}\n+@Test\n void test_claim_1() {}\n",
+                     encoding='utf-8')
+        rc, result, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, result["status"]), (0, "pass"), out)
+        self.assertIn('"claim-1": ["test_claim_1"]', out)
 
 
 if __name__ == "__main__":

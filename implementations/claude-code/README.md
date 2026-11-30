@@ -27,7 +27,7 @@
 инструмента, глобально платить за это всем проектам незачем:
 
 ```json
-{"hooks": {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+{"hooks": {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob",
   "hooks": [{"type": "command", "command": "python ~/.claude/hooks/sdlc-guard.py"}]}]}}
 ```
 

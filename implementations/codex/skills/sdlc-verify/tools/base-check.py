@@ -78,6 +78,15 @@ def main() -> int:
         return 2
     root, slug, n, k = Path(a.root).resolve(), a.slug, a.n, a.k
     d = root / ARTIFACTS_DIR / slug
+    patch_path = d / f"chunk-{n}-attempt-{k}-diff.patch"
+    try:
+        patch_bytes = patch_path.read_bytes()
+    except OSError:
+        patch_bytes = b''
+    if not patch_bytes.strip():
+        print(f"Ошибка использования: ожидается доступный непустой патч попытки по пути {patch_path}")
+        return 2
+    patch_text = patch_bytes.decode("utf-8", errors="surrogateescape")
     base = require_base_sha(read(d / "plan.md", ""))
     try:
         selected_base, snapshot = snapshot_base.load(root, d)
@@ -88,15 +97,11 @@ def main() -> int:
     except ValueError as error:
         return emit(GATE, 'fail', [str(error)], 'Не удалось подтвердить базу попытки')
     tests_cmd = a.tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
-    patch_path = d / f"chunk-{n}-attempt-{k}-diff.patch"
-    if not patch_path.exists():
-        return emit(GATE, "skip", [], f"нет {patch_path.name} — проверять нечего")
-    patch_text = patch_path.read_bytes().decode("utf-8", errors="surrogateescape")
     try:
         context = gate_context(root, d, tests_cmd, n, k, a.layer)
     except ValueError as error:
         return emit(GATE, 'fail', [str(error)], 'Входы команды не подтверждены')
-    if snapshot is not None and evidence.get('diff_sha256') != hashlib.sha256(patch_path.read_bytes()).hexdigest():
+    if snapshot is not None and evidence.get('diff_sha256') != hashlib.sha256(patch_bytes).hexdigest():
         return emit(GATE, 'fail', [], 'Патч изменён после записи evidence')
     tests_patch = test_only_patch(patch_text)
     if shutil.which("git") is None:

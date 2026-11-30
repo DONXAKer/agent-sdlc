@@ -1,6 +1,7 @@
 """Посевы для hooks/sdlc-guard.py и tools/review-validate.py."""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,13 @@ class GuardTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_published_matchers_include_claims_reader_tools(self):
+        for path in (GUARD, GUARD.parent.parent / 'README.md'):
+            with self.subTest(path=path):
+                matcher = re.search(r'"matcher": "([^"]+)"', path.read_text(encoding='utf-8'))
+                self.assertIsNotNone(matcher)
+                self.assertTrue({'Read', 'Grep', 'Glob'} <= set(matcher.group(1).split('|')))
 
     def test_no_markers_allows_everything(self):
         self.assertEqual(hook(self.root, "Write", {"file_path": str(self.root / "x.py")}), "allow")

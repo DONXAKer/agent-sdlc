@@ -22,12 +22,15 @@ import hashlib
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sdlc_common import ARTIFACTS_DIR, CLAIM_RE  # noqa: E402
+from sdlc_common import ARTIFACTS_DIR, CLAIM_RE, PLACEHOLDER  # noqa: E402
 
-ALWAYS_ALLOWED = {"Что придётся тронуть", "Открытые вопросы"}
+ALWAYS_ALLOWED = {"Что придётся тронуть"}
+QUESTIONS_SECTION = "Открытые вопросы"
+QUESTION_ITEM = re.compile(r"(?m)^[ \t]*[-*+][ \t]+\[([ xX])\][ \t]+")
 CLAIMS_SECTION = "Приёмочный лист"
 APPROVAL_RE = re.compile(r"уточнен[оа]\s+с\s+одобрения\s+\S+", re.I)
 # строка листа и в обратных кавычках (`claim-3 [edge]`) — так её пишут шаблон и раннер
@@ -51,6 +54,25 @@ def snapshot_of(bodies: dict):
     for k, v in bodies.items():
         entry = {"hash": hashlib.sha256(v.encode("utf-8")).hexdigest(),
                  "approvals": len(APPROVAL_RE.findall(v))}
+        if k == QUESTIONS_SECTION:
+            items = list(QUESTION_ITEM.finditer(v))
+            entry.update(open_questions=[], closed_questions=[], answered_questions=[])
+            ends = [following.start() for following in items[1:]] + [len(v)]
+            for item, end in zip(items, ends):
+                body = v[item.end():end].rstrip()
+                digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+                if item.group(1) == " ":
+                    entry["open_questions"].append(digest)
+                else:
+                    entry["closed_questions"].append(digest)
+                    prefixes = [body[:separator.start()].rstrip()
+                                for separator in re.finditer(r"→|\s+[—–]\s+", body)
+                                if (answer := body[separator.end():].strip()) and PLACEHOLDER not in answer]
+                    entry["answered_questions"].append({
+                        "questions": [hashlib.sha256(prefix.encode("utf-8")).hexdigest()
+                                      for prefix in reversed(prefixes)],
+                        "closed": digest,
+                    })
         if k == CLAIMS_SECTION:
             entry["claim_rows"] = {m.group(1): hashlib.sha256(m.group(0).encode("utf-8")).hexdigest()
                                    for m in CLAIM_ROW.finditer(v)}
@@ -58,6 +80,24 @@ def snapshot_of(bodies: dict):
             entry["other"] = hashlib.sha256(rest.encode("utf-8")).hexdigest()
         snap[k] = entry
     return snap
+
+
+def questions_preserved(old, new):
+    closed = Counter(old["closed_questions"])
+    new_closed = Counter(new.get("closed_questions", []))
+    if closed - new_closed:
+        return False
+    missing = Counter(old["open_questions"]) - Counter(new.get("open_questions", []))
+    newly_closed = new_closed - closed
+    for answer in new.get("answered_questions", []):
+        digest = answer["closed"]
+        if newly_closed[digest]:
+            newly_closed[digest] -= 1
+            for question in answer["questions"]:
+                if missing[question] > 0:
+                    missing[question] -= 1
+                    break
+    return not any(missing.values())
 
 
 def main() -> int:
@@ -86,6 +126,9 @@ def main() -> int:
             allowed.append(k)
             continue
         o, n = old.get(k) or {}, now.get(k) or {}
+        if k == QUESTIONS_SECTION and "open_questions" in o and questions_preserved(o, n):
+            allowed.append(k)
+            continue
         if k == CLAIMS_SECTION and o.get("claim_rows") is not None:
             old_rows, new_rows = o["claim_rows"], n.get("claim_rows", {})
             only_added = (all(new_rows.get(cid) == h for cid, h in old_rows.items())

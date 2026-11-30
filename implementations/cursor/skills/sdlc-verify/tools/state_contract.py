@@ -23,6 +23,7 @@ if not SCHEMA_DIR.is_dir():
 STATE_VERSION = "agent-sdlc/state/v1"
 REVIEW_VERSION = "agent-sdlc/verify-review/v1"
 CLAIM_RE = re.compile(r"claim-[1-9][0-9]*$")
+LEGACY_REPORT_RE = re.compile(r"verification-report-(\d+)-attempt-(\d+)\.md")
 SHA_RE = re.compile(r"[a-f0-9]{64}$")
 
 
@@ -365,23 +366,38 @@ def sha256(path):
 def legacy_claims(intent):
     claims = []
     for line in intent.splitlines():
-        cells = [cell.strip() for cell in line.split("|")]
-        if len(cells) < 4 or not CLAIM_RE.fullmatch(cells[1].split()[0] if cells[1] else ""):
+        if not line.lstrip().startswith("|"):
             continue
-        claims.append({"id": cells[1].split()[0], "text": cells[2], "verification": cells[3]})
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < 4:
+            continue
+        identity = re.match(r"(claim-[1-9][0-9]*)(?![\w-])", cells[1].strip("`"))
+        if not identity:
+            continue
+        claim = {"id": identity.group(1), "text": cells[2], "verification": cells[3]}
+        tags = re.findall(r"\[([a-z][a-z0-9-]*)\]", cells[1])
+        for cell in cells[2:4]:
+            prefix = re.match(r"(?:\[(?:manual|edge)\][ \t]*)+", cell)
+            if prefix:
+                tags.extend(re.findall(r"\[(manual|edge)\]", prefix[0]))
+        if tags:
+            claim["tags"] = list(dict.fromkeys(tags))
+        claims.append(claim)
     return claims
 
 
 def import_legacy(root, slug):
     directory = root / ".sdlc" / slug
     intent_path = directory / "intent.md"
-    report_paths = sorted(directory.glob("verification-report-*-attempt-*.md"))
-    if not intent_path.exists() or not report_paths:
+    reports = [(tuple(map(int, match.groups())), path)
+               for path in directory.glob("verification-report-*-attempt-*.md")
+               if path.is_file() and (match := LEGACY_REPORT_RE.fullmatch(path.name))]
+    if not intent_path.exists() or not reports:
         raise ValueError("legacy import требует intent.md и хотя бы один verification-report")
     claims = legacy_claims(intent_path.read_text(encoding="utf-8"))
     if not claims:
         raise ValueError("legacy import не нашёл claim-N в intent.md")
-    report_path = report_paths[-1]
+    _, report_path = max(reports, key=lambda report: (report[0], report[1].name))
     review_claims = [{
         "id": claim["id"], "status": "uncertain",
         "evidence": [{"path": "artifact:" + report_path.name, "anchor": claim["id"]}],

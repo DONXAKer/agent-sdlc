@@ -167,6 +167,18 @@ class RuntimeTests(unittest.TestCase):
                 observed = json.loads((session / 'diagnostics/sample.json').read_bytes())
                 self.assertEqual(observed['value'], 6 if batch else 7)
 
+    def test_compare_rejects_changes_to_restart_and_setup(self):
+        before, after = self.d / 'before', self.d / 'after'
+        first, second = self.spec('before', restart=True), self.spec('after')
+        second['preparation'] = ['Открыть другой документ']
+        second['restoration'] = ['Закрыть документ']
+        for directory, spec, count in ((before, first, 2), (after, second, 1)):
+            runtime_protocol.declare(directory, spec)
+            runtime_protocol.finish(directory, self.observations(spec, [self.helper() for _ in range(count)]))
+        compared = runtime_protocol.compare(before, after)
+        self.assertFalse(compared['comparable'])
+        self.assertEqual(set(compared['differences']), {'restart_required', 'preparation', 'restoration'})
+
     def test_mode_changes_source_digest(self):
         with patch.object(snapshot_base, 'project_files', return_value={'app.py': (b'answer=1', 0o644)}):
             first = runtime_session.tree_digest(runtime_session.source_tree(self.root))

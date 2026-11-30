@@ -111,14 +111,26 @@ class StateContractTests(unittest.TestCase):
             run = root / ".sdlc" / "SCHED-101"
             run.mkdir(parents=True)
             (run / "intent.md").write_text(
-                "| id | Пункт | Как проверить |\n|---|---|---|\n| claim-1 | Каскад | test_cancel |\n",
+                "| id | Пункт | Как проверить |\n|---|---|---|\n| `claim-1` [manual] [edge] | Каскад | Наблюдение |\n",
                 encoding="utf-8")
-            (run / "verification-report-1-attempt-1.md").write_text("# old\n", encoding="utf-8")
+            for chunk, attempt in ((9, 10), (10, 9), (10, 10)):
+                (run / f"verification-report-{chunk}-attempt-{attempt}.md").write_text("# Отчёт\n", encoding="utf-8")
             state = state_contract.import_legacy(root, "SCHED-101")
         self.assertEqual([], state_contract.validate_state(state))
+
         self.assertFalse(state["verification"]["passed"])
         self.assertEqual("escalate", state["verification"]["action"])
         self.assertIn("legacy_verdict_not_trusted", state["migration"]["unresolved"])
+        self.assertEqual(state["claims"][0]["tags"], ["manual", "edge"])
+        self.assertTrue(state["migration"]["artifacts"][1].startswith("verification-report-10-attempt-10.md:"))
+        result = state["verification"]["review"]["claims"][0]
+        self.assertEqual(result["evidence"][0]["path"], "artifact:verification-report-10-attempt-10.md")
+        result["status"] = "manual"
+        self.assertEqual([], state_contract.validate_state(state))
+
+    def test_legacy_literal_in_procedure_is_not_a_manual_tag(self):
+        claims = state_contract.legacy_claims('| claim-1 | Вывести метку | Проверить вывод "[manual]" |')
+        self.assertNotIn("tags", claims[0])
 
 
 if __name__ == "__main__":

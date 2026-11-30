@@ -272,6 +272,12 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(record["tests_changed_tree"])
         self.assertNotEqual(record["pre_test_diff_sha256"], record["diff_sha256"])
         verified = self.run_tool("verify", str(self.root), "T-1", "1", "1")
+        self.assertEqual(verified.returncode, 1, verified.stdout + verified.stderr)
+        self.assertFalse(json.loads(verified.stdout)["tests_match_patch"])
+        retry = self.run_tool("write", str(self.root), "T-1", "1", "2", "--tests-cmd",
+                              "printf 'report\\n' > generated.json")
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        verified = self.run_tool("verify", str(self.root), "T-1", "1", "2")
         self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
 
     def test_resume_accepts_test_side_effect_after_interruption(self):
@@ -280,7 +286,7 @@ class EvidenceTests(unittest.TestCase):
         command = "printf 'report\\n' > generated.json"
 
         def interrupted(*args, **kwargs):
-            (self.root / 'generated.json').write_text('report\n', encoding='utf-8')
+            (self.root / 'generated.json').write_bytes(b'report\n')
             raise KeyboardInterrupt
 
         with mock_patch.object(module, 'run_shell', side_effect=interrupted):

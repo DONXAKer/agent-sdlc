@@ -98,6 +98,24 @@ class CommonTests(unittest.TestCase):
         self.assertIsNone(self.c.missing_tool("FileNotFoundError: No such file or directory: 'data.csv'", "pytest -q"))
         self.assertTrue(self.c.missing_tool("", "x", rc=127))
 
+    def test_missing_tool_prefers_shell_diagnostic_over_earlier_output(self):
+        for diagnostic, code in (
+            ("bash: line 1: second_tool: command not found", 127),
+            ("'second_tool' is not recognized as an internal or external command,", 9009),
+            ("'second_tool' is not recognized as an internal or external command,", 1),
+            ('"second_tool" не является внутренней или внешней', 9009),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertEqual(
+                    self.c.missing_tool(f"initial output\n{diagnostic}\n", "first_tool && second_tool", code),
+                    diagnostic,
+                )
+
+    def test_missing_tool_with_unknown_output_falls_back_to_exit_code(self):
+        self.assertEqual(self.c.missing_tool("initial output", "first_tool && second_tool", 127),
+                         "код возврата 127")
+        self.assertIsNone(self.c.missing_tool("value is not recognized", "first_tool && second_tool", 1))
+
 
 class ScopeTests(Base):
     def test_git_mode_accepts_custom_patch_filename(self):
@@ -368,6 +386,20 @@ class TestsClaimsTests(Base):
         self.assertEqual((rc, res["status"]), (1, "fail"), out)
         for claim in range(1, 5):
             self.assertIn(f'"claim-{claim}": ["before", "after"]', out)
+        self.assertEqual(len(res["evidence"]), 1)
+        self.assertIn("unlabeled", res["evidence"][0])
+
+    def test_junit_reads_blank_lines_and_multiline_annotations(self):
+        p = self.write_patch({"src/test/java/XTest.java": ([], [
+            "@Test", "", "void test_claim_1() {}",
+            "@Tag(", '    "claim-2")', "", "@Test", "void before() {}",
+            "@Test", "@Tag(", '    "claim-2")', "", "void after() {}",
+            "@Test", "", "void unlabeled() {}",
+        ])})
+        rc, res, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, res["status"]), (1, "fail"), out)
+        self.assertIn('"claim-1": ["test_claim_1"]', out)
+        self.assertIn('"claim-2": ["before", "after"]', out)
         self.assertEqual(len(res["evidence"]), 1)
         self.assertIn("unlabeled", res["evidence"][0])
 

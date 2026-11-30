@@ -92,6 +92,39 @@ class ContextEvidenceTests(unittest.TestCase):
                 self.assertEqual(rec['preconditions']['errors'], [])
                 self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1, rec['preconditions']['receipt_sha256']), [])
 
+    def test_write_rejects_stale_prepare_before_running_tests(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        plan = self.plan.read_text(encoding='utf-8')
+        self.plan.write_text(plan + '\nchanged\n', encoding='utf-8')
+        marker = self.root / 'test-ran'
+        command = 'echo ran > test-ran'
+        before = {path.name: path.read_bytes() for path in self.d.iterdir() if path.is_file()}
+
+        result = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1, '--tests-cmd', command)
+
+        self.assertFalse(marker.exists())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('База или план изменились после квитанции', result.stdout + result.stderr)
+        after = {path.name: path.read_bytes() for path in self.d.iterdir()
+                 if path.is_file() and path.name != '.chunk-1-attempt-1.lock'}
+        self.assertEqual(after, before)
+
+        self.plan.write_text(plan, encoding='utf-8')
+        self.write(extra=('--tests-cmd', command))
+        self.assertTrue(marker.exists())
+        evidence = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        self.assertEqual(evidence['preconditions']['errors'], [])
+
+    def test_write_records_prepare_drift_during_tests(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+
+        self.write(extra=('--tests-cmd', 'echo changed >> .sdlc/T-1/plan.md'))
+
+        evidence = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        self.assertIn('База или план изменились после квитанции', evidence['preconditions']['errors'])
+
     def test_scope_snapshot_uses_chunk_patch_and_verifies_its_evidence(self):
         self.snapshot()
         self.assertEqual(self.prepare().returncode, 0)
@@ -144,6 +177,11 @@ class ContextEvidenceTests(unittest.TestCase):
         result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
         self.assertEqual(result.returncode, 1)
         self.assertIn('unexpected.json', result.stdout)
+        verified = self.tool('attempt-evidence.py', 'verify', self.root, 'T-1', '1', '1')
+        self.assertEqual(verified.returncode, 1, verified.stdout + verified.stderr)
+        result = json.loads(verified.stdout)
+        self.assertTrue(result['diff_matches_tree'])
+        self.assertFalse(result['tests_match_patch'])
 
     def test_late_prepare_rejects_changed_paths_and_preserves_deviation(self):
         self.snapshot()

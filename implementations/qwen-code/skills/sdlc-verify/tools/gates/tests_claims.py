@@ -30,6 +30,11 @@ SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?
 
 JAVA_ANNOTATION = re.compile(r"^\s*@\w")
 JUNIT_TEST = re.compile(r"^\s*@Test\b")
+JAVA_ANNOTATION_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|[()]')
+
+
+def annotation_balance(text):
+    return sum({"(": 1, ")": -1}.get(token, 0) for token in JAVA_ANNOTATION_TOKEN.findall(text))
 
 
 def junit_declaration(added, index):
@@ -37,22 +42,44 @@ def junit_declaration(added, index):
     window = [text]
     name = None
     for direction in (-1, 1):
+        balance = annotation_balance(text) if direction == 1 else 0
+        pending = []
         cursor = index + direction
         while 0 <= cursor < len(added):
             other_path, other_line, other_text = added[cursor]
             if other_path != path or other_line != line + cursor - index or JUNIT_TEST.match(other_text):
                 break
-            if not JAVA_ANNOTATION.match(other_text):
-                if direction == 1:
-                    signature = SIGNATURE.search(other_text)
-                    if signature:
-                        name = signature.group(1)
-                        window.append(other_text)
-                elif other_text.lstrip().startswith("//"):
+            cursor += direction
+            if not other_text.strip():
+                continue
+            annotation = JAVA_ANNOTATION.match(other_text)
+            delta = annotation_balance(other_text)
+            if direction == 1:
+                if annotation or balance > 0:
+                    window.append(other_text)
+                    balance += delta
+                    continue
+                signature = SIGNATURE.search(other_text)
+                if signature:
+                    name = signature.group(1)
                     window.append(other_text)
                 break
-            window.append(other_text)
-            cursor += direction
+            if annotation:
+                if balance + delta == 0:
+                    window.extend([other_text, *pending])
+                    pending.clear()
+                    balance = 0
+                    continue
+                break
+            if balance < 0 or delta < 0:
+                if balance + delta >= 0:
+                    break
+                pending.append(other_text)
+                balance += delta
+                continue
+            if other_text.lstrip().startswith("//"):
+                window.append(other_text)
+            break
     return name, window
 
 

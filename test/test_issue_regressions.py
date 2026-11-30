@@ -57,6 +57,17 @@ class ParserRegressions(unittest.TestCase):
         first_report = Path('verification-report-1-attempt-1.md')
         self.assertTrue(flow.multi_chunk_context(self.root, '', [first_report]))
 
+    def test_verify_rejects_success_for_patch_changed_by_tests(self):
+        slug = 'snapshot-valid'
+        shutil.copytree(ROOT / 'test/flow-verdict-corpus' / slug, self.root, dirs_exist_ok=True)
+        path = self.root / '.sdlc' / slug / 'chunk-1-attempt-1-evidence.json'
+        evidence = json.loads(path.read_text(encoding='utf-8'))
+        evidence['tests_changed_tree'] = True
+        path.write_text(json.dumps(evidence), encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(flow.main(self.root, slug, at='verify'), 1)
+        self.assertIn('команда тестов изменила дерево', output.getvalue())
+
     def test_metrics_ignore_absence_and_count_distinct_cycles(self):
         def metrics(classes):
             for n, value in enumerate(classes):
@@ -98,6 +109,8 @@ class ParserRegressions(unittest.TestCase):
         duplicate = report + '| claim-1 | Дубликат | ✅ | проверка | н/п |\n'
         self.assertEqual(flow.acceptance_claim_errors(duplicate, expected), ['повторные ID: claim-1'])
         self.assertTrue(flow.claims_for_chunk(plan, 4)[1])
+        self.assertEqual(flow.claims_for_chunk(plan, 1, {'claim-1', 'claim-2', 'claim-3', 'claim-4', 'claim-5'}),
+                         (expected, ['план не назначает ID: claim-5']))
 
     def test_verify_allows_chunk_with_no_claims_until_later_chunk(self):
         closes = "\u0437\u0430\u043a\u0440\u044b\u0432\u0430\u0435\u0442"
@@ -209,6 +222,10 @@ class ParserRegressions(unittest.TestCase):
             older + latest.replace('| claim-2 |', '| claim-1 |'), intent + '| claim-4 | D |\n', True))
         self.assertTrue(flow.handoff_claim_status_errors(
             older + latest.replace('| claim-3 |', ''), intent + '| claim-4 | D |\n', True))
+        for version, expected in ((4, []), (5, ['handoff не содержит полной таблицы claims'])):
+            with self.subTest(version=version):
+                document = f'<!-- sdlc-template: handoff v{version} -->\n' + older.split('|')[0]
+                self.assertEqual(flow.handoff_claim_status_errors(document, intent, True), expected)
 
     def test_review_invariants_are_nonblocking_but_real_categories_block(self):
         d = self.root / '.sdlc/review-regression'
@@ -256,6 +273,12 @@ class ParserRegressions(unittest.TestCase):
         report = report.split('**passed:** true')[0]
         (d / 'git-operation.json').unlink()
         self.assertTrue(check({'claims': [{'id': 'claim-1', 'status': 'uncertain'}]}))
+        archived_intent = d / '.chunk-1-intent.md'
+        original_intent = archived_intent.read_text(encoding='utf-8')
+        archived_intent.write_text(original_intent.replace('[git-result:parents]', '[manual]'), encoding='utf-8')
+        self.assertEqual(check({'claims': [{'id': 'claim-1', 'status': 'manual'}]}), [])
+        self.assertTrue(check({'claims': [{'id': 'claim-1', 'status': 'failed'}]}))
+        archived_intent.write_text(original_intent, encoding='utf-8')
 
         for summary in ('Инвариант не выполняется', 'Нарушений нет', 'No violations found',
                         'Failure handling preserves the invariant',

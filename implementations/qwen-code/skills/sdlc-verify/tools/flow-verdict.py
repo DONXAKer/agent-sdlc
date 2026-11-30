@@ -30,7 +30,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     MANDATORY_GATES as MANDATORY_FALLBACK, PLACEHOLDER, attempt_nums as _attempt_nums, claims_in as _claims_in,
     plan_approved, approval_line, size_explained, gate_configuration_errors, patch_files, DIFF_GIT, unquote_git_path, preparation_checks,
     readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
-    enabled as switch_enabled, gate_rows, dictionary_value, command_of,
+    enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
 )
 import snapshot_base
 import chunk_preconditions
@@ -333,8 +333,16 @@ def claims_for_chunk(plan, chunk, all_claims=None):
     expected.update(claim for claim, target in deferred.items() if target == chunk)
     if not steps and all_claims is not None:
         expected.update(set(all_claims) - {claim for claim, target in deferred.items() if target > chunk})
-    unknown = sorted(expected - set(all_claims)) if all_claims is not None else []
-    errors = ['план назначает неизвестные ID: ' + ', '.join(unknown)] if unknown else []
+    errors = []
+    if all_claims is not None:
+        all_claims = set(all_claims)
+        assigned = direct | deferred.keys()
+        unknown = sorted(assigned - all_claims)
+        if unknown:
+            errors.append('план назначает неизвестные ID: ' + ', '.join(unknown))
+        missing = sorted(all_claims - assigned) if steps else []
+        if missing:
+            errors.append('план не назначает ID: ' + ', '.join(missing))
     return expected, errors
 
 
@@ -377,6 +385,8 @@ def handoff_claim_status_errors(handoff, intent, required):
     if not required:
         return []
     text = handoff or ''
+    if re.search(r'(?m)^<!-- sdlc-template: handoff v4 -->$', text):
+        return []
     cycles = list(re.finditer(r'(?m)^## Виток\b', text))
     if cycles:
         text = text[cycles[-1].start():]
@@ -695,9 +705,12 @@ def review_report_errors(d, report_path, report):
                                 deferred.add(cid)
                 except (OSError, ValueError, TypeError):
                     deferred = set()
+            manual = {match.group(1) for line in intent.splitlines() if '[manual]' in line
+                      if (match := re.match(r'^\s*\|\s*(claim-\d+)\b', line))}
             bad_status = sorted(claim.get('id', '?') for claim in claims
                                 if isinstance(claim, dict) and claim.get('id') in expected
                                 and claim.get('status') != 'passed'
+                                and not (claim.get('id') in manual and claim.get('status') == 'manual')
                                 and not (claim.get('id') in deferred and claim.get('status') == 'uncertain'))
             if assignment_errors or repeated or missing or foreign or unknown or invalid_status or bad_status:
                 details = assignment_errors[:]
@@ -1266,6 +1279,10 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
         except json.JSONDecodeError:
             v.fail(f"свидетельство {ev.name} читается", "не JSON", "evidence.json пишет инструмент, не агент")
             continue
+        report_name = f'verification-report-{m.group(1)}-attempt-{m.group(2)}.md'
+        if not tests_match_patch(rec) and re.search(r'\*\*passed:\*\*\s*true\b', texts.get(report_name) or ''):
+            v.fail(f'тесты {ev.name} относятся к итоговому патчу',
+                    'команда тестов изменила дерево', 'выполни новую попытку с тестами на итоговой редакции')
         if selected_base is not None or rec.get('base', {}).get('kind') == 'snapshot':
             v.check(selected_base is not None and rec.get('base') == selected_base,
                     f'база {ev.name} совпадает с планом', 'вид или хэш базы изменён',

@@ -66,6 +66,11 @@ def claims_in(text) -> set:
     return set(CLAIM_RE.findall(text or ""))
 
 
+def tests_match_patch(evidence):
+    return (not evidence.get('tests_changed_tree', False)
+            and evidence.get('pre_test_diff_sha256', evidence.get('diff_sha256')) == evidence.get('diff_sha256'))
+
+
 def readiness_verdict(readiness, n):
     values = re.findall(rf'\*\*Вердикт прогона {n}:\*\*[^\S\n]*([^\n]+)', readiness or '')
     return values[-1].strip() if values else ''
@@ -598,6 +603,9 @@ MISSING_TOOL_RE = re.compile(
     r"command not found|not recognized as an internal or external command|"
     r"No such file or directory|не является внутренней или внешней|"
     r"is not recognized|CreateProcess error=2|No Java runtime|JAVA_HOME is not set", re.I)
+CMD_MISSING_TOOL_RE = re.compile(
+    r"""^\s*(['"])(.+?)\1\s+(?:is not recognized as an internal or external command|"""
+    r"не является внутренней или внешней)", re.I)
 
 
 def decode_console(raw: bytes) -> str:
@@ -775,7 +783,14 @@ def missing_tool(output: str, cmd: str, rc: int = 0):
     """Отсутствующий инструмент: строка-диагностика оболочки называет САМ инструмент команды
     (не любое «No such file» из лога тестов). Возвращает строку-улику или None."""
     if rc in (127, 9009):
-        return next((ln for ln in output.splitlines() if ln.strip()), f"код возврата {rc}")
+        for ln in reversed(output.splitlines()):
+            if MISSING_TOOL_RE.search(ln):
+                return ln.strip()[:200]
+        return f"код возврата {rc}"
+    if rc == 1:
+        for ln in reversed(output.splitlines()):
+            if CMD_MISSING_TOOL_RE.match(ln):
+                return ln.strip()[:200]
     try:
         tok = first_token(cmd)
     except ValueError:

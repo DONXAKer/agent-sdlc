@@ -60,7 +60,8 @@ SDLC.md → «Свидетельства производит программа
 Режим сверки (этап 6, Phase 0 /sdlc-verify):
   python attempt-evidence.py verify <корень> <slug> <n> <k>
     Перегенерирует diff тем же способом и сравнивает с патчем попытки и evidence.json;
-    JSON: diff_matches_tree, patch_matches_evidence, tests_matches_evidence, missing_tool, diffstat.
+    JSON: diff_matches_tree, patch_matches_evidence, tests_matches_evidence, tests_match_patch,
+    missing_tool, diffstat.
     Код возврата 1, если перегенерированный diff не совпал с патчем (условие `passed=false`).
 
 Старые формы вызова (`<корень> <slug> <n> <k>`, `--verify`, `--compare`) принимаются.
@@ -79,7 +80,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, diffstat, git_out, git_run, is_junk_path, missing_tool, read, require_base_sha,
-    require_tests_cmd, run_shell, sha256, artifact_targets, artifact_observed, gate_context,
+    require_tests_cmd, run_shell, sha256, artifact_targets, artifact_observed, gate_context, tests_match_patch,
 )
 import snapshot_base
 import chunk_preconditions
@@ -181,6 +182,12 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
         print(f"попытка {k} chunk'а {n} уже имеет свидетельства — они не перезаписываются "
               f"(следующая попытка = следующий номер; --force только осознанно)")
         return 1
+    receipt = chunk_preconditions.receipt_path(d, n)
+    if receipt.exists() or receipt.is_symlink():
+        problems = chunk_preconditions.errors(root, d, n)
+        if problems:
+            print('Предусловия попытки не выполнены: ' + '; '.join(problems), file=sys.stderr)
+            return 1
     tracking = None
     if (d / 'verification-policy.json').exists():
         import verification_runs
@@ -366,6 +373,7 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
         "patch_matches_evidence": rec is not None and rec.get("diff_sha256") == patch_hash,
         "tests_matches_evidence": (rec is not None and tests_out.exists()
                                    and rec.get("tests_sha256") == sha256(read_bytes_text(tests_out))),
+        "tests_match_patch": rec is not None and tests_match_patch(rec),
         "missing_tool": rec.get("missing_tool") if rec else None,
         "tests_exit": rec.get("tests_exit") if rec else None,
         "executor_model": rec.get("executor_model") if rec else None,
@@ -375,7 +383,8 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     if problems:
         result['precondition_errors'] = problems
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    intact = ('diff_matches_tree', 'base_matches_evidence', 'patch_matches_evidence', 'tests_matches_evidence')
+    intact = ('diff_matches_tree', 'base_matches_evidence', 'patch_matches_evidence',
+              'tests_matches_evidence', 'tests_match_patch')
     return 0 if not problems and all(result[key] for key in intact) else 1
 
 

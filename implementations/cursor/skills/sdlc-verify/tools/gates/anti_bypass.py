@@ -37,7 +37,7 @@ GATE = "Анти-обход тест-гейта"
 MARKERS = [
     (r"\.skip\s*\(", "js/ts: .skip("), (r"\.only\s*\(", "js/ts: .only("),
     (r"\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(", "js/ts: xit/xdescribe/fit"),
-    (r"@Disabled\b", "junit5: @Disabled"), (r"@Ignore\b", "junit4/nunit: @Ignore"),
+    (r"@(?:org\.junit\.jupiter\.api\.)?Disabled\b", "junit5: @Disabled"), (r"@(?:org\.junit\.)?Ignore\b", "junit4/nunit: @Ignore"),
     (r"@pytest\.mark\.skip", "pytest: @pytest.mark.skip"), (r"@unittest\.skip", "unittest: @unittest.skip"),
     (r"pytest\.skip\s*\(", "pytest: pytest.skip("), (r"\bt\.Skip\w*\s*\(", "go: t.Skip"),
     (r"#\[ignore\]", "rust: #[ignore]"), (r"\[Ignore\b", "nunit/mstest: [Ignore"),
@@ -46,7 +46,7 @@ MARKERS = [
     (r"--skip\b", "cli: --skip"), (r"\bexclude(?:Tags|Groups|TestsMatching)?\s*(?:[\(=]|['\"])", "gradle/junit: exclude"),
 ]
 DECLARATIONS = [
-    r"^\s*def test_\w+", r"^\s*async def test_\w+", r"@Test\b", r"\b(?:it|test)\s*\(\s*['\"`]",
+    r"^\s*def test_\w+", r"^\s*async def test_\w+", r"@(?:(?:org\.junit\.(?:jupiter\.api\.)?)?Test|(?:org\.junit\.jupiter\.params\.)?ParameterizedTest)\b", r"\b(?:it|test)\s*\(\s*['\"`]",
     r"^\s*func Test\w+", r"#\[test\]", r"\[Fact\]|\[Theory\]|\[Test\]|\[TestMethod\]",
     r"^\s*(?:public\s+)?function test\w+", r"^\s*it\s+['\"]",
 ]

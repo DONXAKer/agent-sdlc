@@ -28,6 +28,34 @@ CLAIM = re.compile(r"claim[-_](\d+)", re.I)
 SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?\b(\w+)\s*\(")
 
 
+JAVA_ANNOTATION = re.compile(r"^\s*@\w")
+JUNIT_TEST = re.compile(r"^\s*@Test\b")
+
+
+def junit_declaration(added, index):
+    path, line, text = added[index]
+    window = [text]
+    name = None
+    for direction in (-1, 1):
+        cursor = index + direction
+        while 0 <= cursor < len(added):
+            other_path, other_line, other_text = added[cursor]
+            if other_path != path or other_line != line + cursor - index or JUNIT_TEST.match(other_text):
+                break
+            if not JAVA_ANNOTATION.match(other_text):
+                if direction == 1:
+                    signature = SIGNATURE.search(other_text)
+                    if signature:
+                        name = signature.group(1)
+                        window.append(other_text)
+                elif other_text.lstrip().startswith("//"):
+                    window.append(other_text)
+                break
+            window.append(other_text)
+            cursor += direction
+    return name, window
+
+
 def main() -> int:
     if len(sys.argv) != 4:
         print(__doc__)
@@ -55,7 +83,9 @@ def main() -> int:
             window.append(t)
         # … и, для аннотации без имени (@Test, #[test], [Fact]), до трёх строк ниже — до сигнатуры:
         # там живут @Tag("claim-N")/@DisplayName и само имя метода
-        if ANNOTATION_ONLY.match(text):
+        if path.endswith(".java") and JUNIT_TEST.match(text):
+            name, window = junit_declaration(added, i)
+        elif ANNOTATION_ONLY.match(text):
             for p, _, t in added[i + 1:i + 4]:
                 if p != path or ANNOTATION_ONLY.match(t):
                     break

@@ -198,6 +198,24 @@ class AntiBypassTests(Base):
         rc, res, _ = run("anti_bypass.py", p)
         self.assertEqual((rc, res["status"]), (0, "pass"))
 
+    def test_junit_parameterized_declaration_is_counted(self):
+        path = "server/src/test/java/OrdersTest.java"
+        normal = ["@Test", "void shipment() {}"]
+        parameterized = ["@ParameterizedTest", "@ValueSource(booleans = {true, false})",
+                         "void shipment(boolean recover) {}"]
+        qualified = ["@org.junit.jupiter.params.ParameterizedTest", *parameterized[1:]]
+        for before, after, expected in (
+            (normal, parameterized, 0),
+            (normal, qualified, 0),
+            (parameterized, [], 1),
+            (qualified, [], 1),
+            (parameterized, ["@Disabled", *parameterized], 1),
+            (qualified, ["@org.junit.jupiter.api.Disabled", *qualified], 1),
+            (normal, ["@org.junit.Ignore", *normal], 1),
+        ):
+            patch = self.write_patch({path: (before, after)})
+            self.assertEqual(run("anti_bypass.py", patch)[0], expected)
+
     def test_skip_markers_by_stack_in_test_files(self):
         for line in ["@pytest.mark.skip", "@Disabled", "it.skip('x', () => {})", "xit('x')", "t.Skip()",
                      "#[ignore]", "describe.only('x')"]:
@@ -335,6 +353,23 @@ class TestsClaimsTests(Base):
         rc, res, out = run("tests_claims.py", self.root, "S-1", p)
         self.assertEqual((rc, res["status"]), (0, "pass"), out)
         self.assertIn("replayReturnsFirst", out)
+
+    def test_junit_reads_all_tags_and_stops_at_the_next_method(self):
+        with (self.d / "intent.md").open("a", encoding="utf-8") as intent:
+            intent.write("| claim-3 | c | t |\n| claim-4 | d | t |\n")
+        p = self.write_patch({"src/test/java/XTest.java": ([], [
+            '@Tag("claim-1")', '@Tag("claim-2")', '@Tag("claim-3")', '@Tag("claim-4")',
+            "@Test", "void before() {}",
+            "@Test", '@Tag("claim-1")', '@Tag("claim-2")', '@Tag("claim-3")', '@Tag("claim-4")',
+            "void after() {}",
+            "@Test", "void unlabeled() {}",
+        ])})
+        rc, res, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, res["status"]), (1, "fail"), out)
+        for claim in range(1, 5):
+            self.assertIn(f'"claim-{claim}": ["before", "after"]', out)
+        self.assertEqual(len(res["evidence"]), 1)
+        self.assertIn("unlabeled", res["evidence"][0])
 
 
 if __name__ == "__main__":

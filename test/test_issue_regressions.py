@@ -33,6 +33,19 @@ class ParserRegressions(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def test_plans_document_required_size_explanation(self):
+        templates = [ROOT / 'templates/plan.template.md',
+                     *(ROOT / 'implementations').glob('*/skills/*/templates/plan.template.md')]
+        marker = '- **Почему этот chunk больше ориентира:** ‹конкретная причина превышения›'
+        for template in templates:
+            with self.subTest(template=template):
+                text = template.read_text(encoding='utf-8')
+                self.assertIn(marker, text)
+                self.assertFalse(flow.size_explained(text))
+                self.assertFalse(flow.size_explained(text.replace('‹конкретная причина превышения›', 'н/п')))
+                self.assertTrue(flow.size_explained(
+                    text.replace('‹конкретная причина превышения›', 'Доказательства требуют одного сквозного теста.')))
+
     def test_handoff_detects_chunks_from_report_paths(self):
         first_report = Path('verification-report-1-attempt-2.md')
         second_report = Path('verification-report-2-attempt-1.md')

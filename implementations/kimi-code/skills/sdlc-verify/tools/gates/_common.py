@@ -14,6 +14,7 @@
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,11 @@ from sdlc_common import (  # noqa: E402,F401  — реэкспорт для ге
 )
 
 EXIT = {"pass": 0, "fail": 1, "skip": 3}
+JAVA_JUNIT_TEST = re.compile(
+    r"^\s*@(?:(?:org\.junit\.(?:jupiter\.api\.)?)?Test"
+    r"|(?:org\.junit\.jupiter\.api\.)?(?:RepeatedTest|TestFactory|TestTemplate)"
+    r"|(?:org\.junit\.jupiter\.params\.)?ParameterizedTest)(?![\w$.])"
+)
 
 
 def read_required(path: Path, gate: str, what: str):

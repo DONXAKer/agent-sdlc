@@ -227,6 +227,8 @@ class AntiBypassTests(Base):
             (normal, qualified, 0),
             (parameterized, [], 1),
             (qualified, [], 1),
+            *[([annotation, *normal[1:]], normal[1:], 1) for annotation in
+              ("@RepeatedTest(3)", "@TestFactory", "@TestTemplate")],
             (parameterized, ["@Disabled", *parameterized], 1),
             (qualified, ["@org.junit.jupiter.api.Disabled", *qualified], 1),
             (normal, ["@org.junit.Ignore", *normal], 1),
@@ -436,6 +438,12 @@ class TestsClaimsTests(Base):
         p.write_text("diff --git a/XTest.java b/XTest.java\n--- a/XTest.java\n+++ b/XTest.java\n"
                      "@@ -1,3 +1,4 @@\n @RepeatedTest(3)\n void existing() {}\n+@Test\n void test_claim_1() {}\n",
                      encoding='utf-8')
+        rc, result, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, result["status"]), (0, "pass"), out)
+        self.assertIn('"claim-1": ["test_claim_1"]', out)
+        p = self.write_patch({"src/test/java/XTest.java": ([], [
+            "@TestFactory", "Stream<DynamicTest> test_claim_1() {}",
+        ])})
         rc, result, out = run("tests_claims.py", self.root, "S-1", p)
         self.assertEqual((rc, result["status"]), (0, "pass"), out)
         self.assertIn('"claim-1": ["test_claim_1"]', out)

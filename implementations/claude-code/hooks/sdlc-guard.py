@@ -145,10 +145,15 @@ def hook() -> int:
         if name == ".claims-lock":
             target = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or ""
             pattern = tool_input.get("pattern") or ""
-            if tool in READ_TOOLS and target and rel_path(root, target).rstrip("/") in (ARTIFACTS_DIR,) \
-                    or tool in READ_TOOLS and target and rel_path(root, target).startswith(ARTIFACTS_DIR + "/") \
-                    or tool in READ_TOOLS and ARTIFACTS_DIR in pattern \
-                    or tool == "Bash" and ARTIFACTS_DIR + "/" in (tool_input.get("command", "") or ""):
+            scope = Path(target or Path.cwd()).resolve()
+            protected = (root / ARTIFACTS_DIR).resolve()
+            direct = tool in READ_TOOLS and scope.is_relative_to(protected)
+            recursive = tool in {"Grep", "Glob"} and protected.is_relative_to(scope)
+            named = tool in READ_TOOLS and any(
+                ARTIFACTS_DIR in value for value in (pattern, tool_input.get("glob") or "")
+            )
+            shell = tool == "Bash" and ARTIFACTS_DIR + "/" in (tool_input.get("command", "") or "")
+            if direct or recursive or named or shell:
                 return deny(f"Этап 2, слепой вывод приёмочного листа в {d.name}: `.sdlc/` закрыт для чтения, "
                             f"пока стоит маркер {d / name} — второй агент не должен видеть авторский лист. "
                             f"Снять: python ~/.claude/hooks/sdlc-guard.py --claims-unlock {root} {d.name}")

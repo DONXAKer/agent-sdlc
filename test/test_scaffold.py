@@ -220,6 +220,22 @@ class IntentSectionsTests(unittest.TestCase):
         self.write(text.replace("24 часа", "48 часов"))
         self.assertEqual(self.check()[1]["illegal"], ["Открытые вопросы"])
 
+    def test_hash_only_snapshot_accepts_proven_question_closure(self):
+        question = "- [ ] **[блокирующий]** Повторять?"
+        text = INTENT.replace("- нет открытых вопросов", question)
+        self.write(text)
+        self.assertEqual(run(SECTIONS, "--snapshot", self.root, "T-1").returncode, 0)
+        path = self.d / ".intent-sections.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        snapshot["Открытые вопросы"] = {
+            key: snapshot["Открытые вопросы"][key] for key in ("hash", "approvals")
+        }
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        self.write(text.replace(question, question.replace("[ ]", "[x]") + " → нет"))
+        self.assertEqual(self.check()[0], 0)
+        self.write(text.replace(question, "- [x] **[блокирующий]** Удалять? → нет"))
+        self.assertEqual(self.check()[0], 1)
+
     def test_added_claim_row_is_legal_edit_three(self):
         # человек дописал пункт по находке гейта этапа 4 — старые строки не тронуты
         self.write(INTENT.replace("| claim-2 [edge] | Пустой ключ отвергается | тест |",

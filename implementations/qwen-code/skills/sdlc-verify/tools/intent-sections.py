@@ -23,6 +23,7 @@ import json
 import re
 import sys
 from collections import Counter
+from itertools import islice, product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,6 +32,7 @@ from sdlc_common import ARTIFACTS_DIR, CLAIM_RE, PLACEHOLDER  # noqa: E402
 ALWAYS_ALLOWED = {"Что придётся тронуть"}
 QUESTIONS_SECTION = "Открытые вопросы"
 QUESTION_ITEM = re.compile(r"(?m)^[ \t]*[-*+][ \t]+\[([ xX])\][ \t]+")
+ANSWER_SEPARATOR = re.compile(r"→|\s+[—–]\s+")
 CLAIMS_SECTION = "Приёмочный лист"
 APPROVAL_RE = re.compile(r"уточнен[оа]\s+с\s+одобрения\s+\S+", re.I)
 # строка листа и в обратных кавычках (`claim-3 [edge]`) — так её пишут шаблон и раннер
@@ -66,7 +68,7 @@ def snapshot_of(bodies: dict):
                 else:
                     entry["closed_questions"].append(digest)
                     prefixes = [body[:separator.start()].rstrip()
-                                for separator in re.finditer(r"→|\s+[—–]\s+", body)
+                                for separator in ANSWER_SEPARATOR.finditer(body)
                                 if (answer := body[separator.end():].strip()) and PLACEHOLDER not in answer]
                     entry["answered_questions"].append({
                         "questions": [hashlib.sha256(prefix.encode("utf-8")).hexdigest()
@@ -100,6 +102,35 @@ def questions_preserved(old, new):
     return not any(missing.values())
 
 
+def legacy_questions_preserved(old_hash, current):
+    """Прими закрытие, только если восстановленная секция совпадает со старым хэшем."""
+    items = list(QUESTION_ITEM.finditer(current))
+    if not items:
+        return False
+    fragments = []
+    ends = [following.start() for following in items[1:]] + [len(current)]
+    for item, end in zip(items, ends):
+        body = current[item.end():end]
+        options = [current[item.start():end]]
+        if item.group(1).lower() == "x":
+            prefix = current[item.start():item.start(1)] + " " + current[item.end(1):item.end()]
+            trailing_space = body[len(body.rstrip()):]
+            options.extend(prefix + body[:split.start()].rstrip() + trailing_space
+                           for split in ANSWER_SEPARATOR.finditer(body)
+                           if (answer := body[split.end():].strip()) and PLACEHOLDER not in answer)
+        fragments.append(options)
+    header = current[:items[0].start()]
+    def matches(parts):
+        return hashlib.sha256((header + "".join(parts)).encode("utf-8")).hexdigest() == old_hash
+
+    original = [options[0] for options in fragments]
+    for index, options in enumerate(fragments):
+        if any(matches(original[:index] + [option] + original[index + 1:]) for option in options[1:]):
+            return True
+    # Старый снимок содержит только хэш. Ограничь перебор для больших секций.
+    return any(matches(parts) for parts in islice(product(*fragments), 4096))
+
+
 def main() -> int:
     args = sys.argv[1:]
     if len(args) != 3 or args[0] not in ("--snapshot", "--check"):
@@ -109,7 +140,8 @@ def main() -> int:
     d = root / ARTIFACTS_DIR / slug
     intent = (d / "intent.md").read_text(encoding="utf-8")
     snap_path = d / ".intent-sections.json"
-    now = snapshot_of(sections(intent))
+    bodies = sections(intent)
+    now = snapshot_of(bodies)
     if mode == "--snapshot":
         snap_path.write_text(json.dumps(now, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"снимок {len(now)} секций: {snap_path}")
@@ -127,6 +159,10 @@ def main() -> int:
             continue
         o, n = old.get(k) or {}, now.get(k) or {}
         if k == QUESTIONS_SECTION and "open_questions" in o and questions_preserved(o, n):
+            allowed.append(k)
+            continue
+        if (k == QUESTIONS_SECTION and "open_questions" not in o and o.get("hash")
+                and legacy_questions_preserved(o["hash"], bodies.get(k, ""))):
             allowed.append(k)
             continue
         if k == CLAIMS_SECTION and o.get("claim_rows") is not None:

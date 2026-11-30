@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (ARTIFACTS_DIR, claims_in, emit, patch_hunks, read,  # noqa: E402
+from _common import (ARTIFACTS_DIR, JAVA_JUNIT_TEST, claims_in, emit, patch_hunks, read,  # noqa: E402
                      read_required, require_cycle)
 
 GATE = "Сверка тестов с claims"
@@ -29,11 +29,7 @@ SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?
 
 
 JAVA_ANNOTATION = re.compile(r"^\s*@\w")
-JUNIT_TEST = re.compile(
-    r"^\s*@(?:(?:org\.junit\.(?:jupiter\.api\.)?)?Test"
-    r"|(?:org\.junit\.jupiter\.api\.)?(?:RepeatedTest|TestFactory|TestTemplate)"
-    r"|(?:org\.junit\.jupiter\.params\.)?ParameterizedTest)(?![\w$.])"
-)
+JAVA_METHOD = re.compile(r"^\s*[\w$.<>?,\[\] \t]+[ \t]+(\w+)\s*\(")
 JAVA_ANNOTATION_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|[()]')
 
 
@@ -51,7 +47,7 @@ def junit_declaration(added, index):
         cursor = index + direction
         while 0 <= cursor < len(added):
             other_path, other_line, other_text = added[cursor]
-            if other_path != path or other_line != line + cursor - index or JUNIT_TEST.match(other_text):
+            if other_path != path or other_line != line + cursor - index or JAVA_JUNIT_TEST.match(other_text):
                 break
             cursor += direction
             if not other_text.strip():
@@ -63,7 +59,7 @@ def junit_declaration(added, index):
                     window.append(other_text)
                     balance += delta
                     continue
-                signature = SIGNATURE.search(other_text)
+                signature = JAVA_METHOD.match(other_text)
                 if signature:
                     name = signature.group(1)
                     window.append(other_text)
@@ -105,7 +101,7 @@ def main() -> int:
     added = [(p, ln, t) for p, ln, t, s in new_lines if s == "+"]
     without, unknown, mapping = [], [], {}
     for i, (path, ln, text) in enumerate(added):
-        junit = path.endswith(".java") and JUNIT_TEST.match(text)
+        junit = path.endswith(".java") and JAVA_JUNIT_TEST.match(text)
         m = DECL.search(text)
         if not (m or junit):
             continue

@@ -265,7 +265,12 @@ def early_gate_status(d, report, gate, stage, expected_artifact=None):
         return set()
     try:
         path = chunk_preconditions.artifact(d, name)
-        return glyphs if path.stat().st_size else set()
+        source = read(path) or ''
+        label = rf'(?m)^\s*(?:-\s+)?(?:\*\*)?(?:Гейт\s+)?«?{re.escape(gate)}»?\s*:\s*(?:\*\*)?\s*(.+)$'
+        table_row = rf'(?m)^\s*\|\s*{re.escape(gate)}\s*\|([^|\n]*)\|'
+        statuses = set().union(*(row_glyphs(value) for value in
+                                 re.findall(label, source) + re.findall(table_row, source))) & set('✅❌⚠⏭')
+        return glyphs if source.strip() and (not statuses or statuses == glyphs) else set()
     except (OSError, ValueError):
         return set()
 

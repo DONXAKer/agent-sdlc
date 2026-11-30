@@ -86,6 +86,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(cli("--claims-lock", self.root, "G-1").returncode, 0)
         self.assertEqual(hook(self.root, "Read", {"file_path": str(self.d / "intent.md")}), "deny")
         self.assertEqual(hook(self.root, "Grep", {"pattern": "claim", "path": str(self.root / ".sdlc")}), "deny")
+        self.assertEqual(hook(self.root, "Grep", {"pattern": "claim", "path": str(self.root)}), "deny")
         self.assertEqual(hook(self.root, "Glob", {"pattern": ".sdlc/**/*.md"}), "deny")
         self.assertEqual(hook(self.root, "Bash", {"command": "cat .sdlc/G-1/intent.md"}), "deny")
         self.assertEqual(hook(self.root, "Read", {"file_path": str(self.root / "src" / "app.py")}), "allow")

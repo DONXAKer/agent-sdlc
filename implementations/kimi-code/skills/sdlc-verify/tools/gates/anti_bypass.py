@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (emit, is_test_or_config_path, is_test_path, patch_files,  # noqa: E402
+from _common import (JAVA_JUNIT_TEST, emit, is_test_or_config_path, is_test_path, patch_files,  # noqa: E402
                      patch_hunks, read, read_required)
 
 GATE = "Анти-обход тест-гейта"
@@ -174,7 +174,8 @@ def main() -> int:
         if Path(path).suffix in ('.lua', '.luau'):
             recognized = lua_declarations.get((path, line, sign), 0) if path not in uncertain and test_path(path) else 0
         else:
-            recognized = any(re.search(rx, text) for rx in DECLARATIONS)
+            recognized = (bool(JAVA_JUNIT_TEST.match(text)) if path.endswith(".java")
+                          else any(re.search(rx, text) for rx in DECLARATIONS))
         declarations[path, line, sign] = recognized
     plus = sum(declarations[p, ln, s] for p, ln, s, _ in hunks if s == "+")
     minus = sum(declarations[p, ln, s] for p, ln, s, _ in hunks if s == "-")

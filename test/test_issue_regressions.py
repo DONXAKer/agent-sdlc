@@ -60,6 +60,9 @@ class ParserRegressions(unittest.TestCase):
         self.assertEqual(flow.early_gate_status(self.root, report, 'Вывод claims', '2'), set())
         (self.root / 'exploration-report.md').write_text('# Результат\n', encoding='utf-8')
         self.assertEqual(flow.early_gate_status(self.root, report, 'Вывод claims', '2'), {'✅'})
+        (self.root / 'exploration-report.md').write_text('- **Гейт «Вывод claims»:** ❌ — ошибка\n',
+                                                       encoding='utf-8')
+        self.assertEqual(flow.early_gate_status(self.root, report, 'Вывод claims', '2'), set())
         (self.root / 'intent.md').write_text('# Задача\n', encoding='utf-8')
         wrong_reference = report.replace('exploration-report.md', 'intent.md')
         self.assertEqual(flow.early_gate_status(

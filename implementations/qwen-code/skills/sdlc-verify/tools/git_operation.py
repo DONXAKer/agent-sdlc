@@ -71,6 +71,13 @@ def committed_tree(root, head, d=None):
     return tree
 
 
+def review_blocking_errors(review):
+    spec = importlib.util.spec_from_file_location('operation_review', Path(__file__).with_name('review-validate.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.blocking_errors(review)
+
+
 def admission_errors(config, intent, review, gates, report):
     errors = []
     if not isinstance(config.get('authorization'), str) or not config['authorization'].strip():
@@ -90,8 +97,7 @@ def admission_errors(config, intent, review, gates, report):
     for cid, status in results.items():
         if status != ('uncertain' if cid in deferred else 'passed'):
             errors.append(cid + ': функциональная или ручная проверка не завершена')
-    if any(review.get(field) for field in ('findings', 'scope', 'invariants', 'regressions')):
-        errors.append('Независимое ревью содержит блокирующие находки')
+    errors.extend(review_blocking_errors(review))
     for name, _, _ in enabled_gates(gates):
         row = next((line for line in report.splitlines() if re.match(rf'^\|\s*{re.escape(name)}\s*\|', line)), '')
         if '✅' not in row or any(glyph in row for glyph in ('❌', '⚠', '⏭')):
@@ -227,7 +233,7 @@ def completion_errors(root, d):
             return ['Окончательное независимое ревью не прошло валидацию']
         if ({item['id'] for item in review.get('claims', [])} != expected_claims
                 or any(item.get('status') != 'passed' for item in review.get('claims', []))
-                or any(review.get(field) for field in ('findings', 'scope', 'invariants', 'regressions'))):
+                or review_blocking_errors(review)):
             return ['Окончательное ревью оставило непроверенные пункты или находки']
     except (OSError, ValueError, KeyError, TypeError):
         return ['Нет успешного postcheck Git-операции; задача остаётся открытой']

@@ -1,4 +1,4 @@
-"""Проверка установленного Codex-профиля по явно выбранной доверенной поставке.
+"""Проверка установленного Codex-профиля по доверенному manifest поставки.
 
 python profile_guard.py <корень установки> <manifest.json доверенной поставки>
 Проверка не загружает обновления и не изменяет установку или архивы витков.
@@ -73,16 +73,21 @@ def check(base, manifest_path, active_tools=None):
 
 
 def before_prepare(tools, project_root=None):
-    """Для установленного Codex требуй внешнюю точку сравнения до ready-квитанции."""
+    """Для Codex используй явный manifest либо сохранённый установщиком."""
     tools = tools.resolve()
     skills = tools.parent.parent
     if skills.name != 'skills' or skills.parent.name not in ('.agents', '.codex'):
         return None
     base = skills.parent.parent
     selected = os.environ.get('SDLC_PROFILE_MANIFEST')
-    if not selected:
-        raise ValueError(f'Не задан SDLC_PROFILE_MANIFEST доверенной поставки; активные инструменты: {tools}')
-    result = check(base, Path(selected).resolve(), tools)
+    if selected:
+        manifest_path = Path(selected).resolve()
+    else:
+        manifest_path = plain(base, '.codex/sdlc-profile-manifest.json')
+        if not manifest_path.is_file():
+            raise ValueError(f'Нет сохранённого доверенного manifest: {manifest_path}; '
+                             'повтори установку из проверенной поставки')
+    result = check(base, manifest_path, tools)
     if project_root is not None:
         skill_names = managed_names(result['paths'], 'skills')
         agent_names = managed_names(result['paths'], 'agents')

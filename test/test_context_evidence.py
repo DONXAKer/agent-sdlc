@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test import test_snapshot_base as fixtures
 import chunk_preconditions
 import sdlc_common
+import gate_evidence
 
 
 class ContextEvidenceTests(unittest.TestCase):
@@ -90,6 +91,59 @@ class ContextEvidenceTests(unittest.TestCase):
                 rec = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
                 self.assertEqual(rec['preconditions']['errors'], [])
                 self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1, rec['preconditions']['receipt_sha256']), [])
+
+    def test_scope_snapshot_uses_chunk_patch_and_verifies_its_evidence(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write()
+        patch = self.d / 'chunk-1-attempt-1-chunk.patch'
+        self.assertTrue(patch.is_file())
+
+        command = 'python3 tools/gates/scope.py outside . "$FIXTURE_SDLC_CHUNK_PATCH"'
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
+            'version': 1, 'commands': [{'command': command,
+                                        'inputs': {'FIXTURE_SDLC_CHUNK_PATCH': 'chunk_patch'}}]}),
+            encoding='utf-8')
+        context = gate_evidence.configured_context(
+            self.root, self.d, 'Scope: файлы вне плана', command, 1, 1, None)
+        self.assertEqual(context['FIXTURE_SDLC_CHUNK_PATCH'], str(patch))
+        for name in gate_evidence.PATCH_GATES:
+            identity = gate_evidence.identity(self.d, 1, 1, name, command)
+            self.assertEqual(identity['chunk_patch_sha256'], fixtures.snapshot_base.digest(patch.read_bytes()))
+        result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        evidence_path = self.d / 'chunk-1-attempt-1-evidence.json'
+        evidence = json.loads(evidence_path.read_text(encoding='utf-8'))
+        evidence['chunk_diff']['sha256'] = '0' * 64
+        evidence_path.write_text(json.dumps(evidence), encoding='utf-8')
+        for name in gate_evidence.PATCH_GATES:
+            with self.assertRaisesRegex(ValueError, 'SHA-256 chunk patch'):
+                gate_evidence.identity(self.d, 1, 1, name, command)
+        result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        evidence['chunk_diff']['sha256'] = fixtures.snapshot_base.digest(patch.read_bytes())
+        evidence['chunk_diff']['path'] = '../outside.patch'
+        evidence_path.write_text(json.dumps(evidence), encoding='utf-8')
+        result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
+        self.assertEqual(result.returncode, 1)
+        patch.rename(self.d / 'missing-chunk.patch')
+        result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_test_side_effect_outside_plan_remains_visible_to_scope(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write(extra=('--tests-cmd', "printf 'report\\n' > unexpected.json"))
+        evidence = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        self.assertTrue(evidence['tests_changed_tree'])
+        patch = self.d / 'chunk-1-attempt-1-chunk.patch'
+        self.assertIn('unexpected.json', patch.read_text(encoding='utf-8'))
+        result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('unexpected.json', result.stdout)
 
     def test_late_prepare_rejects_changed_paths_and_preserves_deviation(self):
         self.snapshot()

@@ -34,9 +34,9 @@ def configured_context(root, d, name, command, n, k, layer, pending=False):
         raise ValueError('Недопустимый номер chunk или попытки')
     inputs = gate_context(root, d, command, n, k, layer, allow_pending_patch=pending)
     if name in PATCH_GATES:
-        patch = d / f'chunk-{n}-attempt-{k}-diff.patch'
-        if str(patch) not in inputs.values() or re.search(r'chunk-\d+-attempt-\d+-diff\.patch', command):
-            raise ValueError(f'Гейт «{name}»: объяви вход patch текущей попытки в gate-context.json и убери фиксированный путь')
+        patch = d / f'chunk-{n}-attempt-{k}-chunk.patch'
+        if str(patch) not in inputs.values() or re.search(r'chunk-\d+-attempt-\d+-(?:diff|chunk)\.patch', command):
+            raise ValueError(f'Гейт «{name}»: объяви вход chunk_patch текущей попытки в gate-context.json и убери фиксированный путь')
     return inputs
 
 
@@ -54,9 +54,20 @@ def identity(d, n, k, name, command):
             or source.get('diff_sha256') != patch_hash):
         raise ValueError('Патч и evidence не подтверждают текущую попытку')
     base = source.get('base', {'kind': 'git', 'id': source.get('base_sha')})
-    return {'version': 1, 'tool': 'attempt-evidence.py run-gate', 'slug': d.name, 'base': base,
-            'chunk': n, 'attempt': k, 'gate': name, 'command': command,
-            'patch_sha256': patch_hash, 'evidence_sha256': snapshot_base.digest(raw)}
+    result = {'version': 1, 'tool': 'attempt-evidence.py run-gate', 'slug': d.name, 'base': base,
+              'chunk': n, 'attempt': k, 'gate': name, 'command': command,
+              'patch_sha256': patch_hash, 'evidence_sha256': snapshot_base.digest(raw)}
+    if name in PATCH_GATES:
+        chunk_patch = snapshot_base.safe_path(d, prefix + '-chunk.patch')
+        chunk_diff = source.get('chunk_diff')
+        if (not chunk_patch.is_file() or chunk_patch.is_symlink() or not isinstance(chunk_diff, dict)
+                or chunk_diff.get('path') != chunk_patch.name):
+            raise ValueError('Chunk patch отсутствует или не связан с evidence')
+        chunk_hash = snapshot_base.digest(chunk_patch.read_bytes())
+        if chunk_diff.get('sha256') != chunk_hash:
+            raise ValueError('SHA-256 chunk patch не совпадает с evidence')
+        result['chunk_patch_sha256'] = chunk_hash
+    return result
 
 
 def directory(d, n, k, name):
@@ -69,8 +80,9 @@ def directory(d, n, k, name):
 
 
 def portable_context(d, n, k, inputs):
-    patch = d / f'chunk-{n}-attempt-{k}-diff.patch'
-    return {key: patch.name if value == str(patch) else value for key, value in inputs.items()}
+    patches = {d / f'chunk-{n}-attempt-{k}-diff.patch',
+               d / f'chunk-{n}-attempt-{k}-chunk.patch'}
+    return {key: Path(value).name if Path(value) in patches else value for key, value in inputs.items()}
 
 
 def test_results_policy(root, name, command):

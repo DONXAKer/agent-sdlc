@@ -37,6 +37,17 @@ def valid_state():
 
 
 class StateContractTests(unittest.TestCase):
+    def test_confirmed_invariants_marker_preserves_legacy_blocking(self):
+        state = valid_state()
+        review = state["verification"]["review"]
+        review["invariants"] = [{"kind": "invariant", "summary": "подтверждённый инвариант", "evidence": [
+            {"path": "scheduler/core.py", "anchor": "cancel:42"}]}]
+        self.assertTrue(state_contract.validate_state(state))
+        review["invariants_semantics"] = "confirmed-only"
+        self.assertEqual([], state_contract.validate_state(state))
+        review["invariants_semantics"] = "other"
+        self.assertTrue(state_contract.validate_state(state))
+
     def test_valid_state_renders_human_projection(self):
         state = valid_state()
         self.assertEqual([], state_contract.validate_state(state))

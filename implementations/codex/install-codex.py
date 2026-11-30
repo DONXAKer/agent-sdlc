@@ -50,7 +50,8 @@ def main():
         parser.print_help()
         return 2
     source = Path(__file__).resolve().parent
-    manifest = json.loads((source / 'manifest.json').read_text(encoding='utf-8'))
+    manifest_raw = (source / 'manifest.json').read_bytes()
+    manifest = json.loads(manifest_raw)
     verified = {}
     for name, digest in manifest['files'].items():
         item = plain_path(source, name)
@@ -60,7 +61,11 @@ def main():
     base = (Path.home() if args.user else args.project).resolve()
     targets = {'skills': base / '.agents/skills', 'agents': base / '.codex/agents'}
     record = plain_path(base, '.codex/sdlc-installation.json')
+    saved_manifest = plain_path(base, '.codex/sdlc-profile-manifest.json')
+    if saved_manifest.exists() and not saved_manifest.is_file():
+        raise ValueError('Вместо файла найден каталог: ' + str(saved_manifest))
     old = json.loads(record.read_text(encoding='utf-8')) if record.is_file() else {'files': []}
+    manifest_changed = not saved_manifest.is_file() or saved_manifest.read_bytes() != manifest_raw
     owned = []
     changes = []
     for relative, item in verified.items():
@@ -81,9 +86,9 @@ def main():
         if name not in owned and dest.is_file():
             stale.append(dest)
     if args.check:
-        identity_changed = old.get('manifest_sha256') != hashlib.sha256((source / 'manifest.json').read_bytes()).hexdigest()
-        print('Расхождений:', len(changes) + len(stale) + int(identity_changed))
-        return int(bool(changes or stale or identity_changed))
+        identity_changed = old.get('manifest_sha256') != hashlib.sha256(manifest_raw).hexdigest()
+        print('Расхождений:', len(changes) + len(stale) + int(identity_changed) + int(manifest_changed))
+        return int(bool(changes or stale or identity_changed or manifest_changed))
     backup = plain_path(base, '.codex/sdlc-backup-' + str(time.time_ns()))
     for item, dest in changes:
         if dest.exists():
@@ -97,13 +102,20 @@ def main():
         saved.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(dest, saved)
         dest.unlink()
+    if manifest_changed:
+        if saved_manifest.exists():
+            saved = plain_path(base, (backup / saved_manifest.relative_to(base)).relative_to(base))
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(saved_manifest, saved)
+        saved_manifest.parent.mkdir(parents=True, exist_ok=True)
+        saved_manifest.write_bytes(manifest_raw)
     record.parent.mkdir(parents=True, exist_ok=True)
     value = json.dumps({'version': manifest['version'], 'files': sorted(owned),
-                        'manifest_sha256': hashlib.sha256((source / 'manifest.json').read_bytes()).hexdigest()},
+                        'manifest_sha256': hashlib.sha256(manifest_raw).hexdigest()},
                        ensure_ascii=False, indent=2)
     if not record.exists() or record.read_text(encoding='utf-8') != value:
         record.write_text(value, encoding='utf-8')
-    print('Установлено файлов:', len(changes))
+    print('Установлено файлов:', len(changes) + int(manifest_changed))
     print('Открой Codex в проекте и вызови $sdlc-run <slug> <задача>.')
     return 0
 

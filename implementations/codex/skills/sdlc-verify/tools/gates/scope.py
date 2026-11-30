@@ -43,14 +43,25 @@ def main() -> int:
     try:
         snapshot_mode = snapshot_base.kind_of(plan) == 'snapshot'
         evidence = {}
-        if patch_path.name.endswith('-diff.patch'):
-            evidence_path = patch_path.with_name(patch_path.name[:-len('-diff.patch')] + '-evidence.json')
+        is_chunk_patch = patch_path.name.endswith('-chunk.patch')
+        if patch_path.name.endswith(('-diff.patch', '-chunk.patch')):
+            suffix = '-chunk.patch' if is_chunk_patch else '-diff.patch'
+            evidence_path = patch_path.with_name(patch_path.name[:-len(suffix)] + '-evidence.json')
             evidence = json.loads(read(evidence_path, '{}'))
+        if is_chunk_patch:
+            chunk_diff = evidence.get('chunk_diff')
+            patch_hash = sha256(patch_path.read_bytes().decode('utf-8', errors='surrogateescape'))
+            if (not isinstance(chunk_diff, dict) or chunk_diff.get('path') != patch_path.name
+                    or chunk_diff.get('sha256') != patch_hash):
+                raise ValueError('Патч scope не связан с chunk_diff в evidence')
         if snapshot_mode or evidence.get('base', {}).get('kind') == 'snapshot':
             selected_base, _ = snapshot_base.load(root, root / ARTIFACTS_DIR / slug)
-            patch_hash = sha256(patch_path.read_bytes().decode('utf-8', errors='surrogateescape'))
-            if evidence.get('base') != selected_base or evidence.get('diff_sha256') != patch_hash:
+            if evidence.get('base') != selected_base:
                 raise ValueError('Патч scope не связан со снимком в evidence')
+            if not is_chunk_patch:
+                patch_hash = sha256(patch_path.read_bytes().decode('utf-8', errors='surrogateescape'))
+                if evidence.get('diff_sha256') != patch_hash:
+                    raise ValueError('Патч scope не связан со снимком в evidence')
     except ValueError as error:
         return emit('Scope: файлы вне плана' if mode == 'outside' else 'Scope: пути плана без правок',
                     'fail', [str(error)], 'База scope не подтверждена')

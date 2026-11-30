@@ -54,6 +54,7 @@ python implementations/opencode/install-opencode.py <корень проекта
 База по умолчанию — Git commit из `base_sha`. Для dirty-базы укажи `**Вид базы:** snapshot` в плане.
 До первой правки выполни `attempt-evidence.py snapshot <корень> <slug>` из `skills/sdlc-verify/tools`.
 Сохрани снимок и SHA-256. Все проверки используют одну базу.
+Preflight принимает доступные slash-skill через повторяемый `--available-skill <id>`; наличие файла навыка на диске доступность не подтверждает.
 
 Это переносимый Markdown-флоу. Hooks Claude Code и защиты Runner в комплект не входят.
 Витки со `state.json` продолжай в Runner. Коммит и push требуют явного запроса.

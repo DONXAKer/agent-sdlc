@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch as mock_patch
 
 REPO = Path(__file__).resolve().parent.parent
 TOOLS = REPO / "implementations" / "claude-code" / "skills" / "sdlc-verify" / "tools"
@@ -87,6 +88,38 @@ class PreflightTests(unittest.TestCase):
         missing = [r for r in rows if r["status"] == "missing"]
         self.assertEqual([r["gate"] for r in missing], ["Тесты"])
         self.assertEqual(missing[0]["token"], "definitely-missing-tool-xyz")
+
+    def test_slash_skill_requires_explicit_registration(self):
+        self.write_gates('/sdlc-intent')
+        (self.root / 'sdlc-intent').write_text('файл не регистрирует skill', encoding='utf-8')
+        row = next(r for r in self.mod.preflight(self.root, 'этап 6', builtin_review=True)
+                   if r['gate'] == 'Тесты')
+        self.assertEqual(row['status'], 'missing')
+        self.assertIn('--available-skill sdlc-intent', row['detail'])
+        row = next(r for r in self.mod.preflight(
+            self.root, 'этап 6', builtin_review=True, available_skills=['sdlc-intent'])
+                   if r['gate'] == 'Тесты')
+        self.assertEqual(row['status'], 'ok')
+        cmd = [sys.executable, str(PREFLIGHT), str(self.root), '--builtin-review']
+        self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
+        registered = subprocess.run([*cmd, '--available-skill', 'sdlc-intent'],
+                                    capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(registered.returncode, 0, registered.stdout + registered.stderr)
+        self.write_gates('git status')
+        self.assertEqual(next(r for r in self.mod.preflight(self.root, 'этап 6', builtin_review=True)
+                              if r['gate'] == 'Тесты')['status'], 'ok')
+
+    def test_runner_lite_forwards_each_available_skill(self):
+        runner = load(TOOLS / 'runner-lite.py', 'runner_lite_preflight')
+        argv = ['runner-lite.py', 'prepare', str(self.root), 'T-1', '1', '--locator', 'locator.md',
+                '--available-skill', 'sdlc-intent', '--available-skill', 'sdlc-plan']
+        with mock_patch.object(sys, 'argv', argv), mock_patch.object(runner, 'run') as run:
+            runner.main()
+        args = run.call_args_list[0].args
+        self.assertEqual(args[0], 'gates-preflight.py')
+        self.assertEqual(args.count('--available-skill'), 2)
+        self.assertIn('sdlc-intent', args)
+        self.assertIn('sdlc-plan', args)
 
     def test_relative_path_command(self):
         (self.root / "gradlew").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -227,6 +260,49 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(json.loads(proc.stdout)["diff_matches_tree"])
         # старая форма вызова без подкоманды по-прежнему принимается
         self.assertEqual(self.run_tool("--verify", str(self.root), "T-1", "1", "1").returncode, 1)
+
+    def test_write_captures_files_created_by_tests(self):
+        (self.root / "app.py").write_text("print('v2')\n", encoding="utf-8")
+        proc = self.run_tool("write", str(self.root), "T-1", "1", "1", "--tests-cmd",
+                             "printf 'report\\n' > generated.json")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        patch = (self.d / "chunk-1-attempt-1-diff.patch").read_text(encoding="utf-8")
+        self.assertIn("generated.json", patch)
+        record = self.evidence()
+        self.assertTrue(record["tests_changed_tree"])
+        self.assertNotEqual(record["pre_test_diff_sha256"], record["diff_sha256"])
+        verified = self.run_tool("verify", str(self.root), "T-1", "1", "1")
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_resume_accepts_test_side_effect_after_interruption(self):
+        (self.root / "app.py").write_text("print('v2')\n", encoding="utf-8")
+        module = load(EVIDENCE, 'attempt_evidence_resume')
+        command = "printf 'report\\n' > generated.json"
+
+        def interrupted(*args, **kwargs):
+            (self.root / 'generated.json').write_text('report\n', encoding='utf-8')
+            raise KeyboardInterrupt
+
+        with mock_patch.object(module, 'run_shell', side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                module.write_mode(self.root, 'T-1', '1', '1', command, None, False)
+        self.assertTrue((self.d / 'chunk-1-attempt-1-pre-test.json').is_file())
+        proc = self.run_tool("write", str(self.root), "T-1", "1", "1", "--resume", "--tests-cmd", command)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        patch = (self.d / "chunk-1-attempt-1-diff.patch").read_text(encoding="utf-8")
+        self.assertIn("generated.json", patch)
+        self.assertFalse((self.d / 'chunk-1-attempt-1-pre-test.json').exists())
+        verified = self.run_tool("verify", str(self.root), "T-1", "1", "1")
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_resume_rejects_unrelated_patch(self):
+        (self.root / 'app.py').write_text("print('v2')\n", encoding='utf-8')
+        patch = self.d / 'chunk-1-attempt-1-diff.patch'
+        patch.write_text('unrelated partial patch\n', encoding='utf-8')
+        proc = self.run_tool('write', str(self.root), 'T-1', '1', '1', '--resume')
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('другой редакции патча', proc.stdout + proc.stderr)
+        self.assertEqual(patch.read_text(encoding='utf-8'), 'unrelated partial patch\n')
 
     def test_tests_hash_survives_crlf_output(self):
         # cmd.exe/PowerShell печатают CRLF; хэш обязан сходиться после записи и чтения

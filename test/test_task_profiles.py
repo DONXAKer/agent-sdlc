@@ -122,7 +122,7 @@ class RunnerLiteTests(unittest.TestCase):
             rows.append(f'| {name} | да | этап 6 | `{command}` |')
         (self.d.parent / 'gates.md').write_text('\n'.join(rows), encoding='utf-8')
         context = {'version': 1, 'commands': [
-            {'command': 'git version', 'inputs': {'PATCH': 'patch', 'LAYER': 'layer'}},
+            {'command': 'git version', 'inputs': {'PATCH': 'chunk_patch', 'LAYER': 'layer'}},
             {'command': 'git --version', 'inputs': {'LAYER': 'layer'}},
         ]}
         (self.d.parent / 'gate-context.json').write_text(json.dumps(context), encoding='utf-8')

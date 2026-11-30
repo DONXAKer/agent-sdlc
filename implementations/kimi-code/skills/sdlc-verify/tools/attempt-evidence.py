@@ -13,9 +13,10 @@ SDLC.md → «Свидетельства производит программа
 Режим записи (этап 5, Phase 5 /sdlc-chunk):
   python attempt-evidence.py write <корень> <slug> <n> <k> [--tests-cmd "<команда>"]
                                    [--executor-model <имя>] [--force]
-    - `chunk-<n>-attempt-<k>-diff.patch` — `git diff <base_sha>` от базы из плана, без `.sdlc/**`,
+    - `chunk-<n>-attempt-<k>-diff.patch` — итоговый diff после команды тестов, без `.sdlc/**`,
       плюс новые нетракованные файлы; байты патча не трогаются (CR/LF как в дереве), пути не
       экранируются (`core.quotepath=false`) — патч применим `git apply` и на CRLF-репозиториях;
+      начальный diff сохраняется до тестов, итоговый отражает файлы, созданные командой тестов;
     - `chunk-<n>-attempt-<k>-tests.txt` — ПОЛНЫЙ вывод команды «Тесты» из набора (или --tests-cmd);
       на Windows команда идёт через Git Bash, если он есть;
     - `chunk-<n>-attempt-<k>-evidence.json` — base_sha, HEAD, sha256 патча и вывода, команда, код
@@ -87,7 +88,7 @@ from sdlc_common import execution_lock, require_execution_owner, watch_execution
 import profile_guard
 
 TOOL = "attempt-evidence.py"
-VERSION = 2
+VERSION = 3
 CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "run-gate", "snapshot", "verify", "write")
 
 
@@ -194,24 +195,53 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
         previous_base = record.get('base', {'kind': 'git', 'id': record.get('base_sha')})
         if previous_base != base:
             raise ValueError('База отличается от истории попыток; создай новый виток')
-    diff = current_diff(root, d, base, snapshot)
-    chunk_diff = None
-    if chunk_preconditions.receipt_path(d, n).is_file():
-        receipt = json.loads(chunk_preconditions.receipt_path(d, n).read_bytes())
-        if 'tree' in receipt:
-            chunk_diff = snapshot_base.snapshot_diff(root, chunk_preconditions.load_tree(root, d, n),
-                                                     git_special=base['kind'] == 'git', d=d)
+    pre_test_diff = current_diff(root, d, base, snapshot)
     chunk_patch = d / f'chunk-{n}-attempt-{k}-chunk.patch'
+    pending_record = d / f'chunk-{n}-attempt-{k}-pre-test.json'
+
+    def current_chunk_diff():
+        if not chunk_preconditions.receipt_path(d, n).is_file():
+            return None
+        receipt = json.loads(chunk_preconditions.receipt_path(d, n).read_bytes())
+        if 'tree' not in receipt:
+            return None
+        return snapshot_base.snapshot_diff(root, chunk_preconditions.load_tree(root, d, n),
+                                           git_special=base['kind'] == 'git', d=d)
+
+    pre_chunk_diff = current_chunk_diff()
+    if chunk_patch.is_symlink():
+        raise ValueError('Патч chunk не должен быть ссылкой')
+    if chunk_patch.exists() and not (force or resume):
+        raise ValueError('Патч chunk уже существует')
     if resume and any(p.exists() for p in (patch, tests_out, chunk_patch)):
-        if not patch.is_file() or read_bytes_text(patch) != diff:
+        pending = None
+        if pending_record.is_file() and not pending_record.is_symlink():
+            pending = json.loads(pending_record.read_bytes())
+        saved_hash = snapshot_base.digest(patch.read_bytes()) if patch.is_file() else None
+        expected_pending = {'version': 1, 'base': base, 'tests_cmd': tests_cmd,
+                            'patch_sha256': saved_hash,
+                            'chunk_patch_sha256': snapshot_base.digest(chunk_patch.read_bytes())
+                            if chunk_patch.is_file() else None}
+        patch_matches = patch.is_file() and read_bytes_text(patch) == pre_test_diff
+        if not patch_matches and pending != expected_pending:
             raise ValueError('Незавершённая попытка относится к другой редакции патча')
-        if chunk_patch.exists() and read_bytes_text(chunk_patch) != chunk_diff:
-            raise ValueError('Патч chunk отличается от незавершённой попытки')
+        if chunk_patch.exists():
+            chunk_matches = read_bytes_text(chunk_patch) == pre_chunk_diff
+            if not chunk_matches and (not isinstance(pending, dict)
+                                      or pending.get('chunk_patch_sha256') != snapshot_base.digest(chunk_patch.read_bytes())):
+                raise ValueError('Патч chunk отличается от незавершённой попытки')
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_bytes_text(patch, diff)
+    write_bytes_text(patch, pre_test_diff)
+    pending = {'version': 1, 'base': base, 'tests_cmd': tests_cmd,
+               'patch_sha256': snapshot_base.digest(patch.read_bytes()),
+               'chunk_patch_sha256': snapshot_base.digest(chunk_patch.read_bytes())
+               if chunk_patch.is_file() else None}
+    write_bytes_text(pending_record, json.dumps(pending, ensure_ascii=False, indent=2) + '\n')
     rc, output = run_shell(tests_cmd, root, env={**os.environ, **context})
     require_execution_owner()
     missing = missing_tool(output, tests_cmd, rc)
+    diff = current_diff(root, d, base, snapshot)
+    chunk_diff = current_chunk_diff()
     write_bytes_text(patch, diff)
     write_bytes_text(tests_out, output)
     last_line = next((ln for ln in reversed(output.splitlines()) if ln.strip()), "")
@@ -223,6 +253,7 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
         'preconditions': {'errors': chunk_preconditions.errors(root, d, n),
                           'receipt_sha256': snapshot_base.digest(chunk_preconditions.receipt_path(d, n).read_bytes())
                           if chunk_preconditions.receipt_path(d, n).is_file() else None},
+        "pre_test_diff_sha256": sha256(pre_test_diff), "tests_changed_tree": pre_test_diff != diff,
         "diff_sha256": sha256(diff), "diff_empty": not diff.strip(), "diffstat": diffstat(diff),
         "tests_cmd": tests_cmd, "tests_exit": rc, "tests_sha256": sha256(output), 'gate_context': context, 'layer': layer,
         "tests_last_line": last_line[:200], "missing_tool": missing,
@@ -232,12 +263,15 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
     if tracking is not None:
         record['candidate_tracking'] = tracking
     if chunk_diff is not None:
+        if chunk_patch.is_symlink():
+            raise ValueError('Патч chunk не должен быть ссылкой')
         if chunk_patch.exists() and not (force or resume):
             raise ValueError('Патч chunk уже существует')
         write_bytes_text(chunk_patch, chunk_diff)
         record['chunk_diff'] = {'path': chunk_patch.name, 'sha256': sha256(chunk_diff),
                                 'diffstat': diffstat(chunk_diff)}
     write_bytes_text(evidence, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    pending_record.unlink(missing_ok=True)
     print(json.dumps({key: record[key] for key in ("diff_empty", "diffstat", "tests_exit", "missing_tool")},
                      ensure_ascii=False))
     print(f"записано: {patch.name}, {tests_out.name}, {evidence.name}")

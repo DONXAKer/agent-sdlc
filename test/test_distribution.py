@@ -320,6 +320,20 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse((dest / '.agents/skills/sdlc-run/.env').exists())
         record = json.loads((dest / '.codex/sdlc-installation.json').read_text(encoding='utf-8'))
         self.assertFalse(any('local.py' in name or '.env' in name for name in record['files']))
+        saved = dest / '.codex/sdlc-profile-manifest.json'
+        self.assertEqual(saved.read_bytes(), (base / 'manifest.json').read_bytes())
+        self.assertEqual(self.install(base, dest).returncode, 0)
+        saved.write_bytes(b'tampered')
+        checked = subprocess.run([sys.executable, str(base / 'install-codex.py'), '--project', str(dest), '--check'],
+                                 capture_output=True, encoding='utf-8')
+        self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+        self.assertEqual(self.install(base, dest).returncode, 0)
+        self.assertEqual(saved.read_bytes(), (base / 'manifest.json').read_bytes())
+        self.assertTrue(any(path.read_bytes() == b'tampered' for path in
+                            (dest / '.codex').glob('sdlc-backup-*/.codex/sdlc-profile-manifest.json')))
+        saved.unlink()
+        self.assertNotEqual(subprocess.run([sys.executable, str(base / 'install-codex.py'),
+                                            '--project', str(dest), '--check'], capture_output=True).returncode, 0)
 
     def test_install_rejects_linked_source_directory(self):
         base = self.root / distribution.CODEX

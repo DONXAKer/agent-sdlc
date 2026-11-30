@@ -62,6 +62,33 @@ class GateContextTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate_context(self.root, self.d, 'git --version', n, k)
 
+    def test_chunk_patch_is_fixed_to_safe_attempt_path(self):
+        self.contract({'PATCH': 'chunk_patch'})
+        for n, k in ((1, 1), ('../escape', 1), (1, '0')):
+            with self.assertRaises(ValueError):
+                gate_context(self.root, self.d, 'git --version', n, k)
+        patch = self.d / 'chunk-2-attempt-3-chunk.patch'
+        patch.write_text('патч', encoding='utf-8')
+        self.assertEqual(gate_context(self.root, self.d, 'git --version', 2, 3)['PATCH'], str(patch))
+        for name in gate_evidence.PATCH_GATES:
+            context = gate_evidence.configured_context(self.root, self.d, name, 'git --version', 2, 3, None)
+            self.assertEqual(context['PATCH'], str(patch))
+        self.contract({'PATCH': 'patch'})
+        (self.d / 'chunk-2-attempt-3-diff.patch').write_text('полный патч', encoding='utf-8')
+        for name in gate_evidence.PATCH_GATES:
+            with self.assertRaisesRegex(ValueError, 'chunk_patch'):
+                gate_evidence.configured_context(self.root, self.d, name, 'git --version', 2, 3, None)
+        self.contract({'PATCH': 'chunk_patch'})
+        outside = self.root / 'outside.patch'
+        outside.write_text('вне витка', encoding='utf-8')
+        patch.unlink()
+        try:
+            patch.symlink_to(outside)
+        except OSError:
+            self.skipTest('Среда не разрешает файловые ссылки')
+        with self.assertRaisesRegex(ValueError, 'выходит за каталог'):
+            gate_context(self.root, self.d, 'git --version', 2, 3)
+
     def test_named_tests_gate_distinguishes_reused_and_fresh_report(self):
         reports = self.root / 'reports'
         reports.mkdir()

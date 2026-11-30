@@ -527,6 +527,8 @@ def gate_context(root, d, command, chunk=None, attempt=None, layer=None, allow_p
     values = {'slug': d.name, 'chunk': str(chunk) if chunk is not None else None,
               'attempt': str(attempt) if attempt is not None else None, 'layer': layer,
               'patch': str(d / f'chunk-{chunk}-attempt-{attempt}-diff.patch')
+              if chunk is not None and attempt is not None else None,
+              'chunk_patch': str(d / f'chunk-{chunk}-attempt-{attempt}-chunk.patch')
               if chunk is not None and attempt is not None else None}
     result = {}
     for name, source in inputs.items():
@@ -539,7 +541,7 @@ def gate_context(root, d, command, chunk=None, attempt=None, layer=None, allow_p
             raise ValueError(f'Ошибка конфигурации: недопустимый вход {source}')
         if source == 'slug' and (not re.fullmatch(r'[\w.-]+', value) or value in ('.', '..')):
             raise ValueError('Ошибка конфигурации: недопустимый slug')
-        if source == 'patch':
+        if source in ('patch', 'chunk_patch'):
             if not all(re.fullmatch('[1-9][0-9]*', str(item)) for item in (chunk, attempt)):
                 raise ValueError('Ошибка конфигурации: недопустимый адрес патча')
             patch = Path(value)

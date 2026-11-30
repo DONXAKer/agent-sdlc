@@ -155,6 +155,19 @@ class ScaffoldTests(unittest.TestCase):
         self.assertIn("attempts: 3", h)  # как attempt_nums: строка-образец с ‹дата› не попытка, дата не обязательна
         self.assertIn("**Приёмка:** принял ‹имя› · ‹дата›", h)
 
+    def test_existing_handoff_v4_appends_without_v5_migration(self):
+        handoff = self.d / 'handoff.md'
+        original = ('<!-- sdlc-template: handoff v4 -->\n# Передача контекста\n\n'
+                    '## Виток 1 — 2026-08-01\n\n- **Приёмка:** не принималась\n')
+        handoff.write_text(original, encoding='utf-8')
+        result = run(SCAFFOLD, self.root, 'handoff', 'T-1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = handoff.read_text(encoding='utf-8')
+        self.assertTrue(text.startswith(original.rstrip('\n') + '\n\n## Виток 2'))
+        self.assertNotIn('handoff v5', text)
+        self.assertNotIn('### Полный список пунктов приёмки', text)
+        self.assertIn('| Гейт | Статус |', text)
+
     def test_bad_argv_is_exit_2(self):
         self.assertEqual(run(SCAFFOLD, self.root, "chunk-journal", "T-1", "--chunk").returncode, 2)
         self.assertEqual(run(SCAFFOLD, self.root, "nope", "T-1").returncode, 2)

@@ -66,9 +66,11 @@ def _validate_review_structure(review, claim_ids=None):
     obj = expect_keys(
         review, "review",
         {"schema_version", "claims", "findings", "scope", "invariants", "regressions", "retry_instruction"},
-        {"schema_version", "claims", "findings", "scope", "invariants", "regressions", "retry_instruction"},
+        {"schema_version", "claims", "findings", "scope", "invariants", "invariants_semantics", "regressions", "retry_instruction"},
         errors,
     )
+    if "invariants_semantics" in obj and obj["invariants_semantics"] != "confirmed-only":
+        errors.append("review.invariants_semantics должен быть confirmed-only")
     if obj.get("schema_version") != REVIEW_VERSION:
         errors.append("review.schema_version: ожидается agent-sdlc/verify-review/v1")
     seen = set()
@@ -263,8 +265,9 @@ def validate_state(state):
             errors.append("passed допустим только на verify/handoff")
         if any(item["status"] in {"failed", "uncertain"} for item in review["claims"]):
             errors.append("passed противоречит failed/uncertain claims")
-        if any(review[field] for field in ("findings", "scope", "invariants", "regressions")):
-            errors.append("passed противоречит открытым findings")
+        if (any(review[field] for field in ("findings", "scope", "regressions"))
+                or (review["invariants"] and review.get("invariants_semantics") != "confirmed-only")):
+            errors.append("passed противоречит findings или legacy invariants")
         limit = 7 if state["stage"] == "handoff" else 6
         required = {"Сборка", "Тесты", "Scope: файлы вне плана", "Анти-обход тест-гейта", "Ревью независимым агентом"}
         if any(g["name"] in required and g["stage"] != 6 for g in state["gates"]):

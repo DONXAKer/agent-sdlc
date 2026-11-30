@@ -204,7 +204,7 @@ def plan_more_chunks(plan: str, cur: str) -> bool:
     упоминаний chunk-N с номером выше текущего означает, что план закрыт."""
     line = next((ln for ln in (plan or "").splitlines()
                  if "Уходит следующим chunk'ам" in ln), "")
-    nums = [int(x) for x in re.findall(r"chunk-(\d+)", line)]
+    nums = [int(x) for x in re.findall(r"chunk\s*-?\s*(\d+)", line, re.I)]
     try:
         cur_n = int(cur)
     except (TypeError, ValueError):
@@ -272,6 +272,150 @@ def acceptance_claim_errors(report, expected):
         problems.append('неизвестные ID: ' + ', '.join(unknown))
     if missing:
         problems.append('отсутствуют ID: ' + ', '.join(missing))
+    return problems
+
+
+def acceptance_claim_ids(report):
+    section = next((part for part in md_sections(report or '') if part.startswith('1. Пункты приёмки')), '')
+    return [match.group(1) for line in section.splitlines()
+            if (match := re.match(r'^\|\s*(claim-\d+)\b[^|]*\|', line))]
+
+
+def chunk_context(d, chunk):
+    """Верни сохранённые для chunk план и intent либо актуальные версии."""
+    plan = d / f'.chunk-{chunk}-plan.md'
+    intent = d / f'.chunk-{chunk}-intent.md'
+    return (read(plan) if plan.is_file() else read(d / 'plan.md') or '',
+            read(intent) if intent.is_file() else read(d / 'intent.md') or '')
+
+
+def deferred_claim_chunks(plan):
+    line = next((ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln), '')
+    assignments = {}
+    for clause in re.split(r'[;\n]', line):
+        claims = claims_in(clause)
+        targets = re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)
+        if claims and len(targets) == 1:
+            assignments.update({claim: int(targets[0]) for claim in claims})
+    if assignments:
+        return assignments
+    claims = list(re.finditer(r'claim-\d+', line, re.I))
+    for index, claim in enumerate(claims):
+        end = claims[index + 1].start() if index + 1 < len(claims) else len(line)
+        after = line[claim.end():end]
+        before = line[:claim.start()]
+        match = re.search(r'chunk\s*-?\s*(\d+)', after, re.I)
+        if match is None:
+            previous = list(re.finditer(r'chunk\s*-?\s*(\d+)', before, re.I))
+            match = previous[-1] if previous else None
+        if match is not None:
+            assignments[claim.group(0)] = int(match.group(1))
+    return assignments
+
+
+def claims_for_chunk(plan, chunk, all_claims=None):
+    """Верни claims карточек «Шаг» с учётом канонического переноса."""
+    plan = plan or ''
+    chunk = int(chunk)
+    steps = list(re.finditer(r'(?m)^### Шаг\s+[1-9]\d*\s+.*$', plan))
+    deferred = deferred_claim_chunks(plan)
+    if deferred and chunk > max({1, *deferred.values()}):
+        return set(), [f'в плане нет назначения claims для chunk-{chunk}']
+    if not steps and not deferred:
+        return set(all_claims or []), []
+    direct = set()
+    for match in steps:
+        body = re.split(r'(?m)^#{1,3}\s+', plan[match.end():], maxsplit=1)[0]
+        assigned = re.search(r'(?im)^\s*-\s*закрывает:\s*(.*)$', body)
+        if assigned:
+            direct.update(claims_in(assigned.group(1)))
+    expected = (direct - {claim for claim, target in deferred.items() if target != chunk})
+    expected.update(claim for claim, target in deferred.items() if target == chunk)
+    if not steps and all_claims is not None:
+        expected.update(set(all_claims) - {claim for claim, target in deferred.items() if target > chunk})
+    unknown = sorted(expected - set(all_claims)) if all_claims is not None else []
+    errors = ['план назначает неизвестные ID: ' + ', '.join(unknown)] if unknown else []
+    return expected, errors
+
+
+def multi_chunk_context(d, plan, reports=()):
+    if deferred_claim_chunks(plan):
+        return True
+    if any(deferred_claim_chunks(read(path) or '') for path in d.glob('.chunk-*-plan.md')):
+        return True
+    paths = [item[0] if isinstance(item, tuple) else item for item in reports]
+    chunks = {int(match.group(1)) for path in paths
+              if (match := re.search(r'verification-report-(\d+)-attempt-\d+', path.name))}
+    return bool(chunks - {1}) or any(re.fullmatch(r'\.chunk-(?:[2-9]|[1-9]\d+)-plan\.md', path.name)
+                                    for path in d.glob('.chunk-*-plan.md'))
+
+
+def handoff_claim_errors(d, reports):
+    """Сверь последние отчёты chunk'ов с их назначением в плане."""
+    latest = {}
+    for path, report in reports:
+        match = re.search(r'verification-report-(\d+)-attempt-(\d+)', path.name)
+        if not match:
+            continue
+        chunk, attempt = map(int, match.groups())
+        if chunk not in latest or attempt > latest[chunk][0]:
+            latest[chunk] = (attempt, report)
+
+    errors = []
+    for chunk, (_, report) in sorted(latest.items()):
+        plan, intent = chunk_context(d, chunk)
+        expected, assignment_errors = claims_for_chunk(plan, chunk, claims_in(intent))
+        local_errors = acceptance_claim_errors(report, expected)
+        if assignment_errors or local_errors:
+            details = '; '.join(assignment_errors + local_errors)
+            errors.append(f'chunk-{chunk}: {details}')
+    return errors
+
+
+def handoff_claim_status_errors(handoff, intent, required):
+    """Проверь сквозной список claims и статусов в handoff."""
+    if not required:
+        return []
+    text = handoff or ''
+    cycles = list(re.finditer(r'(?m)^## Виток\b', text))
+    if cycles:
+        text = text[cycles[-1].start():]
+    rows = None
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        cells = [cell.strip().strip('`*_') for cell in line.strip().strip('|').split('|')]
+        if (len(cells) < 3 or [cell.casefold() for cell in cells[:2]] != ['claim', 'статус']
+                or not cells[2].casefold().startswith('основание')):
+            continue
+        table_rows = []
+        for row in lines[index + 2:]:
+            if not row.strip().startswith('|'):
+                break
+            values = [cell.strip().strip('`*_') for cell in row.strip().strip('|').split('|')]
+            if len(values) >= 3 and re.fullmatch(r'claim-\d+', values[0]):
+                table_rows.append((values[0], values[1].casefold(), values[2]))
+        rows = table_rows
+    if not rows:
+        return ['handoff не содержит полной таблицы claims']
+    expected = claims_in(intent)
+    ids = [claim for claim, _, _ in rows]
+    repeated = sorted(claim for claim in set(ids) if ids.count(claim) > 1)
+    unknown = sorted(set(ids) - expected)
+    missing = sorted(expected - set(ids))
+    bad_status = sorted({status for _, status, _ in rows
+                         if status not in {'passed', 'failed', 'uncertain', 'manual'}})
+    empty_basis = sorted({claim for claim, _, basis in rows if not basis})
+    problems = []
+    if repeated:
+        problems.append('повторные ID: ' + ', '.join(repeated))
+    if unknown:
+        problems.append('неизвестные ID: ' + ', '.join(unknown))
+    if missing:
+        problems.append('отсутствуют ID: ' + ', '.join(missing))
+    if bad_status:
+        problems.append('неизвестные статусы: ' + ', '.join(bad_status))
+    if empty_basis:
+        problems.append('нет основания: ' + ', '.join(empty_basis))
     return problems
 
 
@@ -519,8 +663,61 @@ def review_report_errors(d, report_path, report):
             review, error = module.extract_json(read(path) or '')
             if error or not isinstance(review, dict):
                 raise ValueError(error or 'Подтверждённый ответ ревью должен быть объектом')
-            if any(review.get(section) for section in ('findings', 'scope', 'invariants', 'regressions')):
-                return ['Квитанция этой попытки подтверждает ответ с блокирующей находкой']
+            claims = review.get('claims', [])
+            plan, intent = chunk_context(d, n)
+            intent_claims = claims_in(intent)
+            expected, assignment_errors = claims_for_chunk(
+                plan, n, intent_claims)
+            claim_ids = [claim.get('id') for claim in claims if isinstance(claim, dict)]
+            repeated = sorted({str(cid) for cid in claim_ids if claim_ids.count(cid) > 1})
+            missing = sorted(expected - set(claim_ids))
+            foreign = sorted({str(cid) for cid in claim_ids if cid not in expected})
+            unknown = sorted({cid for cid in claim_ids
+                              if not isinstance(cid, str) or cid not in intent_claims}, key=str)
+            invalid_status = sorted({str(claim.get('status')) for claim in claims
+                                     if not isinstance(claim, dict) or claim.get('status') not in
+                                     {'passed', 'failed', 'uncertain', 'manual'}})
+            deferred = set()
+            git_config_path = d / 'git-operation.json'
+            before_postcheck = not re.search(r'\*\*passed:\*\*\s*true\b', report)
+            if before_postcheck and git_config_path.exists():
+                try:
+                    git_config = json.loads(chunk_preconditions.artifact(d, git_config_path.name).read_bytes())
+                    deferred_map = git_config.get('deferred', {})
+                    if isinstance(deferred_map, dict):
+                        deferred = set()
+                        for cid, kind in deferred_map.items():
+                            if not isinstance(cid, str) or kind not in {'commit', 'parents', 'ancestry', 'paths'}:
+                                continue
+                            row = next((line for line in intent.splitlines()
+                                        if re.match(rf'^\|\s*{re.escape(cid)}\b', line)), '')
+                            if f'[git-result:{kind}]' in row and '[manual]' not in row:
+                                deferred.add(cid)
+                except (OSError, ValueError, TypeError):
+                    deferred = set()
+            bad_status = sorted(claim.get('id', '?') for claim in claims
+                                if isinstance(claim, dict) and claim.get('id') in expected
+                                and claim.get('status') != 'passed'
+                                and not (claim.get('id') in deferred and claim.get('status') == 'uncertain'))
+            if assignment_errors or repeated or missing or foreign or unknown or invalid_status or bad_status:
+                details = assignment_errors[:]
+                if repeated:
+                    details.append('повторные ID текущего chunk: ' + ', '.join(repeated))
+                if missing:
+                    details.append('отсутствуют ID текущего chunk: ' + ', '.join(missing))
+                if foreign:
+                    details.append('чужие ID текущего chunk: ' + ', '.join(foreign))
+                if unknown:
+                    details.append('неизвестные ID: ' + ', '.join(unknown))
+                if invalid_status:
+                    details.append('неизвестные статусы: ' + ', '.join(invalid_status))
+                if bad_status:
+                    details.append('непринятый статус текущего chunk: ' + ', '.join(bad_status))
+                return ['Квитанция ревью не подтверждает claims chunk: ' + '; '.join(details)]
+            blockers = module.blocking_errors(review)
+            if blockers:
+                return ['Квитанция этой попытки подтверждает ответ с блокирующей находкой: '
+                        + '; '.join(blockers)]
         except (OSError, ValueError, TypeError, AttributeError) as error:
             return [f'Квитанция ревью этой попытки не подтверждена: {error}']
     if action_of(report) not in ('retry', 'escalate'):
@@ -854,12 +1051,30 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                         "история возвратов стирается — отчёт попытки затёрт или не записан")
 
     # --- 5. Claims сквозные + структура листа --------------------------------------------------
-    if intent and plan and last_report:
-        ci, cr = claims_in(intent), claims_in(last_report)
-        claim_problems = acceptance_claim_errors(last_report, ci)
-        v.check(ci == cr and not claim_problems, "claims intent == verification",
-                f"разница: {sorted(ci ^ cr)}" + (('; ' + '; '.join(claim_problems)) if claim_problems else ''),
-                "отчёт приёмки не покрывает лист 1:1; каждый ID должен встречаться ровно один раз")
+    if intent and plan and last_report and full:
+        report_errors = handoff_claim_errors(
+            d, [(path, texts.get(path.name) or '') for path in reports])
+        v.check(not report_errors, "claims verification соответствуют chunk",
+                '; '.join(report_errors),
+                "каждый отчёт приёмки должен содержать claims назначенного chunk ровно по одному")
+        status_errors = handoff_claim_status_errors(
+            handoff, intent, multi_chunk_context(d, plan, reports))
+        v.check(not status_errors, "полный список claims в handoff",
+                '; '.join(status_errors),
+                "заполни таблицу handoff для каждого claim из intent с итоговым статусом и основанием")
+    elif intent and plan and last_report:
+        ci = claims_in(intent)
+        report_chunk = re.search(r"verification-report-(\d+)-attempt-\d+", reports[-1].name)
+        expected_claims, assignment_problems = claims_for_chunk(
+            plan, report_chunk.group(1) if report_chunk else current_chunk, ci)
+        cr = set(acceptance_claim_ids(last_report))
+        claim_problems = acceptance_claim_errors(last_report, expected_claims)
+        v.check(cr == expected_claims and not claim_problems and not assignment_problems,
+                "claims intent == verification",
+                f"разница: {sorted(expected_claims ^ cr)}"
+                + (('; ' + '; '.join(assignment_problems + claim_problems))
+                   if assignment_problems or claim_problems else ''),
+                "отчёт приёмки должен содержать только назначенные claims chunk ровно по одному")
     if intent and plan and readiness:
         for ok, name, detail in preparation_checks(intent, plan, readiness,
                                                   chunk_preconditions.contour(intent) == 'мелкий'):

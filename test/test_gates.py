@@ -310,6 +310,25 @@ class TestsClaimsTests(Base):
         self.assertEqual((rc, res["status"]), (0, "pass"))
         self.assertIn("claim-2", out)
 
+    def test_chunk_patch_excludes_dirty_baseline_and_keeps_negative_control(self):
+        cumulative = self.write_patch({
+            'tests/test_app.py': (['x'], ['x', 'def test_claim_1_ok():', '    pass']),
+            'tests/test_previous.py': (['x'], ['x', 'def test_unlabeled_previous():', '    pass']),
+        })
+        rc, res, _ = run('tests_claims.py', self.root, 'S-1', cumulative)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any('test_unlabeled_previous' in item for item in res['evidence']))
+        chunk = self.d / 'chunk-1-attempt-1-chunk.patch'
+        chunk.write_text(patch({'tests/test_app.py': (['x'], ['x', 'def test_claim_1_ok():', '    pass'])}),
+                         encoding='utf-8')
+        rc, res, out = run('tests_claims.py', self.root, 'S-1', chunk)
+        self.assertEqual((rc, res['status']), (0, 'pass'), out)
+        chunk.write_text(patch({'tests/test_app.py': (['x'], ['x', 'def test_unlabeled_new():', '    pass'])}),
+                         encoding='utf-8')
+        rc, res, _ = run('tests_claims.py', self.root, 'S-1', chunk)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any('test_unlabeled_new' in item for item in res['evidence']))
+
     def test_junit_tag_after_test_annotation(self):
         p = self.write_patch({"src/test/java/XTest.java": (["x"], ["x", "@Test", "@Tag(\"claim-2\")",
                                                                      "void replayReturnsFirst() {", "}"])})

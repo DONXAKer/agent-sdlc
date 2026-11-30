@@ -222,6 +222,8 @@ def main() -> int:
     text = fill(stage, root, slug, n, k, run)
     if target.exists() and not a.force:
         if stage == "handoff":
+            if re.search(r'(?m)^<!-- sdlc-template: handoff v4 -->$', existing):
+                text = re.sub(r'(?ms)^### Полный список пунктов приёмки\n.*?(?=^\| Гейт \| Статус \|)', '', text)
             body = text.split("## Виток", 1)[1]
             target.write_text(existing.rstrip("\n") + "\n\n## Виток" + body, encoding="utf-8")
             print(f"дописана секция «Виток {run}»: {target}")

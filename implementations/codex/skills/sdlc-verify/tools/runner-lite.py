@@ -71,6 +71,8 @@ def main():
         if name == 'prepare':
             command.add_argument('--locator', required=True)
             command.add_argument('--builtin-review', action='store_true')
+            command.add_argument('--available-skill', action='append', default=[], metavar='ID',
+                                 help='Подтверждённый вызывающей средой slash-skill; повторяй для каждого ID')
         if name == 'check':
             command.add_argument('--executor-model', required=True)
             command.add_argument('--layer', help='Слой проверки, объявленный в контексте команды')
@@ -89,6 +91,7 @@ def main():
     tool = 'attempt-evidence.py'
     if args.operation == 'prepare':
         flags = ['--builtin-review'] if args.builtin_review else []
+        flags += [flag for skill in args.available_skill for flag in ('--available-skill', skill)]
         run('gates-preflight.py', root, '--slug', args.slug, *flags)
         if chunk_preconditions.receipt_path(d, args.chunk).exists():
             problems = chunk_preconditions.errors(root, d, args.chunk)

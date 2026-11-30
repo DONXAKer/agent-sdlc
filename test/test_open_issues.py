@@ -139,6 +139,25 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertIn('Ретроспективу запускай после сохранения handoff', skill)
         self.assertIn('При `action: retry` продолжай текущий chunk', skill)
 
+    def test_stage_skills_follow_explicit_route_selected_by_sdlc_run(self):
+        skills = ROOT / 'implementations/codex/skills'
+        run = (skills / 'sdlc-run/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('Явный выбор в текущем запросе имеет приоритет', run)
+        self.assertIn('Передавай явный выбор маршрута и выбранный slug каждому этапному навыку', run)
+        for stage in ('ask', 'chunk', 'explore', 'handoff', 'intent', 'plan', 'retro', 'seed', 'verify'):
+            with self.subTest(stage=stage):
+                skill = (skills / f'sdlc-{stage}/SKILL.md').read_text(encoding='utf-8')
+                self.assertIn('Следуй явному маршруту и slug, переданным sdlc-run.', skill)
+                self.assertNotIn('остановись и направь продолжение в Runner', skill)
+
+    def test_handoff_v5_preserves_live_v4_without_migration(self):
+        template = (ROOT / 'templates/handoff.template.md').read_text(encoding='utf-8')
+        self.assertTrue(template.startswith('<!-- sdlc-template: handoff v5 -->'))
+        self.assertIn('### Полный список пунктов приёмки', template)
+        skill = (ROOT / 'implementations/codex/skills/sdlc-handoff/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('Существующий `handoff v4` дочитывай без автоматической миграции', skill)
+        self.assertNotIn('handoff v4` замени', skill)
+
     def test_handoff_checks_review_pass_for_each_historical_attempt(self):
         source = ROOT / 'test/flow-verdict-corpus/handoff-green/.sdlc'
         slug = 'handoff-green'
@@ -197,7 +216,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         project = 'Проектные инварианты как ассерты'
         commands = {name: f'"{sys.executable}" gate_fixture.py {mode}'
                     for name, mode in ((scope, 'scope'), (anti, 'anti'), (project, 'project'))}
-        contract = {'version': 1, 'commands': [{'command': commands[name], 'inputs': {'FIXTURE_PATCH': 'patch'}}
+        contract = {'version': 1, 'commands': [{'command': commands[name], 'inputs': {'FIXTURE_PATCH': 'chunk_patch'}}
                                                 for name in (scope, anti)]}
         (self.d.parent / 'gate-context.json').write_text(json.dumps(contract), encoding='utf-8')
         gates = (source / 'gates.md').read_text(encoding='utf-8')
@@ -543,6 +562,15 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         gates = '| Тесты | да | этап 6 | `tests` |\n'
         report = '| Тесты | ✅ | Проверено |\n**passed:** false\n'
         self.assertEqual(git_operation.admission_errors(config, intent, review, gates, report), [])
+        review['invariants'] = [{'kind': 'invariant', 'summary': 'подтверждённый инвариант', 'evidence': []}]
+        self.assertTrue(git_operation.admission_errors(config, intent, review, gates, report))
+        review['invariants_semantics'] = 'confirmed-only'
+        self.assertEqual(git_operation.admission_errors(config, intent, review, gates, report), [])
+        review['findings'] = [{'kind': 'mismatch'}]
+        self.assertTrue(git_operation.admission_errors(config, intent, review, gates, report))
+        review.pop('findings')
+        review.pop('invariants_semantics')
+        review.pop('invariants')
         changed = copy.deepcopy(config)
         changed['authorization'] = ''
         self.assertTrue(git_operation.admission_errors(changed, intent, review, gates, report))
@@ -565,7 +593,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
             gates = gates.replace('встроенная реализация', f'`{command}`', 1)
         (self.d.parent / 'gates.md').write_text(gates, encoding='utf-8')
         (self.d.parent / 'gate-context.json').write_text(json.dumps({'version': 1, 'commands': [
-            {'command': command, 'inputs': {'FIXTURE_PATCH': 'patch'}} for command in gate_commands.values()
+            {'command': command, 'inputs': {'FIXTURE_PATCH': 'chunk_patch'}} for command in gate_commands.values()
         ]}), encoding='utf-8')
         report = self.d / 'verification-report-1-attempt-1.md'
         body = report.read_text(encoding='utf-8').replace('**passed:** true', '**passed:** false')
@@ -615,6 +643,11 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertTrue(git_operation.completion_errors(self.root, self.d))
         for item in review['claims']:
             item['status'] = 'passed'
+        final_review.write_text(json.dumps(review), encoding='utf-8')
+        review['claims'][2]['status'] = 'uncertain'
+        final_review.write_text(json.dumps(review), encoding='utf-8')
+        self.assertTrue(git_operation.completion_errors(self.root, self.d))
+        review['claims'][2]['status'] = 'passed'
         final_review.write_text(json.dumps(review), encoding='utf-8')
         self.assertEqual(git_operation.completion_errors(self.root, self.d), [])
         (self.root / 'app.py').write_bytes(b'answer = 99\r\n')

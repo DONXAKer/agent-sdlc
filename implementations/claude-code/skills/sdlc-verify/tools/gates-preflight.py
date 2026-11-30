@@ -16,7 +16,9 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
 Ничего не запускает.
 
   python gates-preflight.py <корень проекта> [--stage "этап 6"] [--json]
+       [--available-skill <id>]...
   Для контекстного закрытия долга передай --slug <текущий виток>. Без slug такое закрытие не подтверждается.
+Slash-skill `/sdlc-intent` доступен только при явном `--available-skill sdlc-intent`; файлы на диске не учитываются.
 Код возврата: 0 — исполнители доступны; 1 — отсутствует инструмент или ошибочна конфигурация;
 2 — набора нет. Встроенное ревью регистрирует вызывающая среда флагом --builtin-review.
 """
@@ -132,7 +134,8 @@ def script_of(parts: list):
     return None
 
 
-def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=None):
+def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=None, available_skills=None):
+    available_skills = set(available_skills or ())
     gates = root / ARTIFACTS_DIR / "gates.md"
     if not gates.exists():
         return None
@@ -168,6 +171,15 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
             rows.append({"gate": name, "command": cmd, "status": "invalid-command", "detail": str(error)})
             continue
         tok = parts[0] if parts else ""
+        if re.fullmatch(r'/[A-Za-z0-9][A-Za-z0-9_-]*', tok):
+            skill = tok[1:]
+            ok = skill in available_skills
+            detail = (f'Зарегистрирован slash-skill «{skill}»' if ok else
+                      f'slash-skill «{skill}» не зарегистрирован вызывающей средой; '
+                      f'при фактической доступности передай --available-skill {skill}')
+            rows.append({"gate": name, "command": cmd, "token": tok,
+                         "status": "ok" if ok else "missing", "detail": detail})
+            continue
         ok = executable(tok, root)
         detail = "" if ok else f"«{tok}» не найден: ни в PATH, ни как путь от корня проекта"
         script = script_of(parts) if ok else None
@@ -184,13 +196,15 @@ def main() -> int:
     ap.add_argument("root"); ap.add_argument("--stage", default="этап 6"); ap.add_argument("--json", action="store_true")
     ap.add_argument("--builtin-review", action="store_true",
                     help="Вызывающая среда зарегистрировала доступного независимого агента ревью")
+    ap.add_argument('--available-skill', action='append', default=[], metavar='ID',
+                    help='Вызывающая среда подтверждает доступный slash-skill; повторяй для каждого ID')
     ap.add_argument('--slug', help='Текущий виток для проверки области закрытия долга')
     try:
         a = ap.parse_args()
     except SystemExit:
         return 2
     root = Path(a.root).resolve()
-    rows = preflight(root, a.stage, a.builtin_review, a.slug)
+    rows = preflight(root, a.stage, a.builtin_review, a.slug, a.available_skill)
     if rows is None:
         print(f"нет {root / ARTIFACTS_DIR / 'gates.md'} — набор не собран, виток не стартует")
         return 2

@@ -373,6 +373,34 @@ class ProfileTests(unittest.TestCase):
         result = run('prepare', self.root, 'T-1', 1, '--locator', 'locator.md')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_saved_manifest_fallback_priority_and_tamper(self):
+        import subprocess
+        source = ROOT / 'implementations/codex'
+        installed = subprocess.run([sys.executable, str(source / 'install-codex.py'), '--project', str(self.root)],
+                                   capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        tools = self.root / '.agents/skills/sdlc-verify/tools'
+        saved = self.root / '.codex/sdlc-profile-manifest.json'
+        self.assertEqual(saved.read_bytes(), (source / 'manifest.json').read_bytes())
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNotNone(profile_guard.before_prepare(tools))
+        saved.write_bytes(saved.read_bytes() + b'\n')
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'Устаревшая'):
+                profile_guard.before_prepare(tools)
+        with patch.dict(os.environ, {'SDLC_PROFILE_MANIFEST': str(source / 'manifest.json')}):
+            self.assertIsNotNone(profile_guard.before_prepare(tools))
+        saved.write_bytes((source / 'manifest.json').read_bytes())
+        wrong = self.root / 'wrong-manifest.json'
+        wrong.write_bytes(b'{}')
+        with patch.dict(os.environ, {'SDLC_PROFILE_MANIFEST': str(wrong)}):
+            with self.assertRaises(ValueError):
+                profile_guard.before_prepare(tools)
+        saved.unlink()
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'Нет сохранённого'):
+                profile_guard.before_prepare(tools)
+
     def test_current_old_mixed_and_legacy_roots(self):
         import subprocess
         source = ROOT / 'implementations/codex'

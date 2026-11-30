@@ -6,11 +6,12 @@ verify-review-v1.schema.json): статусы `passed|failed|uncertain|manual`; 
 `mismatch|uncovered_behavior` в `findings`, `scope`/`invariant`/`regression` — в одноимённых
 массивах; `schema_version` = `agent-sdlc/verify-review/v1` (нет — подставляется, это
 единственное послабление). Рецензент возвращает рядом с markdown fenced-блок ```json.
+Новый ответ помечает `invariants_semantics: "confirmed-only"`; без маркера непустой `invariants` сохраняет legacy-блокировку.
 
   python review-validate.py <корень> <slug> <n> <k> <файл с ответом рецензента>
   (путь ответа — от корня проекта или абсолютный; относительный ищется и от cwd)
 
-Проверки: JSON-блок разбирается; `claims` — ровно те id, что в задаче; статус из словаря; у
+Проверки: JSON-блок разбирается; `claims` — ровно id, назначенные текущему chunk в архивированном плане (для legacy — все id задачи); статус из словаря; у
 passed/failed — хотя бы одна ссылка evidence (path + anchor); у каждой находки во всех четырёх
 массивах — kind своего массива и evidence с path из патча попытки (или `intent.md`/`plan.md`/
 `gates.md` для находок про артефакты); хотя бы одна ссылка ответа называет путь из патча;
@@ -19,6 +20,7 @@ passed/failed — хотя бы одна ссылка evidence (path + anchor); 
 Код возврата 0 — валиден, 1 — нет, 2 — неверный вызов.
 """
 
+import importlib.util
 import json
 import re
 import sys
@@ -50,6 +52,19 @@ def extract_json(text: str):
         return None, f"JSON не разбирается: {e}"
 
 
+def blocking_errors(review):
+    """Верни блокирующие категории с учётом legacy-семантики invariants."""
+    errors = []
+    marker = review.get('invariants_semantics')
+    if marker is not None and marker != 'confirmed-only':
+        errors.append('invariants_semantics должен быть confirmed-only')
+    if review.get('invariants') and marker != 'confirmed-only':
+        errors.append('legacy invariants без подтверждённой семантики блокируют приёмку')
+    if any(review.get(section) for section in ('findings', 'scope', 'regressions')):
+        errors.append('ответ ревью содержит блокирующую находку')
+    return errors
+
+
 def refs_of(item, where, paths, errors):
     """Ссылки evidence элемента: список валидных (path, anchor); ошибки — в errors."""
     ok, any_patch = [], False
@@ -79,6 +94,9 @@ def validate(review, intent_claims: set, paths: set, primary_paths=None, artifac
     if review.get("schema_version") not in (None, SCHEMA_VERSION):
         errors.append(f"schema_version «{review.get('schema_version')}» ≠ {SCHEMA_VERSION}")
     review.setdefault("schema_version", SCHEMA_VERSION)
+    if ('invariants_semantics' in review
+            and review['invariants_semantics'] != 'confirmed-only'):
+        errors.append("invariants_semantics должен быть confirmed-only")
     claims = review.get("claims")
     if not isinstance(claims, list):
         errors.append("нет массива claims")
@@ -187,6 +205,17 @@ def retain_rejected(d, n, k, raw):
     return name
 
 
+def assigned_claims(d, n):
+    spec = importlib.util.spec_from_file_location('flow_verdict', Path(__file__).with_name('flow-verdict.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    plan, intent = module.chunk_context(d, n)
+    expected, errors = module.claims_for_chunk(plan, n, claims_in(intent))
+    if errors:
+        raise ValueError('; '.join(errors))
+    return expected
+
+
 def main() -> int:
     if len(sys.argv) != 6:
         print(__doc__)
@@ -199,7 +228,6 @@ def main() -> int:
     if not answer.exists():
         print(json.dumps({"valid": False, "errors": [f"файл ответа не найден: {answer}"], "claims": {}}, ensure_ascii=False))
         return 1
-    intent_claims = claims_in(read(d / "intent.md", ""))
     patch = d / f"chunk-{n}-attempt-{k}-diff.patch"
     paths = set(diffstat(patch.read_bytes().decode("utf-8", errors="surrogateescape"))["paths"]) if patch.exists() else set()
     try:
@@ -217,12 +245,13 @@ def main() -> int:
         print(json.dumps({"valid": False, "errors": [err], "claims": {}, 'rejected_review_path': rejected}, ensure_ascii=False))
         return 1
     try:
+        expected_claims = assigned_claims(d, n)
         primary_paths = review_evidence.verify(root, d, n, k)
         artifacts = artifact_aliases(slug)
-        errors, statuses = validate(review, intent_claims, paths, primary_paths, artifacts)
+        errors, statuses = validate(review, expected_claims, paths, primary_paths, artifacts)
         if not errors:
             record = {'version': 2, 'tool': 'review-validate.py', 'slug': slug,
-                      'chunk': int(n), 'attempt': int(k), 'claim_ids': sorted(intent_claims),
+                      'chunk': int(n), 'attempt': int(k), 'claim_ids': sorted(expected_claims),
                       'review_sha256': snapshot_base.digest(raw_answer),
                       'patch_sha256': snapshot_base.digest(patch.read_bytes()),
                       'primary_paths': sorted(primary_paths),

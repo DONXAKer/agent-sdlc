@@ -41,6 +41,10 @@
         "$ref": "#/$defs/finding"
       }
     },
+    "invariants_semantics": {
+      "const": "confirmed-only",
+      "description": "Массив invariants содержит только подтверждённые свойства; нарушения должны находиться в findings. Без маркера действует legacy-семантика."
+    },
     "regressions": {
       "type": "array",
       "items": {

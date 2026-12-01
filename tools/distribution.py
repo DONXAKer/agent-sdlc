@@ -35,7 +35,8 @@ TEMPLATES = {
     'retro-a3': ('retro',),
 }
 RESOURCE_RECORD = CODEX / 'generated-resources.json'
-GUIDES = ('SDLC.md', 'process-quality.md', 'implementation-contract.md', 'runtime-verification.md', 'profiles/guided.md')
+GUIDES = ('SDLC.md', 'process-quality.md', 'implementation-contract.md', 'runtime-verification.md',
+          'review-workflow.md', 'profiles/guided.md')
 # Опубликованные материалы, на которые ссылаются автономные комплекты.
 SOURCE_URL = 'https://github.com/DONXAKer/agent-sdlc/blob/7b4439613295d145a0c37a210b62f9bca42f892f/'
 

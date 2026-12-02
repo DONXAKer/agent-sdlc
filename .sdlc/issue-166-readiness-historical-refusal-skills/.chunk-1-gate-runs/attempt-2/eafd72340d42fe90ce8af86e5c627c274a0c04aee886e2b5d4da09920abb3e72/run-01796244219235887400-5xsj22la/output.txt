@@ -1,0 +1,2 @@
+✅ Scope: файлы вне плана: все файлы патча названы в files_to_touch
+{"gate": "Scope: файлы вне плана", "status": "pass", "evidence": [], "detail": "все файлы патча названы в files_to_touch", "missing_tool": null}

@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
     if not small and not task_profile(intent):
         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
-    for n in (1, 2):
-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
+    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
+                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
+                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
+    # Только второй прогон допускает переход к планированию.
+    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
+                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
+                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
     return checks
 
 

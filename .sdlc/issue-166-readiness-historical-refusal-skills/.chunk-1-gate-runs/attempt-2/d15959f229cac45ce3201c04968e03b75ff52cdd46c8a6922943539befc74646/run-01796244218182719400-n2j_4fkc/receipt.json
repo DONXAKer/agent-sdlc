@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "tool": "attempt-evidence.py run-gate",
+  "slug": "issue-166-readiness-historical-refusal-skills",
+  "base": {
+    "kind": "git",
+    "id": "a58762f8931afc40cb9b91b57bd7128d37564854"
+  },
+  "chunk": 1,
+  "attempt": 2,
+  "gate": "Тесты",
+  "command": "python -m unittest test.test_issue_regressions && python test/run-corpus.py",
+  "patch_sha256": "f814675ed9e6cf42b4fc498cecf9878732d678ef62e163b333d0e6f9dfcef296",
+  "evidence_sha256": "fb6d6f3f21463be9a1fad08ee67f64edfc2f8f0a31ca7b5e463a02f06d713fc6",
+  "duration_ms": 20829,
+  "session_id": "f07b1bf0e8314e82aaff3c85ee974306",
+  "pid": 94768,
+  "exit_code": 0,
+  "output_sha256": "8e2d36cda6d5d9ef392e6055053ca5e2434966182a0f20c3e78e8d8bf7eb7903",
+  "layer": null,
+  "context": {}
+}

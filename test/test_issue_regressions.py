@@ -96,6 +96,25 @@ class ParserRegressions(unittest.TestCase):
         checks = flow.preparation_checks(intent, '| claim-1 | Проверка |', '', small=True)
         self.assertIn((False, 'claim-ID уникальны', 'повторные ID: claim-1'), checks)
 
+    def test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run(self):
+        intent = '| claim-1 | Проверить переход | тест состояния |\n'
+        plan = '| claim-1 | Проверка перехода |\n'
+        early_refusal = ('## Прогон 1\n**Вердикт прогона 1:** не готова — нужен ответ.\n'
+                         '**Вердикт прогона 2:** готова — ответ получен.\n')
+        checks = flow.preparation_checks(intent, plan, early_refusal, small=True)
+        self.assertIn((True, 'readiness: прогон 2 — «готова»',
+                       'вердикт: готова — ответ получен.; ожидается: готова или готова — пояснение'), checks)
+        self.assertIn((True, 'readiness: прогон 1 — историческая диагностика',
+                       'вердикт: не готова — нужен ответ.; ожидается: готова или готова — пояснение; не блокирует'), checks)
+
+        late_refusal = early_refusal.replace('готова — ответ получен', 'не готова — ответ отсутствует')
+        checks = flow.preparation_checks(intent, plan, late_refusal, small=True)
+        self.assertTrue(any(not ok and name == 'readiness: прогон 2 — «готова»' for ok, name, _ in checks))
+
+        missing_second = '**Вердикт прогона 1:** не готова — нужен ответ.\n'
+        checks = flow.preparation_checks(intent, plan, missing_second, small=True)
+        self.assertTrue(any(not ok and name == 'readiness: прогон 2 — «готова»' for ok, name, _ in checks))
+
     def test_plans_document_required_size_explanation(self):
         templates = [ROOT / 'templates/plan.template.md',
                      *(ROOT / 'implementations').glob('*/skills/*/templates/plan.template.md')]

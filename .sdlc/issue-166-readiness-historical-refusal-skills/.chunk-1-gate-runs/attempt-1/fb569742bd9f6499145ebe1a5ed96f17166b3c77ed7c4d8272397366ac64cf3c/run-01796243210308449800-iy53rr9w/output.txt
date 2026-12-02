@@ -1,0 +1,6 @@
+карта claim → тесты: {"claim-1": ["test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run"], "claim-2": ["test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run"], "claim-3": ["test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run"]}
+✅ Сверка тестов с claims: каждый новый тест несёт существующий claim-id (3 пунктов покрыто)
+  - claim-1: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run
+  - claim-2: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run
+  - claim-3: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run
+{"gate": "Сверка тестов с claims", "status": "pass", "evidence": ["claim-1: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run", "claim-2: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run", "claim-3: test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run"], "detail": "каждый новый тест несёт существующий claim-id (3 пунктов покрыто)", "missing_tool": null}

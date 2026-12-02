@@ -1,0 +1,33 @@
+✅ шаблоны: копии в скиллах = корень
+✅ согласованность SDLC.md ↔ шаблоны ↔ скиллы ↔ агенты ↔ константы
+✅ регрессионный корпус flow-verdict.py
+✅ самопосев flow-verdict.py (непойманные мутанты)
+✅ тесты: test_artifact_dictionaries.py
+✅ тесты: test_artifact_targets.py
+✅ тесты: test_base_check.py
+✅ тесты: test_context_evidence.py
+✅ тесты: test_cursor.py
+✅ тесты: test_distribution.py
+✅ тесты: test_evidence_classes_spec.py
+✅ тесты: test_gate_context.py
+✅ тесты: test_gates.py
+✅ тесты: test_guard_and_review.py
+✅ тесты: test_issue_regressions.py
+✅ тесты: test_kimi_code.py
+✅ тесты: test_open_issues.py
+✅ тесты: test_opencode.py
+✅ тесты: test_preflight_regressions.py
+✅ тесты: test_qwen_code.py
+✅ тесты: test_review_path_and_secrets.py
+✅ тесты: test_runtime_contracts.py
+✅ тесты: test_runtime_receipt_discovery.py
+✅ тесты: test_scaffold.py
+✅ тесты: test_snapshot_base.py
+✅ тесты: test_state_contract.py
+✅ тесты: test_state_first_verdict.py
+✅ тесты: test_task_profiles.py
+✅ тесты: test_tools.py
+✅ fixture-планировщик: сборка
+✅ fixture-планировщик: тесты
+
+Все 31 проверок зелёные.

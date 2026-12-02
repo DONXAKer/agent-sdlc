@@ -1,0 +1,11 @@
+.DS_Store
+.claude/
+.obsidian/
+__pycache__/
+/.idea/
+/dist/
+
+# Архивы распространяются через dist/ и GitHub Releases.
+/implementations/agent-sdlc-codex.zip
+/implementations/agent-sdlc-kimi-code.zip
+/.tmp/

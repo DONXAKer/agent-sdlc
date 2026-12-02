@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "tool": "attempt-evidence.py run-gate",
+  "slug": "issue-166-readiness-historical-refusal-skills",
+  "base": {
+    "kind": "git",
+    "id": "a58762f8931afc40cb9b91b57bd7128d37564854"
+  },
+  "chunk": 1,
+  "attempt": 1,
+  "gate": "Анти-обход тест-гейта",
+  "command": "python implementations/claude-code/skills/sdlc-verify/tools/gates/anti_bypass.py \"$SDLC_CHUNK_PATCH\"",
+  "patch_sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+  "evidence_sha256": "5c00cac7810dad5e582ea95e0d822cab554e7575d4c7fab064756645ace20e12",
+  "chunk_patch_sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+  "duration_ms": 325,
+  "session_id": "142075f53c5b414f8b2f2e97e1f0e3c0",
+  "pid": 57312,
+  "exit_code": 0,
+  "output_sha256": "f618f451e9a497981ff3aeeae7c8a0c154c034197c55bd4924446278f683d4d6",
+  "layer": null,
+  "context": {
+    "SDLC_CHUNK_PATCH": "chunk-1-attempt-1-chunk.patch"
+  }
+}

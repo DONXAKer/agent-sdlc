@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "tool": "attempt-evidence.py run-gate",
+  "slug": "issue-166-readiness-historical-refusal-skills",
+  "base": {
+    "kind": "git",
+    "id": "a58762f8931afc40cb9b91b57bd7128d37564854"
+  },
+  "chunk": 1,
+  "attempt": 1,
+  "gate": "Сверка тестов с claims",
+  "command": "python implementations/claude-code/skills/sdlc-verify/tools/gates/tests_claims.py . \"$SDLC_SLUG\" \"$SDLC_PATCH\"",
+  "patch_sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+  "evidence_sha256": "5c00cac7810dad5e582ea95e0d822cab554e7575d4c7fab064756645ace20e12",
+  "duration_ms": 287,
+  "session_id": "a78735d98513456997fe72a87f8d08ee",
+  "pid": 21820,
+  "exit_code": 0,
+  "output_sha256": "051db016964c8444982ec234de5cc43cb1619a86be31aa3816a0ac06b8096316",
+  "layer": null,
+  "context": {
+    "SDLC_SLUG": "issue-166-readiness-historical-refusal-skills",
+    "SDLC_PATCH": "chunk-1-attempt-1-diff.patch"
+  }
+}

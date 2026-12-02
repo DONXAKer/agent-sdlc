@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "tool": "flow-verdict.py",
+  "at": "verify",
+  "slug": "issue-166-readiness-historical-refusal-skills",
+  "chunk": 1,
+  "attempt": 2,
+  "report": "verification-report-1-attempt-2.md",
+  "report_sha256": "e02283ee5a04b2a1b719d307c7ea44b9d961e00664372878c883456fc7d32264",
+  "exit_code": 0,
+  "passed": true
+}

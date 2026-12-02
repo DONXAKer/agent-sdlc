@@ -1,0 +1,59 @@
+{
+  "(шапка)": {
+    "hash": "f9279ae5aff1779426aa5f479a99732b668b82f830f17064daae552c828a2e4d",
+    "approvals": 0
+  },
+  "Коротко": {
+    "hash": "27cf1e7f260b59167e195144d5623052df50e7f0cf9c79c4ad4050437d9f8bd9",
+    "approvals": 0
+  },
+  "Зачем": {
+    "hash": "ba36925baf1e8e4e28464fb2576d9ef82a2c50087769b3dca814837e92d59c62",
+    "approvals": 0
+  },
+  "Что делаем": {
+    "hash": "49c0b8949dbb4d8d6cef3c6cfd391fff7eebdc9aaa428ccd2a1b18de81304015",
+    "approvals": 0
+  },
+  "Чего не делаем": {
+    "hash": "425490a0b9263e6e36c0a4703ed5ecdfcd89e87d708e772624df30d6fadf2057",
+    "approvals": 0
+  },
+  "Приёмочный лист": {
+    "hash": "dd0c27250a41ace868d0469d8ea711e082e4706b18d24562f6fd98d7556cf8eb",
+    "approvals": 0,
+    "claim_rows": {
+      "claim-1": "69abcd223a7bd8f92afef47a00acec9e67a418f357bc555ef6a2dc9b0b7daae2",
+      "claim-2": "9e100d273eddef0d27380f690e8066d53bd2ac6019397512aea637f91b081035",
+      "claim-3": "d97e58575439b4d7eed2fef8bf337a3cf7587debf2025faf243578511402bf9a"
+    },
+    "other": "f53e6b0c9f22c3a57cc13b32521f8d8cecb1dafdb465e8c314f855ec5fee1233"
+  },
+  "Обязательные сценарии": {
+    "hash": "fa0d3ae885665a290bb693ee082d971f380d52c816a928ae0fe8640a9c6178ff",
+    "approvals": 0
+  },
+  "Источники и утверждение критериев": {
+    "hash": "fa2f41477bfdad7c413087fd1b6222b13357f9a08101793b29bff34a608b7692",
+    "approvals": 0
+  },
+  "Инварианты": {
+    "hash": "9eb889e4fc0d5ade13df2408facb1cd42d3e0bb3e3f7f80311a019793f0ab323",
+    "approvals": 0
+  },
+  "Когда остановиться и спросить": {
+    "hash": "8cbfd82d93c59b47925658c8a2f28ee9888f1e0b67ddf61e7b14d60ba46a2e4e",
+    "approvals": 0
+  },
+  "Что придётся тронуть": {
+    "hash": "cc1ed372bfde2178abf924d616070a6d0b4110ebca40fea142ac34b10fc5a985",
+    "approvals": 0
+  },
+  "Открытые вопросы": {
+    "hash": "b9a5f61496b9479a9740a51d2ef1c57208660c8120b2ffa2648e8407cd175e8e",
+    "approvals": 0,
+    "open_questions": [],
+    "closed_questions": [],
+    "answered_questions": []
+  }
+}

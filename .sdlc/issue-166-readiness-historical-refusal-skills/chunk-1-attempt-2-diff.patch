@@ -1,0 +1,622 @@
+diff --git a/SDLC.md b/SDLC.md
+index 5428874..4bf1af2 100644
+--- a/SDLC.md
++++ b/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/claude-code/skills/sdlc-verify/references/SDLC.md b/implementations/claude-code/skills/sdlc-verify/references/SDLC.md
+index 1ef9083..f3e206a 100644
+--- a/implementations/claude-code/skills/sdlc-verify/references/SDLC.md
++++ b/implementations/claude-code/skills/sdlc-verify/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py b/implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/implementations/codex/manifest.json b/implementations/codex/manifest.json
+index 404e7db..9b7f7ab 100644
+--- a/implementations/codex/manifest.json
++++ b/implementations/codex/manifest.json
+@@ -16,7 +16,7 @@
+     "skills/sdlc-plan/SKILL.md": "51fe0bbaeb318496c860b3a8ff53796fcfecf1271f2516441528657618fbabc4",
+     "skills/sdlc-retro/SKILL.md": "456e0ceb8a037bd73907944fdac9677113083f49c6496042820d7bc1df8a0afa",
+     "skills/sdlc-run/SKILL.md": "03cace730cc4967ea0fc7f0b93ba0852bc1da3e4a368b042ee4bf0d5cd8776fe",
+-    "skills/sdlc-run/references/SDLC.md": "5959bfba5976217ae17556a5f36202d35636bf423cba0aa6c037a69449ec2c3f",
++    "skills/sdlc-run/references/SDLC.md": "f645310af288cd1f5f46caafc674db33dc0f2b97b40334259dbacc8738e8de71",
+     "skills/sdlc-run/references/implementation-contract.md": "757475e6ce9c685a951869eae9147d9bca14facaca454c196ca89276dd36a63c",
+     "skills/sdlc-run/references/process-quality.md": "d24c804aae2b5df5bc61408d7d7b16b0c3139b2649953e7a116601d3f0711d21",
+     "skills/sdlc-run/references/profiles/guided.md": "b1c0e7dacb6acc0be81d4453f8f5f90ec519f17e11bddaf5a1a117db2f7fbe72",
+@@ -57,7 +57,7 @@
+     "skills/sdlc-verify/tools/runtime_session.py": "0ca9b21e1b675961ef7fda7e04c8ca08ddf8d7410dd5c34a94e0a7de6e349a50",
+     "skills/sdlc-verify/tools/scaffold.py": "a2a9b02b468e94df279e94333d70ba5283955634fa68c28a547d09e0dad0d0b0",
+     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
+-    "skills/sdlc-verify/tools/sdlc_common.py": "4ff306557bda487ae0b93d59d41bacaa22303e4754773e69388d45d52743c870",
++    "skills/sdlc-verify/tools/sdlc_common.py": "3fbb30cb585cbdfd3509e9ca6378f26aab8c19a1ee47e0c24bac1ec401592c04",
+     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
+     "skills/sdlc-verify/tools/state_contract.py": "7f6ce6abf1603d9dd91ff6ff9f1fef1598056a85c240ec758e3bb90601e02ea0",
+     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",
+diff --git a/implementations/codex/skills/sdlc-run/references/SDLC.md b/implementations/codex/skills/sdlc-run/references/SDLC.md
+index 24594c4..4a987af 100644
+--- a/implementations/codex/skills/sdlc-run/references/SDLC.md
++++ b/implementations/codex/skills/sdlc-run/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/codex/skills/sdlc-verify/tools/sdlc_common.py b/implementations/codex/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/codex/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/codex/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/implementations/cursor/manifest.json b/implementations/cursor/manifest.json
+index 30a5362..6c06035 100644
+--- a/implementations/cursor/manifest.json
++++ b/implementations/cursor/manifest.json
+@@ -13,7 +13,7 @@
+     "skills/sdlc-plan/SKILL.md": "f7fa520accf9702d12aaca56d26edab3dd033ca202285d82d3e170b69f48d69c",
+     "skills/sdlc-retro/SKILL.md": "ee8e6d9b4bfac873adab88a509d2748ac4a6909c03f26eea8264f79fca751e11",
+     "skills/sdlc-run/SKILL.md": "c57d0c858e280445f8a57f6ea2df7cab1cf7c1b969cee07fb0a5c9c07487edf6",
+-    "skills/sdlc-run/references/SDLC.md": "5959bfba5976217ae17556a5f36202d35636bf423cba0aa6c037a69449ec2c3f",
++    "skills/sdlc-run/references/SDLC.md": "f645310af288cd1f5f46caafc674db33dc0f2b97b40334259dbacc8738e8de71",
+     "skills/sdlc-run/references/implementation-contract.md": "757475e6ce9c685a951869eae9147d9bca14facaca454c196ca89276dd36a63c",
+     "skills/sdlc-run/references/process-quality.md": "d24c804aae2b5df5bc61408d7d7b16b0c3139b2649953e7a116601d3f0711d21",
+     "skills/sdlc-run/references/profiles/guided.md": "b1c0e7dacb6acc0be81d4453f8f5f90ec519f17e11bddaf5a1a117db2f7fbe72",
+@@ -54,7 +54,7 @@
+     "skills/sdlc-verify/tools/runtime_session.py": "0ca9b21e1b675961ef7fda7e04c8ca08ddf8d7410dd5c34a94e0a7de6e349a50",
+     "skills/sdlc-verify/tools/scaffold.py": "a2a9b02b468e94df279e94333d70ba5283955634fa68c28a547d09e0dad0d0b0",
+     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
+-    "skills/sdlc-verify/tools/sdlc_common.py": "4ff306557bda487ae0b93d59d41bacaa22303e4754773e69388d45d52743c870",
++    "skills/sdlc-verify/tools/sdlc_common.py": "3fbb30cb585cbdfd3509e9ca6378f26aab8c19a1ee47e0c24bac1ec401592c04",
+     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
+     "skills/sdlc-verify/tools/state_contract.py": "7f6ce6abf1603d9dd91ff6ff9f1fef1598056a85c240ec758e3bb90601e02ea0",
+     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",
+diff --git a/implementations/cursor/skills/sdlc-run/references/SDLC.md b/implementations/cursor/skills/sdlc-run/references/SDLC.md
+index 24594c4..4a987af 100644
+--- a/implementations/cursor/skills/sdlc-run/references/SDLC.md
++++ b/implementations/cursor/skills/sdlc-run/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py b/implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/implementations/kimi-code/manifest.json b/implementations/kimi-code/manifest.json
+index a97d7cf..d96b67d 100644
+--- a/implementations/kimi-code/manifest.json
++++ b/implementations/kimi-code/manifest.json
+@@ -15,7 +15,7 @@
+     "skills/sdlc-plan/SKILL.md": "ae3a6fab0ddf2bf7c4e9da8b0cccc5b88b12b6d95bb51781ca0a86c37e770611",
+     "skills/sdlc-retro/SKILL.md": "ed27e8c790f2c1ee7649043ca7eb0a03674c9bff1daed8272a49659e9d62d5bf",
+     "skills/sdlc-run/SKILL.md": "87a247922b30d210b5e38f9566eea4c16b081c0efa1223ef1ace63efe6b61104",
+-    "skills/sdlc-run/references/SDLC.md": "5959bfba5976217ae17556a5f36202d35636bf423cba0aa6c037a69449ec2c3f",
++    "skills/sdlc-run/references/SDLC.md": "f645310af288cd1f5f46caafc674db33dc0f2b97b40334259dbacc8738e8de71",
+     "skills/sdlc-run/references/implementation-contract.md": "757475e6ce9c685a951869eae9147d9bca14facaca454c196ca89276dd36a63c",
+     "skills/sdlc-run/references/process-quality.md": "d24c804aae2b5df5bc61408d7d7b16b0c3139b2649953e7a116601d3f0711d21",
+     "skills/sdlc-run/references/profiles/guided.md": "b1c0e7dacb6acc0be81d4453f8f5f90ec519f17e11bddaf5a1a117db2f7fbe72",
+@@ -56,7 +56,7 @@
+     "skills/sdlc-verify/tools/runtime_session.py": "0ca9b21e1b675961ef7fda7e04c8ca08ddf8d7410dd5c34a94e0a7de6e349a50",
+     "skills/sdlc-verify/tools/scaffold.py": "a2a9b02b468e94df279e94333d70ba5283955634fa68c28a547d09e0dad0d0b0",
+     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
+-    "skills/sdlc-verify/tools/sdlc_common.py": "4ff306557bda487ae0b93d59d41bacaa22303e4754773e69388d45d52743c870",
++    "skills/sdlc-verify/tools/sdlc_common.py": "3fbb30cb585cbdfd3509e9ca6378f26aab8c19a1ee47e0c24bac1ec401592c04",
+     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
+     "skills/sdlc-verify/tools/state_contract.py": "7f6ce6abf1603d9dd91ff6ff9f1fef1598056a85c240ec758e3bb90601e02ea0",
+     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",
+diff --git a/implementations/kimi-code/skills/sdlc-run/references/SDLC.md b/implementations/kimi-code/skills/sdlc-run/references/SDLC.md
+index 24594c4..4a987af 100644
+--- a/implementations/kimi-code/skills/sdlc-run/references/SDLC.md
++++ b/implementations/kimi-code/skills/sdlc-run/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py b/implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/implementations/opencode/manifest.json b/implementations/opencode/manifest.json
+index 8518af0..3a8f16b 100644
+--- a/implementations/opencode/manifest.json
++++ b/implementations/opencode/manifest.json
+@@ -22,7 +22,7 @@
+     "skills/sdlc-plan/SKILL.md": "75242efb69369df797c60a22674d80eb42680eb95e53ca757cdf68c21d1be8a9",
+     "skills/sdlc-retro/SKILL.md": "fd7e0548d5c650761f27b5e42c0263d01a4f5386697cf0b445280f422d6dbf50",
+     "skills/sdlc-run/SKILL.md": "4b9fcd74b143e6f6a60f420d0f8cdc6d01f655c1b71ad7251353c7a2a81566e4",
+-    "skills/sdlc-run/references/SDLC.md": "5959bfba5976217ae17556a5f36202d35636bf423cba0aa6c037a69449ec2c3f",
++    "skills/sdlc-run/references/SDLC.md": "f645310af288cd1f5f46caafc674db33dc0f2b97b40334259dbacc8738e8de71",
+     "skills/sdlc-run/references/implementation-contract.md": "757475e6ce9c685a951869eae9147d9bca14facaca454c196ca89276dd36a63c",
+     "skills/sdlc-run/references/process-quality.md": "d24c804aae2b5df5bc61408d7d7b16b0c3139b2649953e7a116601d3f0711d21",
+     "skills/sdlc-run/references/profiles/guided.md": "b1c0e7dacb6acc0be81d4453f8f5f90ec519f17e11bddaf5a1a117db2f7fbe72",
+@@ -63,7 +63,7 @@
+     "skills/sdlc-verify/tools/runtime_session.py": "0ca9b21e1b675961ef7fda7e04c8ca08ddf8d7410dd5c34a94e0a7de6e349a50",
+     "skills/sdlc-verify/tools/scaffold.py": "a2a9b02b468e94df279e94333d70ba5283955634fa68c28a547d09e0dad0d0b0",
+     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
+-    "skills/sdlc-verify/tools/sdlc_common.py": "4ff306557bda487ae0b93d59d41bacaa22303e4754773e69388d45d52743c870",
++    "skills/sdlc-verify/tools/sdlc_common.py": "3fbb30cb585cbdfd3509e9ca6378f26aab8c19a1ee47e0c24bac1ec401592c04",
+     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
+     "skills/sdlc-verify/tools/state_contract.py": "7f6ce6abf1603d9dd91ff6ff9f1fef1598056a85c240ec758e3bb90601e02ea0",
+     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",
+diff --git a/implementations/opencode/skills/sdlc-run/references/SDLC.md b/implementations/opencode/skills/sdlc-run/references/SDLC.md
+index 24594c4..4a987af 100644
+--- a/implementations/opencode/skills/sdlc-run/references/SDLC.md
++++ b/implementations/opencode/skills/sdlc-run/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py b/implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/implementations/qwen-code/manifest.json b/implementations/qwen-code/manifest.json
+index 5333357..c210c59 100644
+--- a/implementations/qwen-code/manifest.json
++++ b/implementations/qwen-code/manifest.json
+@@ -15,7 +15,7 @@
+     "skills/sdlc-plan/SKILL.md": "0c8755e666d8675e4e589f92f874e87f3ab87725fc4e8d2874fa546449c177c2",
+     "skills/sdlc-retro/SKILL.md": "222dbec7f3b13762a6daa8bb38ec55aa11432474e86439e9591a37216307bc10",
+     "skills/sdlc-run/SKILL.md": "a2ebd903ec5f44c8b81300e84256fe0e6b2c2025724fcc6296c1c4f7444289f2",
+-    "skills/sdlc-run/references/SDLC.md": "5959bfba5976217ae17556a5f36202d35636bf423cba0aa6c037a69449ec2c3f",
++    "skills/sdlc-run/references/SDLC.md": "f645310af288cd1f5f46caafc674db33dc0f2b97b40334259dbacc8738e8de71",
+     "skills/sdlc-run/references/implementation-contract.md": "757475e6ce9c685a951869eae9147d9bca14facaca454c196ca89276dd36a63c",
+     "skills/sdlc-run/references/process-quality.md": "d24c804aae2b5df5bc61408d7d7b16b0c3139b2649953e7a116601d3f0711d21",
+     "skills/sdlc-run/references/profiles/guided.md": "b1c0e7dacb6acc0be81d4453f8f5f90ec519f17e11bddaf5a1a117db2f7fbe72",
+@@ -56,7 +56,7 @@
+     "skills/sdlc-verify/tools/runtime_session.py": "0ca9b21e1b675961ef7fda7e04c8ca08ddf8d7410dd5c34a94e0a7de6e349a50",
+     "skills/sdlc-verify/tools/scaffold.py": "a2a9b02b468e94df279e94333d70ba5283955634fa68c28a547d09e0dad0d0b0",
+     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
+-    "skills/sdlc-verify/tools/sdlc_common.py": "4ff306557bda487ae0b93d59d41bacaa22303e4754773e69388d45d52743c870",
++    "skills/sdlc-verify/tools/sdlc_common.py": "3fbb30cb585cbdfd3509e9ca6378f26aab8c19a1ee47e0c24bac1ec401592c04",
+     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
+     "skills/sdlc-verify/tools/state_contract.py": "7f6ce6abf1603d9dd91ff6ff9f1fef1598056a85c240ec758e3bb90601e02ea0",
+     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",
+diff --git a/implementations/qwen-code/skills/sdlc-run/references/SDLC.md b/implementations/qwen-code/skills/sdlc-run/references/SDLC.md
+index 24594c4..4a987af 100644
+--- a/implementations/qwen-code/skills/sdlc-run/references/SDLC.md
++++ b/implementations/qwen-code/skills/sdlc-run/references/SDLC.md
+@@ -184,6 +184,7 @@
+ Так неполная постановка обнаруживается до реализации, а неизменённые данные не проверяются повторно без причины.
+ Результат каждого прогона сохрани в `readiness.md`: номер, дата, статусы, ответы человека и вердикт.
+ Если артефакт отсутствует, гейт «Готовность задачи» получает `⏭` в отчёте приёмки.
++Первый прогон может завершиться вердиктом «не готова» и сохранить выявленные вопросы. Перед планом повторно проверь изменённые условия; к реализации допускает готовый второй прогон. Не переписывай ранний отказ.
+ 
+ Разделяй решения человека и техническую неизвестность. Если поведение, контракт, границы и критерии заданы, неизвестные файлы, API, test helpers и реализуемость передай в Explore или Plan. Продолжай Intent с указанными требованиями. Не объявляй требование неисполнимым до технической разведки.
+ Поднимай блокирующий вопрос только при отсутствии решения человека, которое меняет ожидаемое поведение, контракт, границы или критерии приёмки.
+diff --git a/implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py b/implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py
+index 24ea3ab..29a0b7d 100644
+--- a/implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py
++++ b/implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py
+@@ -221,10 +221,14 @@ def preparation_checks(intent, plan, readiness, small=False):
+     if not small and not task_profile(intent):
+         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
+                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
+-    for n in (1, 2):
+-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
+-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+-                       f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
++    # Прогон 1 предшествует разведке. Сохраняем его вердикт как неблокирующую диагностику.
++    checks.append((True, 'readiness: прогон 1 — историческая диагностика',
++                   f'вердикт: {readiness_verdict(readiness, 1) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение; не блокирует'))
++    # Только второй прогон допускает переход к планированию.
++    checks.append((readiness_ok(readiness, 2), 'readiness: прогон 2 — «готова»',
++                   f'вердикт: {readiness_verdict(readiness, 2) or "отсутствует"}; '
++                   f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
+     return checks
+ 
+ 
+diff --git a/test/flow-verdict-corpus/attempt-gap/expected.txt b/test/flow-verdict-corpus/attempt-gap/expected.txt
+index 9b92956..d38427f 100644
+--- a/test/flow-verdict-corpus/attempt-gap/expected.txt
++++ b/test/flow-verdict-corpus/attempt-gap/expected.txt
+@@ -40,7 +40,7 @@
+ - ✅ в листе есть строки claim-N
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/axes-outcome-dangling/expected.txt b/test/flow-verdict-corpus/axes-outcome-dangling/expected.txt
+index 9b3adf9..f89a422 100644
+--- a/test/flow-verdict-corpus/axes-outcome-dangling/expected.txt
++++ b/test/flow-verdict-corpus/axes-outcome-dangling/expected.txt
+@@ -42,7 +42,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/axes-quoted-reason/expected.txt b/test/flow-verdict-corpus/axes-quoted-reason/expected.txt
+index d6df2e1..21a8966 100644
+--- a/test/flow-verdict-corpus/axes-quoted-reason/expected.txt
++++ b/test/flow-verdict-corpus/axes-quoted-reason/expected.txt
+@@ -35,7 +35,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/bugfix-missing-gates/expected.txt b/test/flow-verdict-corpus/bugfix-missing-gates/expected.txt
+index 6f4d93f..de9b10f 100644
+--- a/test/flow-verdict-corpus/bugfix-missing-gates/expected.txt
++++ b/test/flow-verdict-corpus/bugfix-missing-gates/expected.txt
+@@ -40,7 +40,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ профиль задачи распознан
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/chunk-oversize/expected.txt b/test/flow-verdict-corpus/chunk-oversize/expected.txt
+index f4afcef..5bd6a2e 100644
+--- a/test/flow-verdict-corpus/chunk-oversize/expected.txt
++++ b/test/flow-verdict-corpus/chunk-oversize/expected.txt
+@@ -49,7 +49,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/example/expected.txt b/test/flow-verdict-corpus/example/expected.txt
+index 3955e3a..962d81e 100644
+--- a/test/flow-verdict-corpus/example/expected.txt
++++ b/test/flow-verdict-corpus/example/expected.txt
+@@ -72,7 +72,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/gate-enabled-after-report/expected.txt b/test/flow-verdict-corpus/gate-enabled-after-report/expected.txt
+index 6c683c6..cf1429b 100644
+--- a/test/flow-verdict-corpus/gate-enabled-after-report/expected.txt
++++ b/test/flow-verdict-corpus/gate-enabled-after-report/expected.txt
+@@ -35,7 +35,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/gate-receipts-missing/expected.txt b/test/flow-verdict-corpus/gate-receipts-missing/expected.txt
+index 1bafb3f..5726a2d 100644
+--- a/test/flow-verdict-corpus/gate-receipts-missing/expected.txt
++++ b/test/flow-verdict-corpus/gate-receipts-missing/expected.txt
+@@ -42,7 +42,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/gates-placeholder/expected.txt b/test/flow-verdict-corpus/gates-placeholder/expected.txt
+index 6b4d8b6..00c51ae 100644
+--- a/test/flow-verdict-corpus/gates-placeholder/expected.txt
++++ b/test/flow-verdict-corpus/gates-placeholder/expected.txt
+@@ -39,7 +39,7 @@
+ - ✅ в листе есть строки claim-N
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/git-postcheck-missing/expected.txt b/test/flow-verdict-corpus/git-postcheck-missing/expected.txt
+index d77db56..094f1bb 100644
+--- a/test/flow-verdict-corpus/git-postcheck-missing/expected.txt
++++ b/test/flow-verdict-corpus/git-postcheck-missing/expected.txt
+@@ -44,7 +44,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/green/expected.txt b/test/flow-verdict-corpus/green/expected.txt
+index 88dcde1..e0cdfce 100644
+--- a/test/flow-verdict-corpus/green/expected.txt
++++ b/test/flow-verdict-corpus/green/expected.txt
+@@ -35,7 +35,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/handoff-green/expected.txt b/test/flow-verdict-corpus/handoff-green/expected.txt
+index 593dcb6..a50b306 100644
+--- a/test/flow-verdict-corpus/handoff-green/expected.txt
++++ b/test/flow-verdict-corpus/handoff-green/expected.txt
+@@ -41,7 +41,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/handoff-two-loops/expected.txt b/test/flow-verdict-corpus/handoff-two-loops/expected.txt
+index a649108..21420a1 100644
+--- a/test/flow-verdict-corpus/handoff-two-loops/expected.txt
++++ b/test/flow-verdict-corpus/handoff-two-loops/expected.txt
+@@ -42,7 +42,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/passed-table-mismatch/expected.txt b/test/flow-verdict-corpus/passed-table-mismatch/expected.txt
+index 0518711..311bc80 100644
+--- a/test/flow-verdict-corpus/passed-table-mismatch/expected.txt
++++ b/test/flow-verdict-corpus/passed-table-mismatch/expected.txt
+@@ -39,7 +39,7 @@
+ - ✅ в листе есть строки claim-N
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/plan-unapproved/expected.txt b/test/flow-verdict-corpus/plan-unapproved/expected.txt
+index 256dec3..5df0ee9 100644
+--- a/test/flow-verdict-corpus/plan-unapproved/expected.txt
++++ b/test/flow-verdict-corpus/plan-unapproved/expected.txt
+@@ -36,7 +36,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/review-md-ignored/expected.txt b/test/flow-verdict-corpus/review-md-ignored/expected.txt
+index 7eaddab..68d07a5 100644
+--- a/test/flow-verdict-corpus/review-md-ignored/expected.txt
++++ b/test/flow-verdict-corpus/review-md-ignored/expected.txt
+@@ -35,7 +35,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/sdlc-in-scope/expected.txt b/test/flow-verdict-corpus/sdlc-in-scope/expected.txt
+index 695c5e3..b0fb267 100644
+--- a/test/flow-verdict-corpus/sdlc-in-scope/expected.txt
++++ b/test/flow-verdict-corpus/sdlc-in-scope/expected.txt
+@@ -37,7 +37,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/skip-unexcused/expected.txt b/test/flow-verdict-corpus/skip-unexcused/expected.txt
+index d31d815..9620157 100644
+--- a/test/flow-verdict-corpus/skip-unexcused/expected.txt
++++ b/test/flow-verdict-corpus/skip-unexcused/expected.txt
+@@ -37,7 +37,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/snapshot-valid/expected.txt b/test/flow-verdict-corpus/snapshot-valid/expected.txt
+index 2a038eb..b4a0526 100644
+--- a/test/flow-verdict-corpus/snapshot-valid/expected.txt
++++ b/test/flow-verdict-corpus/snapshot-valid/expected.txt
+@@ -35,7 +35,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/flow-verdict-corpus/verification-claims-mismatch/expected.txt b/test/flow-verdict-corpus/verification-claims-mismatch/expected.txt
+index 5c8f288..a9c0c1e 100644
+--- a/test/flow-verdict-corpus/verification-claims-mismatch/expected.txt
++++ b/test/flow-verdict-corpus/verification-claims-mismatch/expected.txt
+@@ -37,7 +37,7 @@
+ - ✅ у каждого claim заполнено «Как проверить»
+ - ✅ все claim-ID заданы строками таблицы
+ - ✅ полный контур: ≥3 пунктов, ≥2 [edge]
+-- ✅ readiness: прогон 1 — «готова»
++- ✅ readiness: прогон 1 — историческая диагностика
+ - ✅ readiness: прогон 2 — «готова»
+ - ✅ минимум: «Scope: файлы вне плана» включён
+ - ✅ минимум: «Анти-обход тест-гейта» включён
+diff --git a/test/test_issue_regressions.py b/test/test_issue_regressions.py
+index 69ddd94..3160c10 100644
+--- a/test/test_issue_regressions.py
++++ b/test/test_issue_regressions.py
+@@ -96,6 +96,25 @@ class ParserRegressions(unittest.TestCase):
+         checks = flow.preparation_checks(intent, '| claim-1 | Проверка |', '', small=True)
+         self.assertIn((False, 'claim-ID уникальны', 'повторные ID: claim-1'), checks)
+ 
++    def test_claim_1_claim_2_claim_3_preparation_keeps_early_readiness_refusal_but_requires_second_run(self):
++        intent = '| claim-1 | Проверить переход | тест состояния |\n'
++        plan = '| claim-1 | Проверка перехода |\n'
++        early_refusal = ('## Прогон 1\n**Вердикт прогона 1:** не готова — нужен ответ.\n'
++                         '**Вердикт прогона 2:** готова — ответ получен.\n')
++        checks = flow.preparation_checks(intent, plan, early_refusal, small=True)
++        self.assertIn((True, 'readiness: прогон 2 — «готова»',
++                       'вердикт: готова — ответ получен.; ожидается: готова или готова — пояснение'), checks)
++        self.assertIn((True, 'readiness: прогон 1 — историческая диагностика',
++                       'вердикт: не готова — нужен ответ.; ожидается: готова или готова — пояснение; не блокирует'), checks)
++
++        late_refusal = early_refusal.replace('готова — ответ получен', 'не готова — ответ отсутствует')
++        checks = flow.preparation_checks(intent, plan, late_refusal, small=True)
++        self.assertTrue(any(not ok and name == 'readiness: прогон 2 — «готова»' for ok, name, _ in checks))
++
++        missing_second = '**Вердикт прогона 1:** не готова — нужен ответ.\n'
++        checks = flow.preparation_checks(intent, plan, missing_second, small=True)
++        self.assertTrue(any(not ok and name == 'readiness: прогон 2 — «готова»' for ok, name, _ in checks))
++
+     def test_plans_document_required_size_explanation(self):
+         templates = [ROOT / 'templates/plan.template.md',
+                      *(ROOT / 'implementations').glob('*/skills/*/templates/plan.template.md')]

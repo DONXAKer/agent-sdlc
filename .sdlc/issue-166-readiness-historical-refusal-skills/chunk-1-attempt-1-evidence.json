@@ -1,0 +1,601 @@
+{
+  "tool": "attempt-evidence.py",
+  "version": 3,
+  "generated_at": "2026-12-02T20:17:44+00:00",
+  "slug": "issue-166-readiness-historical-refusal-skills",
+  "chunk": 1,
+  "attempt": 1,
+  "base_sha": "a58762f8931afc40cb9b91b57bd7128d37564854",
+  "head_sha": "a58762f8931afc40cb9b91b57bd7128d37564854",
+  "base": {
+    "kind": "git",
+    "id": "a58762f8931afc40cb9b91b57bd7128d37564854"
+  },
+  "preconditions": {
+    "errors": [],
+    "receipt_sha256": "05dfe800c367558d57936ac4e2c940b8089d2a54ef7bfddac9b4457b1d8d5d34"
+  },
+  "pre_test_diff_sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+  "tests_changed_tree": false,
+  "diff_sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+  "diff_empty": false,
+  "diffstat": {
+    "files": 39,
+    "added": 85,
+    "deleted": 74,
+    "paths": [
+      "SDLC.md",
+      "implementations/claude-code/skills/sdlc-verify/references/SDLC.md",
+      "implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py",
+      "implementations/codex/manifest.json",
+      "implementations/codex/skills/sdlc-run/references/SDLC.md",
+      "implementations/codex/skills/sdlc-verify/tools/sdlc_common.py",
+      "implementations/cursor/manifest.json",
+      "implementations/cursor/skills/sdlc-run/references/SDLC.md",
+      "implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py",
+      "implementations/kimi-code/manifest.json",
+      "implementations/kimi-code/skills/sdlc-run/references/SDLC.md",
+      "implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py",
+      "implementations/opencode/manifest.json",
+      "implementations/opencode/skills/sdlc-run/references/SDLC.md",
+      "implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py",
+      "implementations/qwen-code/manifest.json",
+      "implementations/qwen-code/skills/sdlc-run/references/SDLC.md",
+      "implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py",
+      "test/flow-verdict-corpus/attempt-gap/expected.txt",
+      "test/flow-verdict-corpus/axes-outcome-dangling/expected.txt",
+      "test/flow-verdict-corpus/axes-quoted-reason/expected.txt",
+      "test/flow-verdict-corpus/bugfix-missing-gates/expected.txt",
+      "test/flow-verdict-corpus/chunk-oversize/expected.txt",
+      "test/flow-verdict-corpus/example/expected.txt",
+      "test/flow-verdict-corpus/gate-enabled-after-report/expected.txt",
+      "test/flow-verdict-corpus/gate-receipts-missing/expected.txt",
+      "test/flow-verdict-corpus/gates-placeholder/expected.txt",
+      "test/flow-verdict-corpus/git-postcheck-missing/expected.txt",
+      "test/flow-verdict-corpus/green/expected.txt",
+      "test/flow-verdict-corpus/handoff-green/expected.txt",
+      "test/flow-verdict-corpus/handoff-two-loops/expected.txt",
+      "test/flow-verdict-corpus/passed-table-mismatch/expected.txt",
+      "test/flow-verdict-corpus/plan-unapproved/expected.txt",
+      "test/flow-verdict-corpus/review-md-ignored/expected.txt",
+      "test/flow-verdict-corpus/sdlc-in-scope/expected.txt",
+      "test/flow-verdict-corpus/skip-unexcused/expected.txt",
+      "test/flow-verdict-corpus/snapshot-valid/expected.txt",
+      "test/flow-verdict-corpus/verification-claims-mismatch/expected.txt",
+      "test/test_issue_regressions.py"
+    ],
+    "deleted_paths": [],
+    "per_file": {
+      "SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/claude-code/skills/sdlc-verify/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/codex/manifest.json": {
+        "added": 2,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/codex/skills/sdlc-run/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/codex/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/cursor/manifest.json": {
+        "added": 2,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/cursor/skills/sdlc-run/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/kimi-code/manifest.json": {
+        "added": 2,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/kimi-code/skills/sdlc-run/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/opencode/manifest.json": {
+        "added": 2,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/opencode/skills/sdlc-run/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/qwen-code/manifest.json": {
+        "added": 2,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/qwen-code/skills/sdlc-run/references/SDLC.md": {
+        "added": 1,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py": {
+        "added": 5,
+        "deleted": 4,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/attempt-gap/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/axes-outcome-dangling/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/axes-quoted-reason/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/bugfix-missing-gates/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/chunk-oversize/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/example/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/gate-enabled-after-report/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/gate-receipts-missing/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/gates-placeholder/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/git-postcheck-missing/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/green/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/handoff-green/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/handoff-two-loops/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/passed-table-mismatch/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/plan-unapproved/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/review-md-ignored/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/sdlc-in-scope/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/skip-unexcused/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/snapshot-valid/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/flow-verdict-corpus/verification-claims-mismatch/expected.txt": {
+        "added": 1,
+        "deleted": 2,
+        "new": false,
+        "deleted_entirely": false
+      },
+      "test/test_issue_regressions.py": {
+        "added": 18,
+        "deleted": 0,
+        "new": false,
+        "deleted_entirely": false
+      }
+    }
+  },
+  "tests_cmd": "python -m unittest test.test_issue_regressions && python test/run-corpus.py",
+  "tests_exit": 0,
+  "tests_sha256": "0501cd5b324b5ade9414c1437a57d33e3a18a37e8ff924bd97ab6d8d4ce1bcbf",
+  "gate_context": {},
+  "layer": null,
+  "tests_last_line": "OK (skipped=1)",
+  "missing_tool": null,
+  "executor_model": "gpt-6.2-astra",
+  "executor_model_source": "самоотчёт исполнителя (--executor-model)",
+  "chunk_diff": {
+    "path": "chunk-1-attempt-1-chunk.patch",
+    "sha256": "9064ae7400ee0e079d4e30f67663e561d1993f2e4b932fba4b66fb936b59ca56",
+    "diffstat": {
+      "files": 39,
+      "added": 85,
+      "deleted": 74,
+      "paths": [
+        "SDLC.md",
+        "implementations/claude-code/skills/sdlc-verify/references/SDLC.md",
+        "implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py",
+        "implementations/codex/manifest.json",
+        "implementations/codex/skills/sdlc-run/references/SDLC.md",
+        "implementations/codex/skills/sdlc-verify/tools/sdlc_common.py",
+        "implementations/cursor/manifest.json",
+        "implementations/cursor/skills/sdlc-run/references/SDLC.md",
+        "implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py",
+        "implementations/kimi-code/manifest.json",
+        "implementations/kimi-code/skills/sdlc-run/references/SDLC.md",
+        "implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py",
+        "implementations/opencode/manifest.json",
+        "implementations/opencode/skills/sdlc-run/references/SDLC.md",
+        "implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py",
+        "implementations/qwen-code/manifest.json",
+        "implementations/qwen-code/skills/sdlc-run/references/SDLC.md",
+        "implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py",
+        "test/flow-verdict-corpus/attempt-gap/expected.txt",
+        "test/flow-verdict-corpus/axes-outcome-dangling/expected.txt",
+        "test/flow-verdict-corpus/axes-quoted-reason/expected.txt",
+        "test/flow-verdict-corpus/bugfix-missing-gates/expected.txt",
+        "test/flow-verdict-corpus/chunk-oversize/expected.txt",
+        "test/flow-verdict-corpus/example/expected.txt",
+        "test/flow-verdict-corpus/gate-enabled-after-report/expected.txt",
+        "test/flow-verdict-corpus/gate-receipts-missing/expected.txt",
+        "test/flow-verdict-corpus/gates-placeholder/expected.txt",
+        "test/flow-verdict-corpus/git-postcheck-missing/expected.txt",
+        "test/flow-verdict-corpus/green/expected.txt",
+        "test/flow-verdict-corpus/handoff-green/expected.txt",
+        "test/flow-verdict-corpus/handoff-two-loops/expected.txt",
+        "test/flow-verdict-corpus/passed-table-mismatch/expected.txt",
+        "test/flow-verdict-corpus/plan-unapproved/expected.txt",
+        "test/flow-verdict-corpus/review-md-ignored/expected.txt",
+        "test/flow-verdict-corpus/sdlc-in-scope/expected.txt",
+        "test/flow-verdict-corpus/skip-unexcused/expected.txt",
+        "test/flow-verdict-corpus/snapshot-valid/expected.txt",
+        "test/flow-verdict-corpus/verification-claims-mismatch/expected.txt",
+        "test/test_issue_regressions.py"
+      ],
+      "deleted_paths": [],
+      "per_file": {
+        "SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/claude-code/skills/sdlc-verify/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/claude-code/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/codex/manifest.json": {
+          "added": 2,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/codex/skills/sdlc-run/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/codex/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/cursor/manifest.json": {
+          "added": 2,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/cursor/skills/sdlc-run/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/cursor/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/kimi-code/manifest.json": {
+          "added": 2,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/kimi-code/skills/sdlc-run/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/kimi-code/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/opencode/manifest.json": {
+          "added": 2,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/opencode/skills/sdlc-run/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/opencode/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/qwen-code/manifest.json": {
+          "added": 2,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/qwen-code/skills/sdlc-run/references/SDLC.md": {
+          "added": 1,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "implementations/qwen-code/skills/sdlc-verify/tools/sdlc_common.py": {
+          "added": 5,
+          "deleted": 4,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/attempt-gap/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/axes-outcome-dangling/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/axes-quoted-reason/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/bugfix-missing-gates/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/chunk-oversize/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/example/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/gate-enabled-after-report/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/gate-receipts-missing/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/gates-placeholder/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/git-postcheck-missing/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/green/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/handoff-green/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/handoff-two-loops/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/passed-table-mismatch/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/plan-unapproved/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/review-md-ignored/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/sdlc-in-scope/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/skip-unexcused/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/snapshot-valid/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/flow-verdict-corpus/verification-claims-mismatch/expected.txt": {
+          "added": 1,
+          "deleted": 2,
+          "new": false,
+          "deleted_entirely": false
+        },
+        "test/test_issue_regressions.py": {
+          "added": 18,
+          "deleted": 0,
+          "new": false,
+          "deleted_entirely": false
+        }
+      }
+    }
+  }
+}

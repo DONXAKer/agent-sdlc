@@ -629,10 +629,69 @@ def decode_console(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def windows_batch_command(cmd: str) -> bool:
+    """Выбери cmd.exe только для batch-команд с синтаксисом Windows."""
+    words, word, quoted = [], [], False
+    text, i = cmd or "", 0
+    while i < len(text):
+        char = text[i]
+        if char == '"':
+            quoted = not quoted
+        elif char == '^' and not quoted and i + 1 < len(text):
+            i += 1
+            word.append(text[i])
+        elif char.isspace() and not quoted:
+            if word:
+                words.append(''.join(word))
+                word = []
+                if words[0].lower() not in ("call", "@call") or len(words) == 2:
+                    break
+        else:
+            word.append(char)
+        i += 1
+    if word:
+        words.append(''.join(word))
+    if words and words[0].lower() in ("call", "@call"):
+        words.pop(0)
+    if not words or not words[0].lower().removeprefix("@").endswith((".bat", ".cmd")):
+        return False
+    # Git Bash должна обрабатывать POSIX-пути и синтаксис аргументов.
+    # Иначе cmd.exe меняет смысл ./script.cmd и переменных $NAME.
+    if words[0].removeprefix("@").startswith("./"):
+        return False
+    quote, escaped, boundary = "", False, True
+    for char in text:
+        if escaped:
+            escaped, boundary = False, False
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            elif char in ("$", "`") and quote == '"':
+                return False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            continue
+        if char == "'":
+            return False
+        if char == '"':
+            quote, boundary = char, False
+        elif char in ("$", "`"):
+            return False
+        elif char == ";":
+            return False
+        elif char == "#" and boundary:
+            return False
+        else:
+            boundary = char.isspace() or char in ";|&()"
+    return True
+
+
 def command_tokens(cmd: str, posix=None) -> list:
     """Разбери простую команду по правилам оболочки run_shell, без исполнения."""
     if posix is None:
-        posix = not sys.platform.startswith("win") or bool(git_bash())
+        windows = sys.platform.startswith("win")
+        posix = not windows or (bool(git_bash()) and not windows_batch_command(cmd))
     if posix:
         # В POSIX # начинает комментарий только в начале слова, вне кавычек.
         clean, quote, escaped, comment, boundary = [], '', False, False, True
@@ -688,6 +747,11 @@ def command_tokens(cmd: str, posix=None) -> list:
     if posix:
         while parts and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", parts[0]):
             parts.pop(0)
+    else:
+        while parts and parts[0].lower() in ("call", "@call"):
+            parts.pop(0)
+        if parts and parts[0].startswith("@"):
+            parts[0] = parts[0][1:]
     return parts
 
 
@@ -754,15 +818,22 @@ def require_execution_owner():
 
 
 def run_shell(cmd: str, cwd, env=None):
-    """(rc, вывод). На Windows — через Git Bash, если он есть: команды наборов пишутся в POSIX-стиле
-    (`./gradlew`, `make -C`), и cmd.exe их не исполняет."""
+    """Запусти команду в оболочке, совместимой с её синтаксисом."""
     bash = git_bash()
-    command = [bash, "-c", cmd] if bash else cmd
+    windows_batch = sys.platform.startswith("win") and windows_batch_command(cmd)
+    if windows_batch:
+        comspec = (env or os.environ).get("COMSPEC", r"C:\Windows\System32\cmd.exe")
+        comspec_arg = f'"{comspec}"' if any(char.isspace() for char in comspec) else comspec
+        command = f'{comspec_arg} /d /s /c "{cmd}"'
+        use_shell = False
+    else:
+        command = [bash, "-c", cmd] if bash else cmd
+        use_shell = bash is None
     if _execution_cancelled is None:
-        proc = subprocess.run(command, cwd=cwd, shell=bash is None, capture_output=True, env=env)
+        proc = subprocess.run(command, cwd=cwd, shell=use_shell, capture_output=True, env=env)
         return proc.returncode, decode_console(proc.stdout + proc.stderr)
     require_execution_owner()
-    with subprocess.Popen(command, cwd=cwd, shell=bash is None, stdin=subprocess.DEVNULL,
+    with subprocess.Popen(command, cwd=cwd, shell=use_shell, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                           start_new_session=os.name != 'nt') as proc:
         while True:

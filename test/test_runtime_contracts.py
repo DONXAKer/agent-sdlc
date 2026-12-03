@@ -3,6 +3,8 @@
 import copy
 import json
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -273,9 +275,11 @@ class VerificationRunTests(unittest.TestCase):
     snapshot = fixtures.SnapshotTests.snapshot
     write = fixtures.SnapshotTests.write
 
-    def prepare(self, command='git --version', budget=2):
+    def prepare(self, command='git --version', budget=2, operator_public_key=None):
         policy = {'version': 1, 'fix_id': 'fix-one', 'candidate_budget': budget,
                   'verification_run_limit': 3, 'status': 'active'}
+        if operator_public_key:
+            policy['operator_public_key'] = operator_public_key
         raw = verification_runs.encoded(policy)
         (self.d / 'verification-policy.json').write_bytes(raw)
         self.plan.write_text(self.plan.read_text(encoding='utf-8') +
@@ -315,6 +319,51 @@ class VerificationRunTests(unittest.TestCase):
         denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 2)
         self.assertEqual(denied.returncode, 1)
         self.assertIn('бюджет', denied.stdout)
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'), 'Нужен ssh-keygen')
+    def test_signed_continuation_keeps_original_evidence_and_checks_plan(self):
+        key = self.d / 'operator-key'
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+        public = ' '.join(key.with_suffix('.pub').read_text(encoding='ascii').split()[:2])
+        self.prepare(budget=1, operator_public_key=public)
+        source = self.d / 'chunk-1-attempt-1-evidence.json'
+        old = source.read_bytes()
+        (self.root / 'app.py').write_text('answer = 3\n')
+        policy_path = self.d / 'verification-policy.json'
+        policy_raw = policy_path.read_bytes()
+        policy_path.unlink()
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 2)
+        self.assertEqual(denied.returncode, 1, denied.stdout)
+        self.assertEqual(source.read_bytes(), old)
+        policy_path.write_bytes(policy_raw)
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 2)
+        self.assertEqual(denied.returncode, 1, denied.stdout)
+        config, config_hash = verification_runs.policy(self.d, 1)
+        request = verification_runs.continuation_request(
+            self.d, 1, config, config_hash, verification_runs.source_history(self.d, config_hash), 2, 'нет')
+        decision = self.d / 'chunk-1-continuation.json'
+        raw = verification_runs.encoded(request)
+        decision.write_bytes(raw)
+        subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', str(key), '-n',
+                        'agent-sdlc-continuation', str(decision)], check=True, capture_output=True)
+        decision.write_bytes(verification_runs.encoded({**request, 'limit': 3}))
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 2)
+        self.assertEqual(denied.returncode, 1, denied.stdout)
+        decision.write_bytes(raw)
+        archive = self.plan.read_bytes()
+        self.plan.write_bytes(archive + b'\nchanged\n')
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 2)
+        self.assertEqual(denied.returncode, 1, denied.stdout)
+        self.plan.write_bytes(archive)
+        self.write(2)
+        evidence = json.loads((self.d / 'chunk-1-attempt-2-evidence.json').read_bytes())
+        self.assertEqual(evidence['candidate_tracking']['continuation']['limit'], 2)
+        self.assertEqual(source.read_bytes(), old)
+        verdict = self.tool('flow-verdict.py', '--at', 'handoff', self.root, 'T-1')
+        self.assertIn('исходный 1, разрешённый 2, использовано 2', verdict.stdout)
+        (self.root / 'app.py').write_text('answer = 4\n')
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 3)
+        self.assertEqual(denied.returncode, 1, denied.stdout)
 
     def test_new_chunk_keeps_candidate_budget(self):
         self.prepare(budget=1)

@@ -189,8 +189,8 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
             print('Предусловия попытки не выполнены: ' + '; '.join(problems), file=sys.stderr)
             return 1
     tracking = None
-    if (d / 'verification-policy.json').exists():
-        import verification_runs
+    import verification_runs
+    if verification_runs.policy_declared(d):
         if force:
             raise ValueError('Политика повторной верификации запрещает --force и замену истории')
         tracking = verification_runs.track_source(root, d, n, tests_cmd, layer, context)

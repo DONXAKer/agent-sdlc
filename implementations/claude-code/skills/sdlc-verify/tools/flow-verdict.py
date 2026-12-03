@@ -1407,6 +1407,24 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
 
     # --- Отчёт -----------------------------------------------------------------------------------
     print(f"# Вердикт флоу: {slug} (--at {at})\n")
+    import verification_runs
+    if verification_runs.policy_declared(d):
+        try:
+            config, config_hash = verification_runs.policy(d, current_chunk)
+            sources = verification_runs.source_history(d, config_hash)
+            used = sources[-1][1]['candidate_attempt'] if sources else 0
+            initial = config['candidate_budget']
+            if used > initial:
+                approval = verification_runs.continuation(d, current_chunk, config, config_hash, sources)
+                if used > approval['limit']:
+                    raise ValueError('История превысила одобренный предел')
+                print(f"Бюджет кандидатов: исходный {initial}, разрешённый {approval['limit']}, использовано {used}.")
+                print(f"Решение владельца: {approval['decision_sha256']}. Открытые риски: {approval['risks']}")
+            else:
+                print(f"Бюджет кандидатов: исходный {initial}, использовано {used}.")
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            v.fail('продолжение соответствует бюджету и решению владельца', str(error),
+                   'сверь историю, архив плана и подписанное решение')
     print(f"Пройдено проверок: {len(v.passed)} · Провалено: {len(v.failed)}\n")
     if v.failed:
         print("## Провалы и что улучшить во флоу\n")

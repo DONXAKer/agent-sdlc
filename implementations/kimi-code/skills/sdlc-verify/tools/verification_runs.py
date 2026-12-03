@@ -1,6 +1,7 @@
 """Ограниченный журнал повторной проверки кандидата. Не вычисляет приёмку.
 
 python verification_runs.py <корень> <slug> <chunk> <attempt> <manifest.json>
+python verification_runs.py --continuation-request <корень> <slug> <chunk> <предел> <риски> <путь>
 Политику verification-policy.json закрепи SHA-256 в плане до prepare.
 Каждая запись содержит новый вывод той же команды и отдельный пакет первичных файлов.
 """
@@ -10,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +19,15 @@ import chunk_preconditions
 import review_evidence
 import snapshot_base
 from sdlc_common import ARTIFACTS_DIR, read, run_shell, gate_context, files_to_touch
+
+POLICY_PIN = re.compile(r'\*\*Политика повторной верификации:\*\*\s*`?([0-9a-f]{64})')
+
+
+def policy_declared(d):
+    path = d / 'verification-policy.json'
+    return (path.exists() or path.is_symlink()
+            or any(POLICY_PIN.search(read(plan, '') or '')
+                   for plan in [d / 'plan.md', *d.glob('.chunk-*-plan.md')]))
 
 
 def encoded(value):
@@ -39,11 +50,16 @@ def candidate(root, d, known=(), verification=None):
 
 
 def policy(d, n):
-    raw = (d / 'verification-policy.json').read_bytes()
+    raw = chunk_preconditions.artifact(d, 'verification-policy.json').read_bytes()
     value = json.loads(raw)
-    if (set(value) != {'version', 'fix_id', 'candidate_budget', 'verification_run_limit', 'status'}
+    required = {'version', 'fix_id', 'candidate_budget', 'verification_run_limit', 'status'}
+    public_key = value.get('operator_public_key')
+    if (set(value) - {'operator_public_key'} != required
             or value['version'] != 1 or value['status'] != 'active'
             or not re.fullmatch(r'[\w.-]+', value['fix_id'])
+            or ('operator_public_key' in value and (
+                not isinstance(public_key, str)
+                or not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}', public_key)))
             or any(type(value[key]) is not int or not 1 <= value[key] <= 10
                    for key in ('candidate_budget', 'verification_run_limit'))):
         raise ValueError('Политика отсутствует, остановлена или содержит недопустимые лимиты')
@@ -51,10 +67,61 @@ def policy(d, n):
     plan = chunk_preconditions.artifact(d, receipt['plan_path'])
     if chunk_preconditions.text_digest(plan) != receipt['plan_sha256']:
         raise ValueError('Исторический план изменён')
-    pin = re.findall(r'\*\*Политика повторной верификации:\*\*\s*`?([0-9a-f]{64})', read(plan, ''))
+    pin = POLICY_PIN.findall(read(plan, '') or '')
     if pin != [snapshot_base.digest(raw)]:
         raise ValueError('Политика не закреплена до prepare или изменена')
     return value, pin[0]
+
+
+def continuation_request(d, n, config, config_hash, prefix, limit, risks):
+    initial = config['candidate_budget']
+    if not prefix or prefix[-1][1]['candidate_attempt'] != initial:
+        raise ValueError('Одобрение продолжения требует исчерпанного исходного бюджета')
+    if not config.get('operator_public_key'):
+        raise ValueError('Исчерпан бюджет исправлений; ключ владельца не закреплён')
+    if (type(limit) is not int or not initial < limit <= 10
+            or not isinstance(risks, str) or not risks.strip()):
+        raise ValueError('Укажи новый предел попыток и открытые риски')
+    receipt = json.loads(chunk_preconditions.receipt_path(d, n).read_bytes())
+    archived = chunk_preconditions.artifact(d, receipt['plan_path'])
+    if chunk_preconditions.text_digest(d / 'plan.md') != chunk_preconditions.text_digest(archived):
+        raise ValueError('План изменён; получи новое одобрение продолжения')
+    history = [[p.name, snapshot_base.digest(p.read_bytes())] for p, _ in prefix]
+    return {
+        'version': 1, 'fix_id': config['fix_id'], 'slug': d.name, 'chunk': int(n),
+        'policy_sha256': config_hash, 'plan_sha256': receipt['plan_sha256'],
+        'base': receipt['base'], 'initial_limit': initial, 'limit': limit,
+        'source_history_sha256': snapshot_base.digest(encoded(history)), 'risks': risks,
+    }
+
+
+def continuation(d, n, config, config_hash, sources):
+    """Проверь отдельное подписанное решение без изменения исходной политики."""
+    initial = config['candidate_budget']
+    first_extra = next((i for i, (_, entry) in enumerate(sources)
+                        if entry['candidate_attempt'] > initial), len(sources))
+    if not config.get('operator_public_key'):
+        raise ValueError('Исчерпан бюджет исправлений; ключ владельца не закреплён')
+    path = chunk_preconditions.artifact(d, f'chunk-{n}-continuation.json')
+    signature = chunk_preconditions.artifact(d, path.name + '.sig')
+    raw = path.read_bytes()
+    value = json.loads(raw)
+    if not isinstance(value, dict) or value != continuation_request(
+            d, n, config, config_hash, sources[:first_extra], value.get('limit'), value.get('risks')):
+        raise ValueError('Решение владельца не соответствует плану, базе, истории или пределу')
+    with tempfile.TemporaryDirectory(prefix='sdlc-owner-') as tmp:
+        signers = Path(tmp) / 'allowed_signers'
+        signers.write_text('operator ' + config['operator_public_key'] + '\n', encoding='ascii')
+        result = subprocess.run(
+            ['ssh-keygen', '-Y', 'verify', '-f', str(signers), '-I', 'operator',
+             '-n', 'agent-sdlc-continuation', '-s', str(signature)],
+            input=raw, capture_output=True)
+    if result.returncode:
+        raise ValueError('Подпись решения владельца не подтверждена')
+    approval = {**value, 'decision_sha256': snapshot_base.digest(raw)}
+    if any(entry.get('continuation') != approval for _, entry in sources[first_extra:]):
+        raise ValueError('Подписанное решение нельзя менять после начала продолжения')
+    return approval
 
 
 def history(directory):
@@ -101,9 +168,11 @@ def track_source(root, d, n, command, layer, context):
     current, tree = candidate(root, d, known, verification)
     prior = sources[-1][1] if sources else None
     count = (prior['candidate_attempt'] if prior else 0) + int(not prior or prior['candidate_digest'] != current)
-    if count > config['candidate_budget']:
-        raise ValueError('Исчерпан бюджет исправлений; новый chunk его не обнуляет')
+    approval = continuation(d, n, config, config_hash, sources) if count > config['candidate_budget'] else None
+    if approval and count > approval['limit']:
+        raise ValueError('Исчерпан одобренный бюджет исправлений')
     return {'policy_sha256': config_hash, 'fix_id': config['fix_id'], 'candidate_digest': current,
+            **({'continuation': approval} if approval else {}),
             'candidate_attempt': count, 'tree': tree, 'verification': verification}
 
 
@@ -134,7 +203,9 @@ def record(root, d, n, k, manifest):
             raise ValueError('Кандидат изменился после исходной попытки')
         attempt = tracking['candidate_attempt']
         if attempt > config['candidate_budget']:
-            raise ValueError('Исчерпан бюджет исправлений; новый chunk его не обнуляет')
+            approval = continuation(d, n, config, config_hash, sources)
+            if attempt > approval['limit'] or tracking.get('continuation') != approval:
+                raise ValueError('Исчерпан бюджет или изменено решение владельца')
         same = [rec for rec in records if rec['candidate_attempt'] == attempt]
         if len(same) >= config['verification_run_limit']:
             raise ValueError('Исчерпан предел повторной верификации кандидата')
@@ -184,10 +255,19 @@ def record(root, d, n, k, manifest):
 
 if __name__ == '__main__':
     try:
-        root, slug, n, k, manifest = sys.argv[1:]
-        root = Path(root).resolve()
-        d = snapshot_base.safe_path(root, ARTIFACTS_DIR + '/' + slug)
-        print(json.dumps(record(root, d, n, k, json.loads(Path(manifest).read_bytes())), ensure_ascii=False))
+        if sys.argv[1:2] == ['--continuation-request']:
+            root, slug, n, limit, risks, output = sys.argv[2:]
+            d = snapshot_base.safe_path(Path(root).resolve(), ARTIFACTS_DIR + '/' + slug)
+            config, config_hash = policy(d, n)
+            request = continuation_request(
+                d, n, config, config_hash, source_history(d, config_hash), int(limit), risks)
+            with Path(output).open('xb') as file:
+                file.write(encoded(request))
+        else:
+            root, slug, n, k, manifest = sys.argv[1:]
+            root = Path(root).resolve()
+            d = snapshot_base.safe_path(root, ARTIFACTS_DIR + '/' + slug)
+            print(json.dumps(record(root, d, n, k, json.loads(Path(manifest).read_bytes())), ensure_ascii=False))
     except (ValueError, OSError, KeyError) as error:
         print(str(error))
         sys.exit(1)

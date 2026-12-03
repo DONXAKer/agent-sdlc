@@ -160,7 +160,7 @@ class ParserRegressions(unittest.TestCase):
 '''
         self.assertEqual(flow.claims_for_chunk(plan, 1), ({'claim-1', 'claim-3'}, []))
         grouped = plan.replace("claim-2 — chunk 2; claim-4 — chunk 3", "claim-2, claim-4 — chunk 2")
-        self.assertEqual(flow.deferred_claim_chunks(grouped), {'claim-2': 2, 'claim-4': 2})
+        self.assertEqual(flow.deferred_claim_chunks(grouped), {'claim-2': {2}, 'claim-4': {2}})
         expected = {'claim-1', 'claim-3'}
         report = '''## 1. Пункты приёмки
 | claim-1 | Первый пункт | ✅ | проверка | н/п |
@@ -174,6 +174,26 @@ class ParserRegressions(unittest.TestCase):
         self.assertTrue(flow.claims_for_chunk(plan, 4)[1])
         self.assertEqual(flow.claims_for_chunk(plan, 1, {'claim-1', 'claim-2', 'claim-3', 'claim-4', 'claim-5'}),
                          (expected, ['план не назначает ID: claim-5']))
+
+    def test_grouped_claims_are_assigned_to_each_target_chunk(self):
+        plan = """### Шаг 1 — подготовка
+- закрывает: claim-1.
+- **Уходит следующим chunk'ам:** claim-2, claim-3 — chunk 2 и chunk 3
+- **Уходит следующим chunk'ам:** claim-4 — chunk 3
+"""
+        claims = {f'claim-{i}' for i in range(1, 5)}
+        self.assertEqual(flow.claims_for_chunk(plan, 1, claims), ({'claim-1'}, []))
+        self.assertEqual(flow.claims_for_chunk(plan, 2, claims), ({'claim-2', 'claim-3'}, []))
+        self.assertEqual(flow.claims_for_chunk(plan, 3, claims), ({'claim-2', 'claim-3', 'claim-4'}, []))
+        self.assertTrue(flow.claims_for_chunk(plan, 1, claims | {'claim-5'})[1])
+
+    def test_archived_later_chunk_keeps_its_own_claims(self):
+        plan = """### Шаг 1 — проверка
+- закрывает: claim-2.
+- **Уходит следующим chunk'ам:** claim-3 — chunk 3
+"""
+        self.assertEqual(flow.claims_for_chunk(plan, 2, {'claim-2', 'claim-3'}, local_plan=True),
+                         ({'claim-2'}, []))
 
     def test_verify_allows_chunk_with_no_claims_until_later_chunk(self):
         closes = "\u0437\u0430\u043a\u0440\u044b\u0432\u0430\u0435\u0442"

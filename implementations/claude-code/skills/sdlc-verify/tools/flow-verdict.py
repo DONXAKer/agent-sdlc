@@ -350,36 +350,28 @@ def chunk_context(d, chunk):
 
 
 def deferred_claim_chunks(plan):
-    line = next((ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln), '')
     assignments = {}
-    for clause in re.split(r'[;\n]', line):
+    lines = (ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln)
+    clauses = (
+        clause for line in lines
+        for clause in re.sub(r'(chunk\s*-?\s*\d+),\s*(?=claim-\d+)', r'\1;', line, flags=re.I).split(';')
+    )
+    for clause in clauses:
         claims = claims_in(clause)
-        targets = re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)
-        if claims and len(targets) == 1:
-            assignments.update({claim: int(targets[0]) for claim in claims})
-    if assignments:
-        return assignments
-    claims = list(re.finditer(r'claim-\d+', line, re.I))
-    for index, claim in enumerate(claims):
-        end = claims[index + 1].start() if index + 1 < len(claims) else len(line)
-        after = line[claim.end():end]
-        before = line[:claim.start()]
-        match = re.search(r'chunk\s*-?\s*(\d+)', after, re.I)
-        if match is None:
-            previous = list(re.finditer(r'chunk\s*-?\s*(\d+)', before, re.I))
-            match = previous[-1] if previous else None
-        if match is not None:
-            assignments[claim.group(0)] = int(match.group(1))
+        targets = {int(target) for target in re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)}
+        if targets:
+            for claim in claims:
+                assignments.setdefault(claim, set()).update(targets)
     return assignments
 
 
-def claims_for_chunk(plan, chunk, all_claims=None):
+def claims_for_chunk(plan, chunk, all_claims=None, *, local_plan=False):
     """Верни claims карточек «Шаг» с учётом канонического переноса."""
     plan = plan or ''
     chunk = int(chunk)
     steps = list(re.finditer(r'(?m)^### Шаг\s+[1-9]\d*\s+.*$', plan))
     deferred = deferred_claim_chunks(plan)
-    if deferred and chunk > max({1, *deferred.values()}):
+    if deferred and not local_plan and chunk > max({1}.union(*deferred.values())):
         return set(), [f'в плане нет назначения claims для chunk-{chunk}']
     if not steps and not deferred:
         return set(all_claims or []), []
@@ -389,10 +381,10 @@ def claims_for_chunk(plan, chunk, all_claims=None):
         assigned = re.search(r'(?im)^\s*-\s*закрывает:\s*(.*)$', body)
         if assigned:
             direct.update(claims_in(assigned.group(1)))
-    expected = (direct - {claim for claim, target in deferred.items() if target != chunk})
-    expected.update(claim for claim, target in deferred.items() if target == chunk)
-    if not steps and all_claims is not None:
-        expected.update(set(all_claims) - {claim for claim, target in deferred.items() if target > chunk})
+    expected = direct - deferred.keys() if local_plan or chunk == 1 or not deferred else set()
+    expected.update(claim for claim, targets in deferred.items() if chunk in targets)
+    if not steps and all_claims is not None and chunk == 1:
+        expected.update(set(all_claims) - deferred.keys())
     errors = []
     if all_claims is not None:
         all_claims = set(all_claims)
@@ -432,7 +424,8 @@ def handoff_claim_errors(d, reports):
     errors = []
     for chunk, (_, report) in sorted(latest.items()):
         plan, intent = chunk_context(d, chunk)
-        expected, assignment_errors = claims_for_chunk(plan, chunk, claims_in(intent))
+        expected, assignment_errors = claims_for_chunk(
+            plan, chunk, claims_in(intent), local_plan=(d / f'.chunk-{chunk}-plan.md').is_file())
         local_errors = acceptance_claim_errors(report, expected)
         if assignment_errors or local_errors:
             details = '; '.join(assignment_errors + local_errors)
@@ -737,7 +730,7 @@ def review_report_errors(d, report_path, report):
             plan, intent = chunk_context(d, n)
             intent_claims = claims_in(intent)
             expected, assignment_errors = claims_for_chunk(
-                plan, n, intent_claims)
+                plan, n, intent_claims, local_plan=(d / f'.chunk-{n}-plan.md').is_file())
             claim_ids = [claim.get('id') for claim in claims if isinstance(claim, dict)]
             repeated = sorted({str(cid) for cid in claim_ids if claim_ids.count(cid) > 1})
             missing = sorted(expected - set(claim_ids))
@@ -1140,10 +1133,12 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                 '; '.join(status_errors),
                 "заполни таблицу handoff для каждого claim из intent с итоговым статусом и основанием")
     elif intent and plan and last_report:
-        ci = claims_in(intent)
         report_chunk = re.search(r"verification-report-(\d+)-attempt-\d+", reports[-1].name)
+        report_chunk_number = int(report_chunk.group(1) if report_chunk else current_chunk)
+        report_plan, report_intent = chunk_context(d, report_chunk_number)
         expected_claims, assignment_problems = claims_for_chunk(
-            plan, report_chunk.group(1) if report_chunk else current_chunk, ci)
+            report_plan, report_chunk_number, claims_in(report_intent),
+            local_plan=(d / f'.chunk-{report_chunk_number}-plan.md').is_file())
         cr = set(acceptance_claim_ids(last_report))
         claim_problems = acceptance_claim_errors(last_report, expected_claims)
         v.check(cr == expected_claims and not claim_problems and not assignment_problems,

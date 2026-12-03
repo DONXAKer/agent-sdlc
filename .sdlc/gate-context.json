@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "command": "python implementations/codex/skills/sdlc-verify/tools/gates/scope.py outside . \"$SLUG\" \"$CHUNK_PATCH\"",
+      "inputs": {
+        "SLUG": "slug",
+        "CHUNK_PATCH": "chunk_patch"
+      }
+    },
+    {
+      "command": "python implementations/codex/skills/sdlc-verify/tools/gates/anti_bypass.py \"$CHUNK_PATCH\"",
+      "inputs": {
+        "CHUNK_PATCH": "chunk_patch"
+      }
+    }
+  ]
+}

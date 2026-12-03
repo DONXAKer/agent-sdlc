@@ -560,6 +560,296 @@ class JournalRegressions(unittest.TestCase):
         self.assertIn('Отклонение:', journal.read_text(encoding='utf-8'))
 
 
+class ContinuationBudgetRegressions(unittest.TestCase):
+    setUp = fixtures.SnapshotTests.setUp
+    git = fixtures.SnapshotTests.git
+    tool = fixtures.SnapshotTests.tool
+    snapshot = fixtures.SnapshotTests.snapshot
+
+    def test_attempt_numbering_continues_across_chunks(self):
+        prior = '| K | Result |\n|---|---|\n' + ''.join(
+            f'| {number} | completed |\n' for number in range(1, 8))
+        current = '| K | Result |\n|---|---|\n| 8 | completed |\n'
+        self.assertEqual(flow.attempt_numbering_errors([('1', prior), ('2', current)]), [])
+        restarted = '| K | Result |\n|---|---|\n| 1 | completed |\n'
+        self.assertEqual(
+            flow.attempt_numbering_errors([('1', prior), ('2', restarted)]),
+            [('2', [1], [8])],
+        )
+        resumed = current + '| 8 | blocked_env |\n'
+        self.assertEqual(flow.attempt_numbering_errors([('1', prior), ('2', resumed)]), [])
+
+    def test_review_evidence_does_not_consume_attempt_budget(self):
+        self.prepare_first()
+        self.evidence(1, 1)
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 1)
+        self.assertEqual(chunk_preconditions.unknown_attempts(self.d), 0)
+        review = self.d / 'chunk-1-attempt-1-review-evidence.json'
+        review.write_text(json.dumps({'version': 1, 'revision': {'diff_sha256': '0' * 64}}), encoding='utf-8')
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 1)
+        self.assertEqual(chunk_preconditions.unknown_attempts(self.d), 0)
+        self.evidence(1, 2)
+        review2 = self.d / 'chunk-1-attempt-2-review-evidence.json'
+        review2.write_text(json.dumps({'version': 1, 'revision': {'diff_sha256': '1' * 64}}), encoding='utf-8')
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 2)
+        self.assertEqual(chunk_preconditions.unknown_attempts(self.d), 0)
+
+    def evidence(self, chunk, attempt):
+        path = self.d / f'chunk-{chunk}-attempt-{attempt}-evidence.json'
+        base, _ = snapshot_base.load(self.root, self.d)
+        path.write_text(json.dumps({'fix_id': chunk_preconditions.fix_id(self.d), 'base': base}), encoding='utf-8')
+
+    def prepare_first(self):
+        (self.d / 'locator.md').write_text('Проверена область изменения.', encoding='utf-8')
+        journal = self.d / 'chunk-1-journal.md'
+        journal.write_text('**Бюджет попыток:** 3\nПодготовка.', encoding='utf-8')
+        self.snapshot()
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 1,
+                           '--locator', 'locator.md')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def first_attempt(self):
+        self.prepare_first()
+        (self.root / 'app.py').write_text('answer = 2\n', encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1,
+                           '--tests-cmd', 'python -c "print(\'ok\')"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_owner_decision_adds_finite_budget_and_is_idempotent(self):
+        self.snapshot()
+        args = ('authorize-continuation', self.root, 'T-1', '--additional-attempts', 2,
+                '--chunk', 1, '--decision-id', 'owner-2026-01', '--owner-decision', 'Подтверждение владельца')
+        first = self.tool('attempt-evidence.py', *args)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        receipt = self.d / '.continuation-owner-2026-01.json'
+        before = receipt.read_bytes()
+        repeated = self.tool('attempt-evidence.py', *args)
+        self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+        self.assertEqual(receipt.read_bytes(), before)
+        base, _ = snapshot_base.load(self.root, self.d)
+        self.assertEqual(chunk_preconditions.authorized_budget(self.root, self.d, base, 3), 5)
+
+    def test_new_chunk_does_not_reset_consumed_attempts_and_stale_decision_is_ignored(self):
+        self.snapshot()
+        command = ('authorize-continuation', self.root, 'T-1', '--additional-attempts', 1,
+                   '--chunk', 1, '--decision-id', 'owner-1', '--owner-decision', 'Подтверждение владельца')
+        result = self.tool('attempt-evidence.py', *command)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.evidence(1, 1)
+        self.evidence(2, 1)
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 2)
+        base, _ = snapshot_base.load(self.root, self.d)
+        self.assertEqual(chunk_preconditions.authorized_budget(self.root, self.d, base, 3), 4)
+        self.plan.write_text(self.plan.read_text(encoding='utf-8') + '\nИзменённый scope.\n', encoding='utf-8')
+        changed_base, _ = snapshot_base.load(self.root, self.d)
+        self.assertEqual(chunk_preconditions.authorized_budget(self.root, self.d, changed_base, 3), 3)
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 2)
+        renewed = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                            '--additional-attempts', 2, '--chunk', 2, '--decision-id', 'owner-2',
+                            '--owner-decision', 'Новое решение для изменённого scope')
+        self.assertEqual(renewed.returncode, 0, renewed.stdout + renewed.stderr)
+        self.assertEqual(chunk_preconditions.authorized_budget(self.root, self.d, changed_base, 3), 5)
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 2)
+
+    def test_write_rejects_exhausted_budget_before_creating_attempt_artifacts(self):
+        self.snapshot()
+        for attempt in range(1, 4):
+            self.evidence(1, attempt)
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 4)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn('исчерпан', denied.stderr + denied.stdout)
+        self.assertFalse((self.d / 'chunk-1-attempt-4-evidence.json').exists())
+        allowed = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                             '--additional-attempts', 1, '--chunk', 1, '--decision-id', 'owner-2',
+                             '--owner-decision', 'Подтверждение владельца')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        resumed = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 4)
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+        evidence = self.d / 'chunk-1-attempt-4-evidence.json'
+        original = evidence.read_bytes()
+        record = json.loads(original)
+        self.assertEqual({key: record['fix_budget'][key] for key in ('initial', 'authorized', 'consumed_before')},
+                         {'initial': 3, 'authorized': 4, 'consumed_before': 3})
+        self.assertEqual(record['fix_budget']['continuations'][0]['decision_id'], 'owner-2')
+        forced = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 4, '--force')
+        self.assertNotEqual(forced.returncode, 0)
+        self.assertEqual(evidence.read_bytes(), original)
+        decision = self.d / '.continuation-owner-2.json'
+        receipt = json.loads(decision.read_text(encoding='utf-8'))
+        receipt['additional_attempts'] = 100
+        decision.write_text(json.dumps(receipt), encoding='utf-8')
+        verified = self.tool('attempt-evidence.py', 'verify', self.root, 'T-1', 1, 4)
+        self.assertNotEqual(verified.returncode, 0)
+        self.assertIn('continuations_match_evidence', verified.stdout)
+
+    def test_denied_force_with_verification_policy_does_not_spend_attempt(self):
+        self.first_attempt()
+        (self.d / 'verification-policy.json').write_text('{}\n', encoding='utf-8')
+        evidence = self.d / 'chunk-1-attempt-1-evidence.json'
+        original = evidence.read_bytes()
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1, '--force')
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn('запрещает --force', denied.stderr + denied.stdout)
+        self.assertEqual(evidence.read_bytes(), original)
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 1)
+        self.assertFalse(list(self.d.glob('.attempt-history-*')))
+
+    def test_snapshot_to_git_base_change_keeps_historical_evidence_authorized(self):
+        self.first_attempt()
+        old_evidence = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        old_base = old_evidence['base']
+        self.assertEqual(old_base['kind'], 'snapshot')
+        plan = self.plan.read_text(encoding='utf-8')
+        plan = re.sub(r'^- \*\*Хэш снимка:\*\*.*\n', '', plan, flags=re.M)
+        plan = plan.replace('**Вид базы:** snapshot', '**Вид базы:** git')
+        self.plan.write_text(plan, encoding='utf-8')
+        current_base, _ = snapshot_base.load(self.root, self.d)
+        self.assertEqual(current_base['kind'], 'git')
+        self.assertFalse(chunk_preconditions.historical_base_authorized(
+            self.root, self.d, old_base, current_base, 1))
+        decision = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                             '--additional-attempts', 1, '--chunk', 2, '--decision-id', 'base-switch',
+                             '--owner-decision', 'Подтверждена смена snapshot на git')
+        self.assertEqual(decision.returncode, 0, decision.stdout + decision.stderr)
+        self.assertTrue(chunk_preconditions.historical_base_authorized(
+            self.root, self.d, old_base, current_base, 1))
+        (self.d / 'locator-2.md').write_text('Проверена область второго chunk.', encoding='utf-8')
+        (self.d / 'chunk-2-journal.md').write_text('Подготовка второго chunk.', encoding='utf-8')
+        prepared = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2,
+                             '--locator', 'locator-2.md')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        written = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 2, 1,
+                            '--tests-cmd', 'python -c "print(\'ok\')"')
+        self.assertEqual(written.returncode, 0, written.stdout + written.stderr)
+
+    def test_journal_edit_cannot_raise_budget_after_prepare(self):
+        self.prepare_first()
+        for attempt in range(1, 4):
+            self.evidence(1, attempt)
+        journal = self.d / 'chunk-1-journal.md'
+        journal.write_text(journal.read_text(encoding='utf-8') + '\nБюджет попыток: 100\n', encoding='utf-8')
+        self.assertEqual(chunk_preconditions.initial_budget(self.d), 3)
+        denied = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 4)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn('исчерпан', denied.stderr + denied.stdout)
+
+    def test_prepare_pins_continuation_hash_and_chunk(self):
+        (self.d / 'locator.md').write_text('Проверена область изменения.', encoding='utf-8')
+        (self.d / 'chunk-1-journal.md').write_text('Подготовка.', encoding='utf-8')
+        self.snapshot()
+        allowed = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                            '--additional-attempts', 2, '--chunk', 1, '--decision-id', 'owner-pin',
+                            '--owner-decision', 'Подтверждение владельца')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 1, '--locator', 'locator.md')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = self.d / '.continuation-owner-pin.json'
+        record = json.loads(receipt.read_text(encoding='utf-8'))
+        self.assertEqual(record['chunk'], 1)
+        self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
+        record['additional_attempts'] = 100
+        receipt.write_text(json.dumps(record), encoding='utf-8')
+        self.assertIn('изменена после фиксации', '; '.join(chunk_preconditions.errors(self.root, self.d, 1)))
+
+    def test_late_continuation_is_pinned_before_attempt_write(self):
+        self.prepare_first()
+        for attempt in range(1, 4):
+            self.evidence(1, attempt)
+        allowed = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                            '--additional-attempts', 1, '--chunk', 1, '--decision-id', 'late-owner',
+                            '--owner-decision', 'Подтверждён дополнительный лимит')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
+        receipt = self.d / '.continuation-late-owner.json'
+        record = json.loads(receipt.read_text(encoding='utf-8'))
+        record['additional_attempts'] = 100
+        receipt.write_text(json.dumps(record), encoding='utf-8')
+        rejected = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 4)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertTrue('исчерпан' in rejected.stdout + rejected.stderr
+                        or 'изменена после фиксации' in rejected.stdout + rejected.stderr)
+        self.assertFalse((self.d / 'chunk-1-attempt-4-evidence.json').exists())
+
+    def test_authorize_after_write_preserves_previous_evidence(self):
+        self.first_attempt()
+        allowed = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                            '--additional-attempts', 1, '--chunk', 1, '--decision-id', 'post-write-owner',
+                            '--owner-decision', 'Подтверждён следующий шаг')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        verified = self.tool('attempt-evidence.py', 'verify', self.root, 'T-1', 1, 1)
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_duplicate_plan_approval_does_not_increase_budget(self):
+        self.first_attempt()
+        old_plan = self.plan.read_text(encoding='utf-8')
+        approval = next(line for line in old_plan.splitlines() if '**Одобрение:**' in line)
+        changed = old_plan.replace('| app.py | правка |', '| app.py | правка |\n| new.py | [new] создание |')
+        self.plan.write_text(changed + '\n' + approval + '  \n', encoding='utf-8')
+        (self.d / 'locator-2.md').write_text('Проверена область второго chunk.', encoding='utf-8')
+        (self.d / 'chunk-2-journal.md').write_text('Подготовка второго chunk.', encoding='utf-8')
+        prepared = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2,
+                             '--locator', 'locator-2.md')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        base, _ = snapshot_base.load(self.root, self.d)
+        self.assertEqual(chunk_preconditions.authorized_budget(self.root, self.d, base, 3, 2), 3)
+        continuation = next(self.d.glob('.continuation-plan-chunk-2-*.json'))
+        self.assertEqual(json.loads(continuation.read_text(encoding='utf-8'))['additional_attempts'], 0)
+
+    def test_blocked_env_does_not_spend_budget_and_same_attempt_can_resume(self):
+        self.snapshot()
+        missing = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1,
+                            '--tests-cmd', 'definitely-missing-sdlc-test-tool')
+        self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
+        before = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        self.assertTrue(before['missing_tool'])
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 0)
+        resumed = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1, '--resume',
+                            '--tests-cmd', 'python -c "print(\'ok\')"')
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+        after = json.loads((self.d / 'chunk-1-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        self.assertIsNone(after['missing_tool'])
+        self.assertEqual(chunk_preconditions.consumed_attempts(self.d), 1)
+        self.assertTrue(after['superseded_blocked_env'])
+
+    def test_scope_edit_before_next_prepare_is_rejected(self):
+        self.first_attempt()
+        (self.root / 'rogue.py').write_text('value = 9\n', encoding='utf-8')
+        (self.d / 'locator-2.md').write_text('Проверена область второго chunk.', encoding='utf-8')
+        (self.d / 'chunk-2-journal.md').write_text('Подготовка второго chunk.', encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2,
+                           '--locator', 'locator-2.md')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('файлы вне утверждённого scope', result.stderr + result.stdout)
+
+    def test_first_prepare_uses_foreign_changes_as_baseline(self):
+        self.snapshot()
+        (self.root / 'foreign.txt').write_text('Существующий посторонний файл.\n', encoding='utf-8')
+        (self.d / 'locator.md').write_text('Проверена область изменения.', encoding='utf-8')
+        (self.d / 'chunk-1-journal.md').write_text('Подготовка первого chunk.', encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 1,
+                           '--locator', 'locator.md')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_plan_change_requires_new_decision_even_if_old_approval_remains(self):
+        self.first_attempt()
+        plan = self.plan.read_text(encoding='utf-8')
+        self.plan.write_text(plan.replace('| app.py | правка |', '| app.py | правка |\n| new.py | [new] создание |'),
+                             encoding='utf-8')
+        (self.d / 'locator-2.md').write_text('Проверена область второго chunk.', encoding='utf-8')
+        (self.d / 'chunk-2-journal.md').write_text('Подготовка второго chunk.', encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2,
+                           '--locator', 'locator-2.md')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('требуется новое решение владельца', result.stderr + result.stdout)
+        decision = self.tool('attempt-evidence.py', 'authorize-continuation', self.root, 'T-1',
+                             '--additional-attempts', 1, '--chunk', 2, '--decision-id', 'owner-new-plan',
+                             '--owner-decision', 'Подтверждён изменённый plan')
+        self.assertEqual(decision.returncode, 0, decision.stdout + decision.stderr)
+        approved = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2,
+                             '--locator', 'locator-2.md')
+        self.assertEqual(approved.returncode, 0, approved.stdout + approved.stderr)
+
+
 class SparseSnapshotRegressions(unittest.TestCase):
     setUp = fixtures.SnapshotTests.setUp
     git = fixtures.SnapshotTests.git

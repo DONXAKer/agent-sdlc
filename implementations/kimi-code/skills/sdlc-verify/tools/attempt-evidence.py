@@ -23,7 +23,7 @@ SDLC.md → «Свидетельства производит программа
       возврата, улика отсутствующего инструмента, diffstat (в т.ч. удалённые файлы и счёт по
       файлам — вход гейта «Перезапись файла»), модель исполнителя: `--executor-model` (в сессии —
       самоотчёт исполнителя, под раннером — факт рантайма; источник записывается рядом).
-    Файлы попытки не перезаписываются: попытка K уже есть — отказ без --force.
+    Итоговое свидетельство попытки неизменно. --force может заменить только незавершённые выходные файлы.
 
 Режим готовности (до реализации каждого chunk):
   python attempt-evidence.py prepare <корень> <slug> <n> --locator <отчёт внутри витка>
@@ -81,6 +81,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, diffstat, git_out, git_run, is_junk_path, missing_tool, read, require_base_sha,
     require_tests_cmd, run_shell, sha256, artifact_targets, artifact_observed, gate_context, tests_match_patch,
+    plan_approved,
 )
 import snapshot_base
 import chunk_preconditions
@@ -90,7 +91,7 @@ import profile_guard
 
 TOOL = "attempt-evidence.py"
 VERSION = 3
-CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "run-gate", "snapshot", "verify", "write")
+CAPABILITIES = ("amend-readiness", "authorize-continuation", "baseline", "compare", "git", "preflight", "prepare", "run-gate", "snapshot", "verify", "write")
 
 
 def write_bytes_text(path: Path, text: str):
@@ -98,6 +99,16 @@ def write_bytes_text(path: Path, text: str):
     with NamedTemporaryFile(dir=path.parent, prefix='.write-', delete=False) as tmp:
         staging = Path(tmp.name)
         tmp.write(text.encode("utf-8", errors="surrogateescape"))
+    try:
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def write_raw_bytes(path: Path, raw: bytes):
+    with NamedTemporaryFile(dir=path.parent, prefix='.write-', delete=False) as tmp:
+        staging = Path(tmp.name)
+        tmp.write(raw)
     try:
         staging.replace(path)
     finally:
@@ -174,25 +185,56 @@ def current_revision(root, d):
 def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model, force: bool, layer=None, resume=False) -> int:
     d = root / ARTIFACTS_DIR / slug
     base, snapshot = snapshot_base.load(root, d)
-    base_sha = base['id'] if base['kind'] == 'git' else None
-    tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
-    context = gate_context(root, d, tests_cmd, n, k, layer, allow_pending_patch=True)
-    patch, tests_out, evidence = paths_for(d, n, k)
-    if not force and (evidence.exists() or (not resume and any(p.exists() for p in (patch, tests_out)))):
-        print(f"попытка {k} chunk'а {n} уже имеет свидетельства — они не перезаписываются "
-              f"(следующая попытка = следующий номер; --force только осознанно)")
-        return 1
     receipt = chunk_preconditions.receipt_path(d, n)
     if receipt.exists() or receipt.is_symlink():
         problems = chunk_preconditions.errors(root, d, n)
         if problems:
             print('Предусловия попытки не выполнены: ' + '; '.join(problems), file=sys.stderr)
             return 1
+    initial_limit = chunk_preconditions.initial_budget(d)
+    allowed_limit = chunk_preconditions.authorized_budget(root, d, base, initial_limit, n)
+    consumed = chunk_preconditions.consumed_attempts(d)
+    if consumed >= allowed_limit:
+        raise ValueError(f'Бюджет исправления {chunk_preconditions.fix_id(d)} исчерпан: '
+                         f'{consumed}/{allowed_limit}; требуется новое конечное решение владельца')
+    if force and (d / 'verification-policy.json').exists():
+        raise ValueError('Политика повторной верификации запрещает --force и замену истории')
+    base_sha = base['id'] if base['kind'] == 'git' else None
+    tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
+    context = gate_context(root, d, tests_cmd, n, k, layer, allow_pending_patch=True)
+    patch, tests_out, evidence = paths_for(d, n, k)
+    resumed_blocked_env = False
+    superseded = []
+    if evidence.exists():
+        previous_evidence = json.loads(read(evidence, '{}'))
+        if resume and previous_evidence.get('missing_tool'):
+            resumed_blocked_env = True
+            archive_prefix = 'blocked-env'
+        elif force and not previous_evidence.get('missing_tool'):
+            archive_prefix = 'attempt-history'
+        else:
+            print(f"попытка {k} chunk'а {n} уже имеет итоговое свидетельство — оно неизменно; "
+                  "используй следующий номер или повтори только осознанно через --force")
+            return 1
+        archive_paths = [evidence, patch, tests_out, d / f'chunk-{n}-attempt-{k}-chunk.patch']
+        for old in archive_paths:
+            if old.is_file() and not old.is_symlink():
+                raw = old.read_bytes()
+                digest = snapshot_base.digest(raw)
+                nonce = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
+                archived = d / f'.{archive_prefix}-{nonce}-{n}-{k}-{digest[:16]}-{old.name}'
+                if archived.exists() and archived.read_bytes() != raw:
+                    raise ValueError('Архив blocked_env с этим хэшем содержит другие байты')
+                if not archived.exists():
+                    write_raw_bytes(archived, raw)
+                superseded.append({'path': archived.name, 'sha256': digest})
+    if not force and not resume and any(p.exists() for p in (patch, tests_out)):
+        print(f"попытка {k} chunk'а {n} уже имеет свидетельства — они не перезаписываются "
+              f"(следующая попытка = следующий номер; --force только осознанно)")
+        return 1
     tracking = None
     if (d / 'verification-policy.json').exists():
         import verification_runs
-        if force:
-            raise ValueError('Политика повторной верификации запрещает --force и замену истории')
         tracking = verification_runs.track_source(root, d, n, tests_cmd, layer, context)
     # История всех попыток должна ссылаться на один и тот же вид и идентификатор базы.
     for previous in d.glob('chunk-*-attempt-*-evidence.json'):
@@ -200,8 +242,8 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
             continue
         record = json.loads(read(previous, '{}'))
         previous_base = record.get('base', {'kind': 'git', 'id': record.get('base_sha')})
-        if previous_base != base:
-            raise ValueError('База отличается от истории попыток; создай новый виток')
+        if previous_base != base and not chunk_preconditions.continuation_receipts(root, d, base):
+            raise ValueError('База отличается от истории попыток; требуется новое решение владельца для этой базы')
     pre_test_diff = current_diff(root, d, base, snapshot)
     chunk_patch = d / f'chunk-{n}-attempt-{k}-chunk.patch'
     pending_record = d / f'chunk-{n}-attempt-{k}-pre-test.json'
@@ -254,7 +296,11 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
     last_line = next((ln for ln in reversed(output.splitlines()) if ln.strip()), "")
     record = {
         "tool": TOOL, "version": VERSION, "generated_at": started,
-        "slug": slug, "chunk": int(n), "attempt": int(k),
+        "slug": slug, "fix_id": chunk_preconditions.fix_id(d), "chunk": int(n), "attempt": int(k),
+        "fix_budget": {'initial': initial_limit, 'authorized': allowed_limit, 'consumed_before': consumed,
+                       'unknown': chunk_preconditions.unknown_attempts(d),
+                       'continuations': chunk_preconditions.continuation_hashes(
+                           d, chunk_preconditions.continuation_receipts(root, d, base, n))},
         "base_sha": base_sha, "head_sha": (git_out(["rev-parse", "HEAD"], root) or "").strip(),
         "base": base,
         'preconditions': {'errors': chunk_preconditions.errors(root, d, n),
@@ -267,6 +313,8 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
         "executor_model": executor_model or "unknown",
         "executor_model_source": "самоотчёт исполнителя (--executor-model)" if executor_model else "не записана",
     }
+    if superseded:
+        record['superseded_blocked_env' if resumed_blocked_env else 'superseded_attempts'] = superseded
     if tracking is not None:
         record['candidate_tracking'] = tracking
     if chunk_diff is not None:
@@ -357,6 +405,8 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     patch_text = read_bytes_text(patch)
     patch_hash = sha256(patch_text)
     rec = json.loads(evidence.read_text(encoding="utf-8")) if evidence.exists() else None
+    budget = (rec or {}).get('fix_budget') or {}
+    receipt_errors = chunk_preconditions.continuation_hash_errors(d, budget.get('continuations', []))
     prepare_hash = (rec or {}).get('preconditions', {}).get('receipt_sha256')
     problems = []
     if prepare_hash:
@@ -367,6 +417,7 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
         problems = chunk_preconditions.errors(root, d, n, expected_hash=prepare_hash, historical=historical)
     result = {
         "base_matches_evidence": rec is not None and rec.get('base', {'kind': 'git', 'id': rec.get('base_sha')}) == base,
+        "continuations_match_evidence": not receipt_errors,
         "base": base,
         "diff_matches_tree": sha256(current) == patch_hash,
         "evidence_present": rec is not None,
@@ -383,7 +434,7 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     if problems:
         result['precondition_errors'] = problems
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    intact = ('diff_matches_tree', 'base_matches_evidence', 'patch_matches_evidence',
+    intact = ('diff_matches_tree', 'base_matches_evidence', 'continuations_match_evidence', 'patch_matches_evidence',
               'tests_matches_evidence', 'tests_match_patch')
     return 0 if not problems and all(result[key] for key in intact) else 1
 
@@ -398,7 +449,7 @@ def main() -> int:
         argv = ["verify"] + argv[1:]
     elif argv and argv[0] == "--compare":
         argv = ["compare"] + argv[1:]
-    elif argv and argv[0] not in ("write", "baseline", "snapshot", "prepare", "compare", "verify", "run-gate", "preflight", "amend-readiness", "-h", "--help"):
+    elif argv and argv[0] not in ("write", "baseline", "snapshot", "prepare", "compare", "verify", "run-gate", "preflight", "amend-readiness", "authorize-continuation", "-h", "--help"):
         argv = ["write"] + argv
     ap = argparse.ArgumentParser(prog=TOOL, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -424,6 +475,11 @@ def main() -> int:
     a = sub.add_parser('amend-readiness', help='Запиши одобренную техническую поправку readiness')
     a.add_argument('root'); a.add_argument('slug'); a.add_argument('n', type=int)
     a.add_argument('replacement', type=Path); a.add_argument('--owner', required=True); a.add_argument('--reason', required=True)
+    cont = sub.add_parser('authorize-continuation', help='Добавь конечный бюджет по решению владельца')
+    cont.add_argument('root'); cont.add_argument('slug'); cont.add_argument('--additional-attempts', type=int, required=True)
+    cont.add_argument('--chunk', type=int, required=True, help='Chunk, для которого владелец дал решение')
+    cont.add_argument('--decision-id', required=True, help='Стабильный уникальный ID решения владельца')
+    cont.add_argument('--owner-decision', required=True, help='Краткая ссылка на явное решение владельца')
     c = sub.add_parser("compare")
     c.add_argument("root"); c.add_argument("slug"); c.add_argument("n"); c.add_argument("k1"); c.add_argument("k2")
     v = sub.add_parser("verify")
@@ -443,6 +499,38 @@ def main() -> int:
         d = snapshot_base.safe_path(root, f'.sdlc/{a.slug}')
         with execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
             chunk_preconditions.amend_readiness(root, d, a.n, a.replacement, a.owner, a.reason)
+        return 0
+    if a.mode == 'authorize-continuation':
+        if (a.additional_attempts < 1 or a.chunk < 1 or not a.owner_decision.strip()
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}', a.decision_id)):
+            raise ValueError('Укажи положительный конечный лимит, ID и решение владельца')
+        with execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
+            d = snapshot_base.safe_path(root, f'.sdlc/{a.slug}')
+            base, _ = snapshot_base.load(root, d)
+            plan = d / 'plan.md'
+            if not plan.is_file():
+                raise ValueError('Нет утверждённого plan.md')
+            if not plan_approved(read(plan, '')):
+                raise ValueError('Решение о продолжении можно записать только для утверждённого плана')
+            target = d / f'.continuation-{a.decision_id}.json'
+            if target.is_symlink():
+                raise ValueError('Квитанция продолжения не должна быть символической ссылкой')
+            record = {'version': 1, 'fix_id': chunk_preconditions.fix_id(d), 'decision_id': a.decision_id,
+                      'chunk': a.chunk,
+                      'owner_decision': a.owner_decision.strip(), 'additional_attempts': a.additional_attempts,
+                      'plan_sha256': chunk_preconditions.text_digest(plan),
+                      'scope_sha256': chunk_preconditions.plan_scope_hash(d), 'base': base,
+                      'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+            if target.exists():
+                existing = json.loads(target.read_text(encoding='utf-8'))
+                same_decision = {key: value for key, value in existing.items() if key != 'recorded_at'} == {
+                    key: value for key, value in record.items() if key != 'recorded_at'}
+                if not same_decision:
+                    raise ValueError('Этот ID решения уже зарегистрирован с другими данными')
+            else:
+                write_bytes_text(target, json.dumps(record, ensure_ascii=False, indent=2) + '\n')
+            chunk_preconditions.seal_continuation(target)
+        print(json.dumps(record, ensure_ascii=False))
         return 0
     if a.mode in ('preflight', 'run-gate'):
         d = root / ARTIFACTS_DIR / a.slug

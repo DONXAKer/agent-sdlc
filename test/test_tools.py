@@ -348,7 +348,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.run_tool("write", str(self.root), "T-1", "1", "1").returncode, 0)
         proc = self.run_tool("write", str(self.root), "T-1", "1", "1")
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("не перезаписываются", proc.stdout)
+        self.assertIn("итоговое свидетельство — оно неизменно", proc.stdout)
         self.assertEqual(self.run_tool("write", str(self.root), "T-1", "1", "2").returncode, 0)
 
     def test_missing_tool_and_empty_diff_are_flagged(self):

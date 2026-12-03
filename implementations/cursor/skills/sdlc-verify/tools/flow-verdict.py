@@ -29,7 +29,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     ACTIONS, AXES, CHUNK_FILES, CHUNK_LINES, CONSTANTS, DEFAULT_BUDGET as _DEFAULT_BUDGET,
     MANDATORY_GATES as MANDATORY_FALLBACK, PLACEHOLDER, attempt_nums as _attempt_nums, claims_in as _claims_in,
     plan_approved, approval_line, size_explained, gate_configuration_errors, patch_files, DIFF_GIT, unquote_git_path, preparation_checks,
-    readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
+    readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind, base_sha_of,
     enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
 )
 import snapshot_base
@@ -112,9 +112,39 @@ def attempt_nums(journal: str):
     return _attempt_nums(journal)
 
 
+def attempt_numbering_errors(journal_entries):
+    """Return chunk attempt-numbering errors across the complete fix history."""
+    errors = []
+    next_number = 1
+    for chunk, journal in journal_entries:
+        nums = attempt_nums(journal)
+        unique = sorted(set(nums))
+        expected = list(range(next_number, next_number + len(unique)))
+        if unique != expected or nums != sorted(nums):
+            errors.append((chunk, nums, expected))
+        next_number += len(unique)
+    return errors
+
+
 def budget_of(journal: str) -> str:
     m = BUDGET_RE.search(journal or "")
     return m.group(1) if m else DEFAULT_BUDGET
+
+
+def fix_budget_summary(root, d, journal):
+    try:
+        base, _ = snapshot_base.load(root, d)
+    except (OSError, ValueError, SystemExit):
+        base = {'kind': 'git', 'id': None}
+    initial = chunk_preconditions.initial_budget(d) if journal else int(DEFAULT_BUDGET)
+    journals = natsorted(d.glob('chunk-*-journal.md'))
+    current_chunk = int(journal_chunk_num(journals[-1]) or 1) if journals else 1
+    authorized = chunk_preconditions.authorized_budget(root, d, base, initial, current_chunk)
+    consumed = chunk_preconditions.consumed_attempts(d)
+    unknown = chunk_preconditions.unknown_attempts(d)
+    return {'fix_id': chunk_preconditions.fix_id(d), 'initial_budget': initial,
+            'authorized_budget': authorized, 'attempts': consumed,
+            'unknown_attempts': unknown, 'remaining': max(0, authorized - consumed)}
 
 
 def action_of(report: str) -> str:
@@ -515,9 +545,15 @@ def do_print(what: str, root: Path, slug: str) -> int:
     if what in ('all', 'action') and retry_problems:
         print(f'❌ {reports[-1].name}: {retry_problems[0]}', file=sys.stderr)
         return 1
+    summary = fix_budget_summary(root, d, j)
     vals = {
-        "budget": lambda: budget_of(j),
-        "attempts": lambda: len(attempt_nums(j)),
+        "budget": lambda: summary['authorized_budget'],
+        "attempts": lambda: summary['attempts'],
+        "fix_id": lambda: summary['fix_id'],
+        "initial_budget": lambda: summary['initial_budget'],
+        "authorized_budget": lambda: summary['authorized_budget'],
+        "remaining": lambda: summary['remaining'],
+        "unknown_attempts": lambda: summary['unknown_attempts'],
         "chunk": lambda: chunk,
         "action": lambda: action_of(report),
         "approved": lambda: "yes" if plan_approved(read(d / "plan.md") or "") else "no",
@@ -558,7 +594,8 @@ def do_metrics(root: Path) -> int:
         journals = natsorted(d.glob("chunk-*-journal.md"))
         reports = report_paths(d)
         j = read(journals[-1]) if journals else None
-        nums = attempt_nums(j) if j else []
+        summary = fix_budget_summary(root, d, j)
+        nums = summary['attempts']
         first_pass = next((index for index, report in enumerate(reports, 1)
                            if confirmed_verify(d, report)), None)
         textual = any(re.search(r'\*\*passed:\*\*\s*true', read(p) or '') for p in reports)
@@ -572,8 +609,9 @@ def do_metrics(root: Path) -> int:
             if diagnostic:
                 diagnostics.append(f'{d.name}/handoff.md: {diagnostic}')
         rows.append(dict(
-            slug=d.name, attempts=len(nums), reports=len(reports),
-            budget=budget_of(j) if j else "-", passed_at=first_pass,
+            slug=d.name, attempts=nums, reports=len(reports),
+            budget=summary['authorized_budget'] if j else "-", passed_at=first_pass,
+            unknown_attempts=summary['unknown_attempts'],
             handoff=status, classes=classes, unconfirmed=textual and first_pass is None,
             first=bool(reports) and reports[0].name == 'verification-report-1-attempt-1.md'
                   and first_pass == 1 and first_verify_succeeded(d, reports[0]),
@@ -591,6 +629,7 @@ def do_metrics(root: Path) -> int:
     print(f"Подтверждённый verify с первой попытки: {len(first)}/{len(rows)}")
     print(f"Подтверждённый успешный verify: {len(reached)}/{len(rows)}")
     print(f"Текстовый passed=true без подтверждения: {sum(r['unconfirmed'] for r in rows)}/{len(rows)}")
+    print(f"Попыток без fix_id, учтённых консервативно: {sum(r['unknown_attempts'] for r in rows)}")
     over = [r for r in rows if str(r["budget"]).isdigit() and r["attempts"] > int(r["budget"])]
     print(f"Превысили бюджет попыток: {len(over)}/{len(rows)}"
           f" ({', '.join(r['slug'] for r in over) or 'нет'})")
@@ -1096,7 +1135,14 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             problems = chunk_preconditions.errors(root, d, n, historical=int(n) < current_chunk)
             v.check(not problems, f'предусловия chunk-{n} подтверждены квитанцией', '; '.join(problems),
                     'выполни prepare до правок; позднее отклонение сохрани явно, не объявляй порядок доказанным')
+    budget = fix_budget_summary(root, d, read(journals[-1]) if journals else None)
+    v.check(budget['attempts'] <= budget['authorized_budget'],
+            f"общий бюджет исправления {budget['fix_id']}",
+            f"попыток {budget['attempts']}, разрешено {budget['authorized_budget']}; остаток {budget['remaining']}; "
+            f"старых evidence без fix_id: {budget['unknown_attempts']}",
+            'продолжай только после нового конечного решения владельца')
     # --- 4. Попытки: нумерация цела — по каждому chunk'у ---------------------------------------
+    numbering_entries = []
     for p in journals:
         j = texts.get(p.name) or ""
         n = journal_chunk_num(p)
@@ -1105,13 +1151,14 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                    "журналы именуются chunk-N-journal.md — иначе сверки слепнут")
             continue
         nums = attempt_nums(j)
+        numbering_entries.append((n, j))
         v.check(bool(nums), f"в журнале chunk-{n} есть строки попыток",
                 "таблица «Попытки» пуста", "счёт попыток не ведётся")
         # та же K подряд законна после blocked_env (SDLC.md → «blocked_env в этот счёт не входит»):
         # повтор номера — не дубль, дыра — по-прежнему затёртая попытка
         uniq = sorted(set(nums))
-        v.check(uniq == list(range(1, len(uniq) + 1)) and nums == sorted(nums),
-                f"нумерация попыток chunk-{n} непрерывна", f"номера: {nums}",
+        v.check(nums == sorted(nums),
+                f"нумерация попыток chunk-{n} идёт по порядку", f"номера: {nums}",
                 "дыра в номерах или номер не по порядку: затёртая попытка — или строка с ‹…› в ячейке даты")
         for k in nums:  # по фактическим номерам из таблицы, не по range
             v.check((d / f"chunk-{n}-attempt-{k}-diff.patch").exists(),
@@ -1126,6 +1173,10 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                 v.check((d / f"verification-report-{n}-attempt-{k}.md").exists(),
                         f"отчёт приёмки chunk-{n} попытки {k} сохранён", "файла нет",
                         "история возвратов стирается — отчёт попытки затёрт или не записан")
+    for chunk, nums, expected in attempt_numbering_errors(numbering_entries):
+        v.check(False, f"глобальная нумерация попыток непрерывна (chunk-{chunk})",
+                f"номера: {nums}; ожидались: {expected}",
+                "продолжай нумерацию fix_id между chunks; не сбрасывай счётчик")
 
     # --- 5. Claims сквозные + структура листа --------------------------------------------------
     if intent and plan and last_report and full:
@@ -1348,9 +1399,13 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
     # попытка предыдущего chunk'а. Свидетельств нет — проверять нечего, и это не провал.
     by_chunk = {}
     selected_base = None
+    current_base = None
     try:
-        if snapshot_base.kind_of(plan) == 'snapshot':
-            selected_base, _ = snapshot_base.load(root, d)
+        plan_base_kind = snapshot_base.kind_of(plan)
+        if plan_base_kind == 'snapshot' or base_sha_of(plan):
+            current_base, _ = snapshot_base.load(root, d)
+        if plan_base_kind == 'snapshot':
+            selected_base = current_base
             v.check(True, 'снимок базы сохранён и цел', '', '')
     except ValueError as error:
         v.fail('снимок базы сохранён и цел', str(error), 'восстанови исходный снимок; не подменяй базу')
@@ -1367,10 +1422,13 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
         if not tests_match_patch(rec) and re.search(r'\*\*passed:\*\*\s*true\b', texts.get(report_name) or ''):
             v.fail(f'тесты {ev.name} относятся к итоговому патчу',
                     'команда тестов изменила дерево', 'выполни новую попытку с тестами на итоговой редакции')
-        if selected_base is not None or rec.get('base', {}).get('kind') == 'snapshot':
-            v.check(selected_base is not None and rec.get('base') == selected_base,
-                    f'база {ev.name} совпадает с планом', 'вид или хэш базы изменён',
-                    'все попытки витка используют один снимок')
+        evidence_base = rec.get('base', {'kind': 'git', 'id': rec.get('base_sha')})
+        if current_base is not None and (selected_base is not None or evidence_base != current_base):
+            base_authorized = chunk_preconditions.historical_base_authorized(
+                root, d, evidence_base, current_base, int(m.group(1)))
+            v.check(base_authorized, f'база {ev.name} согласована с планом',
+                    'вид или хэш базы изменён без действующего решения владельца',
+                    'сохрани исходную базу evidence или свяжи смену базы конечным continuation для её chunk')
         if m:
             readiness = rec.get('preconditions') or {}
             receipt_hash = readiness.get('receipt_sha256')
@@ -1379,6 +1437,15 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             v.check(bool(receipt_hash) and not readiness.get('errors') and not problems,
                     f'квитанция {ev.name} сохранена до попытки', '; '.join(problems) or 'квитанция не закреплена в evidence',
                     'не создавай свидетельство готовности задним числом')
+            fix_budget = rec.get('fix_budget') or {}
+            receipt_errors = chunk_preconditions.continuation_hash_errors(
+                d, fix_budget.get('continuations', []))
+            v.check(not receipt_errors,
+                    f'решения о продолжении {ev.name} закреплены хэшами', '; '.join(receipt_errors),
+                    'сохрани хэши решений в evidence и не меняй их задним числом')
+            v.check(not rec.get('fix_id') or rec.get('fix_id') == chunk_preconditions.fix_id(d),
+                    f'fix_id {ev.name} совпадает с витком', rec.get('fix_id') or 'ID отсутствует; расход учитывается консервативно',
+                    'сохраняй один fix_id во всех chunks')
         if m:
             stat = rec.get('diffstat') or {}
             chunk_diff = rec.get('chunk_diff')

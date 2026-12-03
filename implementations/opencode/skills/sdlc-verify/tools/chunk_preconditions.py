@@ -15,6 +15,199 @@ PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
 
 
+def fix_id(d):
+    """Идентификатор исправления стабилен для всех chunk одного витка."""
+    return d.name
+
+
+def plan_scope_hash(d):
+    plan = read(d / 'plan.md', '')
+    return snapshot_base.digest(('\n'.join(sorted(files_to_touch(plan)))).encode('utf-8'))
+
+
+def continuation_receipts(root, d, base, chunk=None):
+    """Верни только append-only решения, привязанные к текущим входам."""
+    paths = sorted(d.glob('.continuation-*.json'))
+    if not paths or not (d / 'plan.md').is_file():
+        return []
+    plan_hash = text_digest(d / 'plan.md')
+    scope_hash = plan_scope_hash(d)
+    receipts = []
+    for path in paths:
+        try:
+            if path.is_symlink():
+                continue
+            raw = path.read_bytes()
+            seal = path.with_suffix('.sha256')
+            if seal.is_symlink() or seal.read_text(encoding='ascii').strip() != snapshot_base.digest(raw):
+                continue
+            record = json.loads(raw)
+            if not isinstance(record, dict):
+                continue
+            if (record.get('version') == 1 and record.get('fix_id') == fix_id(d)
+                    and record.get('decision_id') == path.stem.removeprefix('.continuation-')
+                    and type(record.get('chunk')) is int and record['chunk'] > 0
+                    and (chunk is None or record['chunk'] <= int(chunk))
+                    and record.get('plan_sha256') == plan_hash
+                    and record.get('scope_sha256') == scope_hash
+                    and record.get('base') == base
+                    and type(record.get('additional_attempts')) is int
+                    and record['additional_attempts'] >= 0
+                    and isinstance(record.get('owner_decision'), str)
+                    and record['owner_decision'].strip()):
+                receipts.append(record)
+        except (OSError, ValueError):
+            continue
+    return receipts
+
+
+def continuation_hashes(d, receipts):
+    result = []
+    for record in receipts:
+        path = d / f".continuation-{record['decision_id']}.json"
+        result.append({'decision_id': record['decision_id'], 'sha256': snapshot_base.digest(path.read_bytes())})
+    return result
+
+
+def seal_continuation(path):
+    """Зафиксируй квитанцию при её создании, не меняя готовые prepare receipts."""
+    if path.is_symlink():
+        raise ValueError('Квитанция продолжения не должна быть символической ссылкой')
+    digest = snapshot_base.digest(path.read_bytes())
+    seal = path.with_suffix('.sha256')
+    if seal.is_symlink():
+        raise ValueError('Контрольная сумма квитанции не должна быть символической ссылкой')
+    if seal.exists():
+        if seal.read_text(encoding='ascii').strip() != digest:
+            raise ValueError('Квитанция продолжения изменена после регистрации')
+    else:
+        publish(seal, (digest + '\n').encode('ascii'))
+
+
+def continuation_hash_errors(d, entries):
+    errors = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}', str(entry.get('decision_id', ''))):
+            errors.append('Недопустимая ссылка на квитанцию продолжения')
+            continue
+        path = d / f".continuation-{entry['decision_id']}.json"
+        try:
+            seal = path.with_suffix('.sha256')
+            digest = snapshot_base.digest(path.read_bytes())
+            if (path.is_symlink() or seal.is_symlink() or digest != entry.get('sha256')
+                    or seal.read_text(encoding='ascii').strip() != digest):
+                errors.append(f"Квитанция продолжения {entry['decision_id']} изменена после фиксации")
+        except OSError:
+            errors.append(f"Квитанция продолжения {entry['decision_id']} отсутствует")
+    return errors
+
+
+def pinned_authorized_budget(d, initial, entries):
+    total = int(initial)
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}', str(entry.get('decision_id', ''))):
+            continue
+        path = d / f".continuation-{entry['decision_id']}.json"
+        try:
+            record = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        attempts = record.get('additional_attempts') if isinstance(record, dict) else None
+        if type(attempts) is int and attempts >= 0:
+            total += attempts
+    return total
+
+
+def record_plan_approval_continuation(root, d, chunk, base, old_plan):
+    """Зафиксируй новую строку одобрения плана как конечное стандартное добавление."""
+    current_plan = d / 'plan.md'
+    old_lines = [line for line in old_plan.read_text(encoding='utf-8').splitlines()
+                 if '**Одобрение:**' in line]
+    current_text = current_plan.read_text(encoding='utf-8')
+    new_lines = [line for line in current_text.splitlines() if '**Одобрение:**' in line]
+    if len(new_lines) <= len(old_lines):
+        return False
+    normalized_old_lines = {' '.join(line.split()) for line in old_lines}
+    unique_new_lines = [line for line in new_lines if ' '.join(line.split()) not in normalized_old_lines]
+    approval = unique_new_lines[-1] if unique_new_lines else new_lines[-1]
+    additional_attempts = initial_budget(d) if unique_new_lines else 0
+    if not plan_approved(approval):
+        return False
+    plan_hash = text_digest(current_plan)
+    decision_id = f'plan-chunk-{chunk}-{plan_hash[:16]}'
+    record = {'version': 1, 'fix_id': fix_id(d), 'decision_id': decision_id, 'chunk': int(chunk),
+              'owner_decision': approval, 'additional_attempts': additional_attempts,
+              'plan_sha256': plan_hash, 'scope_sha256': plan_scope_hash(d), 'base': base,
+              'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    target = d / f'.continuation-{decision_id}.json'
+    if target.is_symlink():
+        raise ValueError('Квитанция одобрения plan не должна быть символической ссылкой')
+    if target.exists():
+        existing = json.loads(target.read_text(encoding='utf-8'))
+        if {key: value for key, value in existing.items() if key != 'recorded_at'} != {
+                key: value for key, value in record.items() if key != 'recorded_at'}:
+            raise ValueError('Квитанция нового одобрения plan изменена')
+    else:
+        publish(target, (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+    seal_continuation(target)
+    return True
+
+
+def authorized_budget(root, d, base, initial, chunk=None):
+    return int(initial) + sum(r['additional_attempts']
+                              for r in continuation_receipts(root, d, base, chunk))
+
+
+def historical_base_authorized(root, d, evidence_base, current_base, chunk):
+    """Разреши старую базу только при совпадении или явном решении для текущей базы."""
+    if evidence_base == current_base:
+        return True
+    return any(record['chunk'] >= int(chunk)
+               for record in continuation_receipts(root, d, current_base))
+
+
+def initial_budget(d, preparing=False):
+    archive = d / '.chunk-1-initial-journal.md'
+    journal_path = archive if archive.is_file() else (d / 'chunk-1-journal.md' if preparing else None)
+    journal = read(journal_path, '') if journal_path else ''
+    match = re.search(r'Бюджет попыток\*{0,2}:\*{0,2}[^0-9\n‹]*(\d+)', journal)
+    if match:
+        return int(match.group(1))
+    from sdlc_common import DEFAULT_BUDGET
+    return int(DEFAULT_BUDGET)
+
+
+def attempt_evidence_paths(d):
+    paths = list(d.glob('chunk-*-attempt-*-evidence.json')) + list(d.glob('.attempt-history-*-evidence.json'))
+    return [path for path in paths if
+            re.fullmatch(r'chunk-\d+-attempt-\d+-evidence\.json', path.name)
+            or re.fullmatch(r'\.attempt-history-.+-chunk-\d+-attempt-\d+-evidence\.json', path.name)]
+
+
+def consumed_attempts(d):
+    count = 0
+    for path in attempt_evidence_paths(d):
+        try:
+            record = json.loads(path.read_text(encoding='utf-8'))
+            if not record.get('missing_tool'):
+                count += 1
+        except (OSError, ValueError):
+            count += 1
+    return count
+
+
+def unknown_attempts(d):
+    count = 0
+    for path in attempt_evidence_paths(d):
+        try:
+            record = json.loads(path.read_text(encoding='utf-8'))
+            if not record.get('missing_tool') and record.get('fix_id') != fix_id(d):
+                count += 1
+        except (OSError, ValueError):
+            count += 1
+    return count
+
+
 def receipt_path(d, n):
     return d / f'.chunk-{n}-preconditions.json'
 
@@ -142,6 +335,15 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     if not planned:
         raise ValueError('План не содержит files_to_touch; предусловия не доказаны')
     base, _ = snapshot_base.load(root, d)
+    if int(n) > 1:
+        previous_tree = load_tree(root, d, int(n) - 1)
+        prior_chunk_diff = snapshot_base.snapshot_diff(
+            root, previous_tree, git_special=base['kind'] == 'git', d=d)
+        touched_before_prepare = {record['path'] for record in patch_files(prior_chunk_diff)} - set(targets)
+        unplanned_before_prepare = sorted(touched_before_prepare - planned)
+        if unplanned_before_prepare:
+            raise ValueError('порядок не доказан: до prepare изменены файлы вне утверждённого scope: '
+                             + ', '.join(unplanned_before_prepare))
     locator_path = artifact(d, locator)
     if not locator_path.read_bytes().strip():
         raise ValueError('Отчёт locator пуст')
@@ -149,7 +351,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     if not journal.read_bytes().strip():
         raise ValueError('Журнал chunk пуст; создай его до prepare и первой попытки')
     if int(n) == 1:
-        touched = {record['path'] for record in patch_files(current_diff)}
+        touched = {record['path'] for record in patch_files(current_diff)} - set(targets)
         if touched & planned:
             raise ValueError('До квитанции уже изменены пути плана; порядок не доказан. Сохрани отклонение в журнале')
     else:
@@ -161,9 +363,17 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
         rec = json.loads(previous[-1].read_text(encoding='utf-8'))
         previous_base = rec.get('base', {'kind': 'git', 'id': rec.get('base_sha')})
         patch = previous[-1].with_name(previous[-1].name.replace('-evidence.json', '-diff.patch'))
-        if (previous_base != base or snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')) != rec.get('diff_sha256')
-                or not patch.is_file() or snapshot_base.digest(patch.read_bytes()) != rec.get('diff_sha256')):
-            raise ValueError('Дерево отличается от предыдущей попытки; поздняя подготовка не доказывает порядок')
+        changed_inputs = previous_base != base
+        previous_plan = d / f'.chunk-{int(n) - 1}-plan.md'
+        plan_changed = previous_plan.is_file() and text_digest(previous_plan) != text_digest(d / 'plan.md')
+        changed_inputs = changed_inputs or plan_changed
+        if plan_changed and not continuation_receipts(root, d, base, n):
+            record_plan_approval_continuation(root, d, n, base, previous_plan)
+        changed_patch = (snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')) != rec.get('diff_sha256')
+                         or not patch.is_file() or snapshot_base.digest(patch.read_bytes()) != rec.get('diff_sha256'))
+        if changed_inputs or changed_patch:
+            if not continuation_receipts(root, d, base, n):
+                raise ValueError('Дерево, plan или scope отличаются от предыдущей попытки; требуется новое решение владельца')
     original_paths = load_tree(root, d, 1) if int(n) > 1 and (d / '.chunk-1-tree.json').is_file() else None
     path_operations = list(planned_paths(plan))
     new_paths = {name for name, operation in path_operations if operation == '[new]'}
@@ -195,8 +405,14 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
             raise ValueError('Dirty-база изменилась после baseline; предусловия не доказаны')
     record = {'version': PREPARE_VERSION, 'tool': 'attempt-evidence.py prepare', 'status': 'ready', 'artifact_targets': targets,
               'profile': profile,
-              'task_profile': task_profile(intent),
+              'task_profile': task_profile(intent), 'fix_id': fix_id(d),
               'slug': d.name, 'chunk': int(n), 'base': base,
+              'fix_budget': {'initial': initial_budget(d, preparing=int(n) == 1),
+                             'authorized': authorized_budget(root, d, base, initial_budget(d, preparing=int(n) == 1), n),
+                             'consumed': consumed_attempts(d),
+                             'unknown': unknown_attempts(d),
+                             'continuations': continuation_hashes(
+                                 d, continuation_receipts(root, d, base, n))},
               'plan_sha256': text_digest(d / 'plan.md'),
               'locator': {'path': locator, 'sha256': text_digest(locator_path)},
               'baseline_sha256': text_digest(baseline),
@@ -260,6 +476,8 @@ def errors(root, d, n, expected_hash=None, historical=False):
         if (rec.get('tool') != 'attempt-evidence.py prepare' or rec.get('status') != 'ready'
                 or rec.get('slug') != d.name or rec.get('chunk') != int(n)):
             return ['Недопустимая квитанция предусловий']
+        if rec.get('fix_id') is not None and rec.get('fix_id') != fix_id(d):
+            return ['Идентификатор исправления в квитанции изменён']
         version = rec.get('version')
         if type(version) is not int or version not in (1, PREPARE_VERSION):
             return [f'Неподдерживаемая версия квитанции prepare: {version!r}; ожидается v{PREPARE_VERSION}']
@@ -274,8 +492,19 @@ def errors(root, d, n, expected_hash=None, historical=False):
         archived = artifact(d, rec['plan_path'])
         if rec.get('plan_sha256') != text_digest(archived):
             return ['Историческая редакция плана изменена']
-        if rec.get('base') != base or (not historical and rec.get('plan_sha256') != text_digest(d / 'plan.md')):
+        if (not historical and rec.get('base') != base) or (not historical and rec.get('plan_sha256') != text_digest(d / 'plan.md')):
             return ['База или план изменились после квитанции']
+        fix_budget = rec.get('fix_budget')
+        if isinstance(fix_budget, dict):
+            if fix_budget.get('initial') != initial_budget(d):
+                return ['Исходный бюджет в квитанции отличается от архивированного журнала']
+            hash_errors = continuation_hash_errors(d, fix_budget.get('continuations', []))
+            if hash_errors:
+                return hash_errors
+            expected_budget = pinned_authorized_budget(
+                d, fix_budget.get('initial', 0), fix_budget.get('continuations', []))
+            if fix_budget.get('authorized') != expected_budget:
+                return ['Разрешённый бюджет отличается от закреплённых решений владельца']
         if 'documents' in rec:
             for name in ('intent.md', 'readiness.md'):
                 saved = rec['documents'][name]

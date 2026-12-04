@@ -1,0 +1,57 @@
+"""Проверки инструкций Ask, Explore и журнала chunk."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from test import test_snapshot_base as fixtures
+
+
+class SkillInstructionsTests(unittest.TestCase):
+    def test_codex_and_qwen_publish_the_same_rules(self):
+        cases = {
+            'ask': ('только открытые развилки', 'лимит ответа активного профиля',
+                    'предварительная проверка контекста не выполнена',
+                    'запись неуспешного запуска в архиве', 'Сохрани профиль и параметры модели'),
+            'explore': ('Запрещено менять их для прохождения оценки',
+                        'Запрещено добавлять кандидатов самостоятельно'),
+            'chunk': ('.sdlc/<slug>/chunk-N-journal.md',
+                      'scaffold.py <корень> chunk-journal <slug> --chunk N',
+                      'продолжай хранить `chunk-1-journal.md`'),
+        }
+        for variant in ('codex', 'qwen-code'):
+            for stage, rules in cases.items():
+                with self.subTest(variant=variant, stage=stage):
+                    path = ROOT / 'implementations' / variant / f'skills/sdlc-{stage}/SKILL.md'
+                    text = path.read_text(encoding='utf-8')
+                    for rule in rules:
+                        self.assertIn(rule, text)
+
+
+class ChunkJournalInstructionsTests(unittest.TestCase):
+    setUp = fixtures.SnapshotTests.setUp
+    git = fixtures.SnapshotTests.git
+    tool = fixtures.SnapshotTests.tool
+    snapshot = fixtures.SnapshotTests.snapshot
+
+    def test_prepare_requires_the_journal_name_and_scaffold_keeps_previous_journal(self):
+        self.snapshot()
+        (self.d / 'locator.md').write_text('Точка правки: app.py.\n', encoding='utf-8')
+        (self.d / 'chunk-1.md').write_text('## Попытки\n', encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 1,
+                           '--locator', 'locator.md')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('chunk-1-journal.md', result.stdout + result.stderr)
+        first = self.d / 'chunk-1-journal.md'
+        for number in (1, 2):
+            result = self.tool('scaffold.py', self.root, 'chunk-journal', 'T-1', '--chunk', number)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            if number == 1:
+                saved = first.read_bytes()
+        self.assertEqual(first.read_bytes(), saved)
+        self.assertTrue((self.d / 'chunk-2-journal.md').is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

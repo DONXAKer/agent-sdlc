@@ -61,7 +61,8 @@ class ContextEvidenceTests(unittest.TestCase):
         self.plan.write_text(deferred + '\nПочему этот chunk больше ориентира: общий контракт.\n',
                              encoding='utf-8')
         result = self.prepare()
-        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Назначь пути', result.stdout + result.stderr)
 
     def test_prepare_reports_conflicting_operations_for_missing_path(self):
         self.snapshot()

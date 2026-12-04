@@ -67,6 +67,86 @@ def claims_in(text) -> set:
     return set(CLAIM_RE.findall(text or ""))
 
 
+def deferred_claim_chunks(plan):
+    assignments = {}
+    lines = (ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln)
+    clauses = (
+        clause for line in lines
+        for clause in re.sub(r'(chunk\s*-?\s*\d+),\s*(?=claim-\d+)', r'\1;', line, flags=re.I).split(';')
+    )
+    for clause in clauses:
+        claims = claims_in(clause)
+        targets = {int(target) for target in re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)}
+        if targets:
+            for claim in claims:
+                assignments.setdefault(claim, set()).update(targets)
+    return assignments
+
+
+def plan_cards(plan):
+    """Верни содержимое карточек до следующего заголовка."""
+    parts = re.split(r'^### Шаг [1-9]\d*[ \t]+[^\n]+(?:\n|$)', plan or '', flags=re.M)
+    return [re.split(r'^#{1,3}[ \t]+', part, maxsplit=1, flags=re.M)[0] for part in parts[1:]]
+
+
+def describes_multiple_chunks(plan):
+    """Распознай признаки нескольких chunks в тексте или таблице назначения."""
+    if re.search(r'(?im)^#{1,6}[ \t]+chunk[ \t#-]+(?:[2-9]|[1-9]\d+)\b', plan):
+        return True
+    if re.search(r"(?im)^-[ \t]+(?:\*\*)?(?:число|количество) chunks?:\**[ \t]*(?:[2-9]|[1-9]\d+)\b", plan):
+        return True
+    for table in re.findall(r'(?m)(?:^\|[^\n]*\|[ \t]*(?:\n|$))+', plan):
+        rows = [line.strip().strip('|').split('|') for line in table.splitlines()]
+        headers = [cell.strip().casefold() for cell in rows[0]]
+        for col, header in enumerate(headers):
+            if header not in ('chunk', 'chunks', 'чанк', 'номер chunk'):
+                continue
+            if any(col < len(row) and re.fullmatch(r'(?:chunk[ \t#-]*)?(?:[2-9]|[1-9]\d+)', row[col].strip(), re.I)
+                   for row in rows[1:]):
+                return True
+        if any(re.fullmatch(r'chunk[ \t#-]+(?:[2-9]|[1-9]\d+)', cell.strip(), re.I)
+               for row in rows[1:] for cell in row):
+            return True
+    return False
+
+
+def chunk_assignments(plan):
+    """Прочитай пути, оценку строк и claims из карточек с явным номером chunk."""
+    cards = plan_cards(plan)
+    if not any(re.search(r'^- chunk\s*:', card, re.M | re.I) for card in cards):
+        return {}
+    chunks = {}
+    planned = set(files_to_touch(plan))
+    for index, card in enumerate(cards, 1):
+        def field(name):
+            values = re.findall(r'^- ' + name + r':[ \t]*(.*)$', card, re.M | re.I)
+            if len(values) != 1:
+                raise ValueError(f'Карточка {index}: требуется одно поле «{name}»')
+            return values[0].strip()
+        number, raw_lines = field('chunk'), field('оценка строк')
+        if not re.fullmatch(r'[1-9]\d*', number) or not re.fullmatch(r'\d+', raw_lines):
+            raise ValueError(f'Карточка {index}: проверь номер chunk и оценку числа изменённых строк')
+        path = re.sub(r'[ \t]+\((?:новый|существующий)\)$', '', field('файл')).strip('`')
+        if path not in planned:
+            raise ValueError(f'Карточка {index}: путь «{path}» отсутствует в files_to_touch')
+        closure = field('закрывает')
+        if not re.fullmatch(r'нет|claim-\d+(?:\s*,\s*claim-\d+)*\.?', closure):
+            raise ValueError(f'Карточка {index}: укажи «закрывает: нет» или список claim-ID')
+        group = chunks.setdefault(int(number), {'paths': set(), 'lines': 0, 'claims': set()})
+        group['paths'].add(path)
+        group['lines'] += int(raw_lines)
+        group['claims'].update(claims_in(closure))
+    if max(chunks) != len(chunks):
+        raise ValueError('Нумеруй chunk подряд с 1')
+    missing = planned - set.union(*(group['paths'] for group in chunks.values()))
+    if missing:
+        raise ValueError('Пути files_to_touch не назначены chunk: ' + ', '.join(sorted(missing)))
+    for claim, numbers in deferred_claim_chunks(plan).items():
+        if {n for n, group in chunks.items() if n > 1 and claim in group['claims']} != numbers:
+            raise ValueError('Перенос противоречит карточкам chunk для ' + claim)
+    return chunks
+
+
 def tests_match_patch(evidence):
     return (not evidence.get('tests_changed_tree', False)
             and evidence.get('pre_test_diff_sha256', evidence.get('diff_sha256')) == evidence.get('diff_sha256'))
@@ -200,10 +280,19 @@ def preparation_checks(intent, plan, readiness, small=False):
     if '**Профиль задачи:**' in (intent or '') or '**Маршрут:** пилотный' in (intent or '').splitlines():
         checks.append((bool(task_profile(intent)), 'профиль задачи распознан',
                        'укажи один профиль задачи на отдельной строке'))
-    cards = re.split(r'^### Шаг [1-9]\d*\s+[^\n]+\n', plan or '', flags=re.M)[1:]
+    cards = plan_cards(plan)
+    try:
+        groups = chunk_assignments(plan)
+        if groups:
+            assigned = set.union(*(group['claims'] for group in groups.values()))
+            if assigned != ci:
+                raise ValueError('Проверь назначение claims карточкам: ' + ', '.join(sorted(assigned ^ ci)))
+        elif not deferred_claim_chunks(plan) and describes_multiple_chunks(plan):
+            raise ValueError('Используй карточки «### Шаг N» с номером chunk и полем «закрывает»')
+    except ValueError as error:
+        checks.append((False, 'распределение по chunk задано в плане', str(error)))
     supports, closes, malformed = set(), set(), False
     for card in cards:
-        card = re.split(r'^#{1,3} +', card, maxsplit=1, flags=re.M)[0]
         direct = [value.strip() for value in re.findall(r'^- закрывает:[^\S\n]*([^\n]*)', card, re.M)]
         related = re.findall(r'^- обеспечивает проверку:[^\S\n]*([^\n]*)', card, re.M)
         if related:

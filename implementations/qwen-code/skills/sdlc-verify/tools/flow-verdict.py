@@ -31,6 +31,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     MANDATORY_GATES as MANDATORY_FALLBACK, PLACEHOLDER, attempt_nums as _attempt_nums, claims_in as _claims_in,
     plan_approved, approval_line, size_explained, gate_configuration_errors, patch_files, DIFF_GIT, unquote_git_path, preparation_checks,
     readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
+    chunk_assignments, deferred_claim_chunks, describes_multiple_chunks, plan_cards,
     enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
 )
 import snapshot_base
@@ -350,35 +351,31 @@ def chunk_context(d, chunk):
             read(intent) if intent.is_file() else read(d / 'intent.md') or '')
 
 
-def deferred_claim_chunks(plan):
-    assignments = {}
-    lines = (ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln)
-    clauses = (
-        clause for line in lines
-        for clause in re.sub(r'(chunk\s*-?\s*\d+),\s*(?=claim-\d+)', r'\1;', line, flags=re.I).split(';')
-    )
-    for clause in clauses:
-        claims = claims_in(clause)
-        targets = {int(target) for target in re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)}
-        if targets:
-            for claim in claims:
-                assignments.setdefault(claim, set()).update(targets)
-    return assignments
-
-
 def claims_for_chunk(plan, chunk, all_claims=None, *, local_plan=False):
     """Верни claims карточек «Шаг» с учётом канонического переноса."""
     plan = plan or ''
     chunk = int(chunk)
-    steps = list(re.finditer(r'(?m)^### Шаг\s+[1-9]\d*\s+.*$', plan))
+    try:
+        groups = chunk_assignments(plan)
+    except ValueError as error:
+        return set(), [str(error)]
+    if groups:
+        if chunk not in groups:
+            return set(), [f'В плане нет карточек для chunk-{chunk}']
+        assigned = set.union(*(group['claims'] for group in groups.values()))
+        mismatch = assigned ^ set(all_claims) if all_claims is not None else set()
+        problems = ['Проверь назначение claims карточкам: ' + ', '.join(sorted(mismatch))] if mismatch else []
+        return groups[chunk]['claims'], problems
+    steps = plan_cards(plan)
     deferred = deferred_claim_chunks(plan)
     if deferred and not local_plan and chunk > max({1}.union(*deferred.values())):
         return set(), [f'в плане нет назначения claims для chunk-{chunk}']
+    if not deferred and describes_multiple_chunks(plan):
+        return set(), ['Используй карточки «### Шаг N» с номером chunk и полем «закрывает»']
     if not steps and not deferred:
         return set(all_claims or []), []
     direct = set()
-    for match in steps:
-        body = re.split(r'(?m)^#{1,3}\s+', plan[match.end():], maxsplit=1)[0]
+    for body in steps:
         assigned = re.search(r'(?im)^\s*-\s*закрывает:\s*(.*)$', body)
         if assigned:
             direct.update(claims_in(assigned.group(1)))
@@ -400,7 +397,7 @@ def claims_for_chunk(plan, chunk, all_claims=None, *, local_plan=False):
 
 
 def multi_chunk_context(d, plan, reports=()):
-    if deferred_claim_chunks(plan):
+    if deferred_claim_chunks(plan) or describes_multiple_chunks(plan) or re.search(r'(?im)^- chunk:[ \t]*(?:[2-9]|[1-9]\d+)[ \t]*$', plan):
         return True
     if any(deferred_claim_chunks(read(path) or '') for path in d.glob('.chunk-*-plan.md')):
         return True
@@ -1421,10 +1418,18 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                         (max(0, total_lines - prev_lines), max(0, total_files - prev_files)))
         prev_lines, prev_files = total_lines, total_files
         over = lines > CHUNK_LINES or files > CHUNK_FILES
-        v.check(not over or explained,
-                f"размер chunk-{cn} в ориентире или объяснён",
-                f"{lines} строк / {files} файлов при ориентире {CHUNK_LINES} / {CHUNK_FILES}, "
-                "строки «почему этот chunk больше ориентира» в плане нет",
+        try:
+            budget_plan = read(d / f'.chunk-{cn}-plan.md') or plan
+            explicit_scope = bool(chunk_assignments(budget_plan))
+        except ValueError as error:
+            v.fail(f'область chunk-{cn} задана', str(error), 'исправь распределение путей в плане')
+            explicit_scope = True
+        limit_reason = ('раздели назначенный chunk' if explicit_scope else
+                        'строки «почему этот chunk больше ориентира» в плане нет')
+        size_check = f'размер chunk-{cn} в ориентире' + ('' if explicit_scope else ' или объяснён')
+        v.check(not over or (explained and not explicit_scope), size_check,
+                f"{lines} строк / {files} файлов при ориентире {CHUNK_LINES} / {CHUNK_FILES}, {limit_reason}",
+                "раздели изменения на проверяемые chunks" if explicit_scope else
                 "молчаливое превышение ориентира — рецензент вправе вернуть diff как непроверяемый целиком")
 
     # --- Отчёт -----------------------------------------------------------------------------------

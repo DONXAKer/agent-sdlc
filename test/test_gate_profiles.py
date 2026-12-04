@@ -67,7 +67,7 @@ class RegisteredGateProfiles(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 receipt = max(runs.rglob('receipt.json'), key=lambda p: p.parent.name)
                 recorded = json.loads(receipt.read_bytes())
-                source = str(tools / 'gates/scope.py')
+                source = str((tools / 'gates/scope.py').resolve())
                 roots.add(source)
                 self.assertEqual(recorded['command_source']['resolved_path'], source)
                 self.assertEqual(recorded['gate'], SCOPE)

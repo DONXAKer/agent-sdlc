@@ -31,7 +31,9 @@ description: Выполни согласованное изменение. Пр�
 Сохрани отчёт locator внутри витка.
 До `prepare` создай `.sdlc/<slug>/chunk-N-journal.md` для текущего номера N.
 Используй `scaffold.py <корень> chunk-journal <slug> --chunk N` из инструментов sdlc-verify.
-Для chunk 2 создай `chunk-2-journal.md` и продолжай хранить `chunk-1-journal.md`.
+Для chunk 1 создай `.sdlc/<slug>/chunk-1-journal.md`. Для chunk 2 создай `.sdlc/<slug>/chunk-2-journal.md` и продолжай хранить `chunk-1-journal.md`.
+Для каждого следующего chunk создавай отдельный файл. Не переименовывай и не перезаписывай прежние журналы.
+Имя `chunk-N.md` не подходит: проверка читает `chunk-N-journal.md`.
 До реализации выполни `attempt-evidence.py prepare <корень> <slug> <n> --locator <имя отчёта>`.
 Если skills установлены в `.agents/skills`, перед prepare проверь `profile_guard.py <корень установки> <корень установки>/.codex/sdlc-profile-manifest.json`.
 Без `SDLC_PROFILE_MANIFEST` guard использует этот сохранённый установщиком manifest; явная переменная имеет приоритет. Не собирай manifest из текущих установленных файлов.

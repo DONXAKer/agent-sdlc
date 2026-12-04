@@ -18,7 +18,10 @@ class SkillInstructionsTests(unittest.TestCase):
                         'Запрещено добавлять кандидатов самостоятельно'),
             'chunk': ('.sdlc/<slug>/chunk-N-journal.md',
                       'scaffold.py <корень> chunk-journal <slug> --chunk N',
-                      'продолжай хранить `chunk-1-journal.md`'),
+                      'Для chunk 1 создай `.sdlc/<slug>/chunk-1-journal.md`',
+                      'Для chunk 2 создай `.sdlc/<slug>/chunk-2-journal.md`',
+                      'продолжай хранить `chunk-1-journal.md`',
+                      '`chunk-N.md` не подходит'),
         }
         for variant in ('codex', 'qwen-code'):
             for stage, rules in cases.items():

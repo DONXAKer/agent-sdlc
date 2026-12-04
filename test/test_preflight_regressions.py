@@ -52,6 +52,23 @@ class PreflightRegressions(unittest.TestCase):
         self.assertTrue(result['blocked_env'])
         self.assertFalse(result['configuration_error'])
 
+    def test_claims_uses_explicit_role_registry(self):
+        self.write('`echo pass`')
+        path = self.root / '.sdlc/gates.md'
+        with path.open('a', encoding='utf-8') as output:
+            output.write('\n| Независимый вывод claims вторым агентом | да | этап 2 | `sdlc-claims` |\n')
+        with patch.object(preflight, 'executable', return_value=False) as executable:
+            rows = preflight.preflight(self.root, 'этап 2')
+            self.assertEqual(rows[-1]['status'], 'missing')
+            self.assertIn('роль «sdlc-claims» не зарегистрирован', rows[-1]['detail'])
+            rows = preflight.preflight(self.root, 'этап 2', available_skills=['sdlc-claims'])
+            self.assertEqual(rows[-1]['status'], 'ok')
+            executable.assert_called_once_with('sdlc-claims', self.root)
+        with patch.object(preflight, 'executable', return_value=True):
+            self.assertEqual(preflight.preflight(self.root, 'этап 2')[-1]['status'], 'ok')
+        self.assertEqual(self.run_cli('--stage', 'этап 2')[0], 1)
+        self.assertEqual(self.run_cli('--stage', 'этап 2', '--available-skill', 'sdlc-claims')[0], 0)
+
     def test_prose_without_executor_blocks_cli(self):
         self.write(f'`"{Path(sys.executable).as_posix()}" -c "pass"`')
         path = self.root / '.sdlc/gates.md'
@@ -175,12 +192,14 @@ class PreflightRegressions(unittest.TestCase):
                             encoding='utf-8')
             self.assertEqual(self.run_cli()[0], 0, reason)
 
-    def test_unknown_state_turns_green_flow_verdict_red(self):
+    def test_flow_verdict_adds_failure_for_unknown_gate_state(self):
         source = ROOT / 'test/flow-verdict-corpus/green/.sdlc'
         shutil.copytree(source, self.root / '.sdlc', dirs_exist_ok=True)
         args = [sys.executable, str(TOOLS / 'flow-verdict.py'), '--at', 'verify', str(self.root), 'green']
         before = subprocess.run(args, capture_output=True, encoding='utf-8')
-        self.assertEqual(before.returncode, 0, before.stdout + before.stderr)
+        self.assertEqual(before.returncode, 1)
+        self.assertIn('Провалено: 1', before.stdout)
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', before.stdout)
         gates = self.root / '.sdlc/gates.md'
         gates.write_text(gates.read_text(encoding='utf-8').replace(
             '\n\n## Долг', '\n| Секреты в diff | настройка | этап 6 | описание |\n\n## Долг', 1), encoding='utf-8')

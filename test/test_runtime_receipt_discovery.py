@@ -30,7 +30,10 @@ class RuntimeReceiptDiscoveryTests(unittest.TestCase):
         (self.d / 'chunk-1-attempt-1-review-evidence.json').write_text(
             json.dumps({'version': 1, 'revision': {'head_sha': self.base, 'diff_sha256': '0' * 64}}), encoding='utf-8')
         result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('✅ снимок базы сохранён и цел', result.stdout)
+        self.assertIn('Провалено: 1', result.stdout)
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
         (self.d / 'chunk-1-attempt-1-evidence.json').write_text(
             json.dumps({'base': {'kind': 'snapshot', 'id': '0' * 64}}), encoding='utf-8')
         self.assertEqual(self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1').returncode, 1)

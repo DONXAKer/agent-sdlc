@@ -21,6 +21,7 @@
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1015,6 +1016,19 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
     diffs = natsorted(d.glob("chunk-*-attempt-*-diff.patch"))
     tests_out = natsorted(d.glob("chunk-*-attempt-*-tests.txt"))
     current_chunk = max((int(journal_chunk_num(path) or 0) for path in journals), default=0)
+    if at == 'verify' and current_chunk:
+        journal = next(path for path in journals if int(journal_chunk_num(path) or 0) == current_chunk)
+        attempts = attempt_nums(read(journal) or '')
+        if attempts:
+            latest = max(int(number) for number in attempts)
+            probe = subprocess.run(
+                [sys.executable, '-X', 'utf8', str(Path(__file__).with_name('attempt-evidence.py')), 'verify',
+                 str(root), slug, str(current_chunk), str(latest)],
+                capture_output=True, encoding='utf-8', errors='replace',
+            )
+            v.check(probe.returncode == 0, 'evidence последней попытки соответствует дереву',
+                    f'Устаревшее, отсутствующее или повреждённое evidence chunk-{current_chunk}, попытка {latest}',
+                    'сохрани новую попытку с актуальным патчем и квитанцией тестов')
     if diffs:
         scope_problems = small_scope_errors(d, intent)
         v.check(not scope_problems, 'контур допустим по фактическому diff', '; '.join(scope_problems),
@@ -1355,7 +1369,9 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             continue
         try:
             rec = json.loads(read(ev) or "{}")
-        except json.JSONDecodeError:
+            if not isinstance(rec, dict):
+                raise ValueError('Ожидался JSON-объект')
+        except (ValueError, OSError):
             v.fail(f"свидетельство {ev.name} читается", "не JSON", "evidence.json пишет инструмент, не агент")
             continue
         report_name = f'verification-report-{m.group(1)}-attempt-{m.group(2)}.md'

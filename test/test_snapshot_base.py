@@ -344,7 +344,10 @@ class SnapshotTests(unittest.TestCase):
                              f'\n- **Вид базы:** snapshot\n- **Хэш снимка:** {pin}\n', encoding='utf-8')
         parser_receipt(self.d)
         result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('✅ снимок базы сохранён и цел', result.stdout)
+        self.assertIn('Провалено: 1', result.stdout)
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
         evidence = self.d / 'chunk-1-attempt-1-evidence.json'
         evidence.write_text(json.dumps({'base': {'kind': 'snapshot', 'id': '0' * 64}}), encoding='utf-8')
         self.assertEqual(self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1').returncode, 1)

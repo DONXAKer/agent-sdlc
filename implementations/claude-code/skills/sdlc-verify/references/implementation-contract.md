@@ -82,6 +82,8 @@ Handoff проверяет этот путь и исходные байты. П�
 До попытки выполни `attempt-evidence.py preflight <корень> <slug> <chunk> <attempt> --command "python check.py" --layer unit --phase chunk`.
 Preflight проверяет конфигурацию и не запускает гейт. Успешный preflight не является результатом гейта.
 Shell-команды проверяются через PATH или путь проекта. Для slash-skill `/sdlc-intent` вызывающая среда явно передаёт `--available-skill sdlc-intent`; повторяй флаг для каждого ID. Наличие файла на диске доступность не подтверждает. Тот же реестр принимает `runner-lite.py prepare`.
+Для гейта независимого вывода claims с реализацией `sdlc-claims` передай `--available-skill sdlc-claims` при подтверждённой доступности роли.
+Например, запусти `python gates-preflight.py . --stage "этап 2" --available-skill sdlc-claims`. Без регистрации preflight сообщает об отсутствующей роли.
 На этапе chunk команда `write` проверяет входы перед записью попытки и сохраняет фактически переданный контекст в evidence.
 Для терминальной квитанции prepare v2 гейты «Scope: файлы вне плана», «Анти-обход тест-гейта» и исполняемые дополнительные гейты этапа 6 требуют квитанцию текущей попытки для статуса `✅`.
 Запускай их командой `attempt-evidence.py run-gate <корень> <slug> <chunk> <attempt> --gate "имя из набора"`.

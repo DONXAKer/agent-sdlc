@@ -23,7 +23,9 @@ class ArtifactDictionaryTests(unittest.TestCase):
             result = subprocess.run([sys.executable,
                 str(ROOT / 'implementations/claude-code/skills/sdlc-verify/tools/flow-verdict.py'),
                 '--at', 'verify', str(root), 'gate-enabled-after-report'], capture_output=True, encoding='utf-8')
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Провалено: 1', result.stdout)
+            self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
 
     def test_flow_checks_normalized_gates_and_axis_addresses(self):
         with tempfile.TemporaryDirectory() as directory:

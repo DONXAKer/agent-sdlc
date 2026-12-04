@@ -19,6 +19,7 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
        [--available-skill <id>]...
   Для контекстного закрытия долга передай --slug <текущий виток>. Без slug такое закрытие не подтверждается.
 Slash-skill `/sdlc-intent` доступен только при явном `--available-skill sdlc-intent`; файлы на диске не учитываются.
+Для встроенной роли claims передай `--available-skill sdlc-claims`, только если среда может вызвать её независимо.
 Код возврата: 0 — исполнители доступны; 1 — отсутствует инструмент или ошибочна конфигурация;
 2 — набора нет. Встроенное ревью регистрирует вызывающая среда флагом --builtin-review.
 """
@@ -171,11 +172,16 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
             rows.append({"gate": name, "command": cmd, "status": "invalid-command", "detail": str(error)})
             continue
         tok = parts[0] if parts else ""
-        if re.fullmatch(r'/[A-Za-z0-9][A-Za-z0-9_-]*', tok):
-            skill = tok[1:]
-            ok = skill in available_skills
-            detail = (f'Зарегистрирован slash-skill «{skill}»' if ok else
-                      f'slash-skill «{skill}» не зарегистрирован вызывающей средой; '
+        builtin_claims = (parts == ['sdlc-claims'] and name == 'Независимый вывод claims вторым агентом')
+        if builtin_claims or re.fullmatch(r'/[A-Za-z0-9][A-Za-z0-9_-]*', tok):
+            skill = tok.removeprefix('/')
+            registered = skill in available_skills
+            cli = builtin_claims and not registered and executable(tok, root)
+            ok = registered or cli
+            kind = 'роль' if builtin_claims else 'slash-skill'
+            detail = (f'Зарегистрирован исполнитель «{skill}»' if registered else
+                      f'Найден CLI «{skill}»' if cli else
+                      f'{kind} «{skill}» не зарегистрирован вызывающей средой; '
                       f'при фактической доступности передай --available-skill {skill}')
             rows.append({"gate": name, "command": cmd, "token": tok,
                          "status": "ok" if ok else "missing", "detail": detail})
@@ -197,7 +203,7 @@ def main() -> int:
     ap.add_argument("--builtin-review", action="store_true",
                     help="Вызывающая среда зарегистрировала доступного независимого агента ревью")
     ap.add_argument('--available-skill', action='append', default=[], metavar='ID',
-                    help='Вызывающая среда подтверждает доступный slash-skill; повторяй для каждого ID')
+                    help='Подтверди доступный slash-skill или роль sdlc-claims. Повторяй для каждого ID')
     ap.add_argument('--slug', help='Текущий виток для проверки области закрытия долга')
     try:
         a = ap.parse_args()

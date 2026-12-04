@@ -4,7 +4,8 @@ description: "Этап 6 Agent-SDLC — верификация. Перегене
 allowed-tools: Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion, Bash
 ---
 
-Для пилота проверь свидетельства через runner-lite.py check. Получи независимое ревью, выполни review и verdict.
+На маршруте Runner проверь свидетельства через runner-lite.py check. Получи независимое ревью, выполни review и verdict.
+На прямом маршруте используй attempt-evidence.py verify, review-validate.py и flow-verdict.py по инструкции ниже.
 
 ## Контракт этапа
 

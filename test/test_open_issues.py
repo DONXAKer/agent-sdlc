@@ -30,6 +30,61 @@ spec.loader.exec_module(review_validator)
 
 
 class OpenIssueTests(fixtures.ContextEvidenceTests):
+    def test_verify_checks_only_latest_attempt_evidence_against_tree(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        journal = self.d / 'chunk-1-journal.md'
+        app = self.root / 'app.py'
+        for attempt in (1, 2):
+            app.write_text(f'answer = {attempt}\n', encoding='utf-8')
+            with journal.open('a', encoding='utf-8') as output:
+                output.write(f'| {attempt} | Проверка |\n')
+            self.write(attempt, ('--tests-cmd', 'git --version'))
+        result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
+        self.assertIn('✅ evidence последней попытки соответствует дереву', result.stdout)
+        app.write_text('answer = 3\n', encoding='utf-8')
+        result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
+        path = self.d / 'chunk-1-attempt-2-evidence.json'
+        path.write_text('[]', encoding='utf-8')
+        result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
+        path.unlink()
+        result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
+
+    def test_run_and_explore_route_contract_in_codex_and_qwen(self):
+        for variant in ('codex', 'qwen-code'):
+            with self.subTest(variant=variant):
+                skills = ROOT / 'implementations' / variant / 'skills'
+                run = (skills / 'sdlc-run/SKILL.md').read_text(encoding='utf-8')
+                explore = (skills / 'sdlc-explore/SKILL.md').read_text(encoding='utf-8')
+                for clause in ('Явный выбор в текущем запросе имеет приоритет',
+                               'новый свободный skills slug', 'не запускай Agent-SDLC Runner и runner-lite.py',
+                               'Если пользователь явно выбрал Runner', 'Если пользователь не выбрал маршрут'):
+                    self.assertIn(clause, run)
+                for clause in ('Не меняй маршрут по локальным признакам состояния', '`<slug>-skills`',
+                               'Не копируй Runner state', 'не создавай skills slug'):
+                    self.assertIn(clause, explore)
+                chunk = (skills / 'sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+                self.assertIn('На маршруте Runner используй runner-lite.py prepare', chunk)
+                self.assertIn('На прямом маршруте следуй проверкам готовности', chunk)
+                verify = (skills / 'sdlc-verify/SKILL.md').read_text(encoding='utf-8')
+                self.assertIn('На маршруте Runner проверь свидетельства через runner-lite.py check', verify)
+                self.assertIn('На прямом маршруте используй attempt-evidence.py verify', verify)
+
+    def test_content_preview_contract_is_shipped_in_all_handoff_skills(self):
+        manual = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        section = manual.split('### Предпросмотр контента\n')[1].split('\n##', 1)[0]
+        for clause in ('Покажи фактический предпросмотр владельцу, затем запроси решение',
+                       'После правок покажи обновлённую редакцию', 'оставь приёмку открытой',
+                       'Для правок кода без контента', 'решение владельца'):
+            self.assertIn(clause, section)
+        for variant in ('claude-code', 'codex', 'cursor', 'kimi-code', 'opencode', 'qwen-code'):
+            skill = ROOT / 'implementations' / variant / 'skills/sdlc-handoff/SKILL.md'
+            self.assertGreater(skill.read_text(encoding='utf-8').find('До запроса приёмки контентной задачи'), 0)
+
     def test_auxiliary_step_connects_existing_claim_without_closing_it(self):
         intent = (self.d / 'intent.md').read_text(encoding='utf-8')
         readiness = (self.d / 'readiness.md').read_text(encoding='utf-8')
@@ -107,7 +162,9 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
             self.assertIn(report.name, result.stderr)
         report.write_text(text + '\n- **retry_instruction:** Сохрани сортировку экспортированных строк.\n', encoding='utf-8')
         result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'green')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Провалено: 1', result.stdout)
+        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
         result = self.tool('flow-verdict.py', '--print', 'action', self.root, 'green')
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'retry'))
         self.assertEqual(list(archive.glob('verification-report-*.md')), [report])

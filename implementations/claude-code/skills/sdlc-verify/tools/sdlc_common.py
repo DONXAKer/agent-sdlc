@@ -91,20 +91,49 @@ def plan_cards(plan):
 
 def describes_multiple_chunks(plan):
     """Распознай признаки нескольких chunks в тексте или таблице назначения."""
+    plan = re.sub(r'(?ms)^```[^\n]*\n.*?^```[ \t]*$', '', plan or '')
+    number = r'(?:[2-9]|[1-9]\d+)'
     if re.search(r'(?im)^#{1,6}[ \t]+chunk[ \t#-]+(?:[2-9]|[1-9]\d+)\b', plan):
         return True
     if re.search(r"(?im)^-[ \t]+(?:\*\*)?(?:число|количество) chunks?:\**[ \t]*(?:[2-9]|[1-9]\d+)\b", plan):
         return True
+    card_mapping = {}
+    card_headers = list(re.finditer(r'(?m)^### Шаг ([1-9]\d*)[ \t]+[^\n]+(?:\n|$)', plan))
+    for header in card_headers:
+        card = re.split(r'(?m)^#{1,3}[ \t]+', plan[header.end():], maxsplit=1)[0]
+        closure = re.search(r'(?im)^\s*-\s*закрывает\s*:\s*(.*)$', card)
+        if closure:
+            card_mapping[int(header.group(1))] = {
+                claim.lower() for claim in re.findall(r'claim-\d+', closure.group(1), re.I)
+            }
     for table in re.findall(r'(?m)(?:^\|[^\n]*\|[ \t]*(?:\n|$))+', plan):
         rows = [line.strip().strip('|').split('|') for line in table.splitlines()]
         headers = [cell.strip().casefold() for cell in rows[0]]
+        step_col = next((i for i, header in enumerate(headers) if header in ('шаг', 'step')), None)
+        claim_col = next((i for i, header in enumerate(headers) if 'claim' in header), None)
+        has_claim_mapping = (
+            step_col is not None and claim_col is not None
+            and any('измен' in header or 'change' in header for header in headers)
+            and any('провер' in header or 'verif' in header for header in headers)
+        )
+        if has_claim_mapping:
+            table_mapping = {}
+            for row in rows[1:]:
+                if step_col >= len(row) or claim_col >= len(row):
+                    continue
+                step_match = re.match(r'\s*([1-9]\d*)\.', row[step_col])
+                claims = {claim.lower() for claim in re.findall(r'claim-\d+', row[claim_col], re.I)}
+                if step_match and claims:
+                    table_mapping[int(step_match.group(1))] = claims
+            if len(table_mapping) > 1 and table_mapping != card_mapping:
+                return True
         for col, header in enumerate(headers):
             if header not in ('chunk', 'chunks', 'чанк', 'номер chunk'):
                 continue
-            if any(col < len(row) and re.fullmatch(r'(?:chunk[ \t#-]*)?(?:[2-9]|[1-9]\d+)', row[col].strip(), re.I)
+            if any(col < len(row) and re.fullmatch(r'(?:chunk[ \t#-]*)?' + number, row[col].strip(), re.I)
                    for row in rows[1:]):
                 return True
-        if any(re.fullmatch(r'chunk[ \t#-]+(?:[2-9]|[1-9]\d+)', cell.strip(), re.I)
+        if any(re.fullmatch(r'chunk[ \t#-]+' + number, cell.strip(), re.I)
                for row in rows[1:] for cell in row):
             return True
     return False

@@ -99,6 +99,105 @@ class ChunkAssignmentsTests(unittest.TestCase):
         self.assertFalse((self.d / '.chunk-1-preconditions.json').exists())
         self.assertTrue(flow.claims_for_chunk(self.plan.read_text('utf-8'), 1, set(claims))[1])
 
+    def test_unmapped_step_claim_table_is_not_a_single_chunk(self):
+        self.snapshot()
+        claims = {f'claim-{number}' for number in range(1, 7)}
+        mapping = '''## Распределение claims по шагам
+
+| Шаг | Покрываемые claims | Изменения | Обязательная проверка и ожидаемое наблюдение |
+|---|---|---|---|
+| 1. Первый результат | claim-1 | путь A | проверка A |
+| 2. Второй результат | claim-2, claim-5, claim-6 | путь B | проверка B |
+| 3. Третий результат | claim-2, claim-3, claim-5 | путь C | проверка C |
+| 4. Четвёртый результат | claim-2, claim-4, claim-6 | путь D | проверка D |
+| 5. Итоговый результат | claim-1, claim-2, claim-3, claim-4, claim-5, claim-6 | пути A–D | общая проверка |
+'''
+        plan = self.plan.read_text('utf-8') + '\n' + mapping
+        self.plan.write_text(plan, encoding='utf-8')
+        (self.d / 'intent.md').write_text('**Контур:** мелкий\n' + ''.join(
+            f'| {claim} | Результат | Проверить результат |\n' for claim in sorted(claims)), encoding='utf-8')
+        prepared = self.prepare()
+        self.assertEqual(prepared.returncode, 1, prepared.stdout + prepared.stderr)
+        self.assertIn('Используй карточки', prepared.stdout + prepared.stderr)
+        self.assertFalse((self.d / '.chunk-1-preconditions.json').exists())
+        expected, errors = flow.claims_for_chunk(plan, 1, claims)
+        self.assertEqual(expected, set())
+        self.assertTrue(errors)
+        self.assertTrue(flow.multi_chunk_context(self.d, plan))
+        reordered = mapping.replace(
+            '| Шаг | Покрываемые claims | Изменения | Обязательная проверка и ожидаемое наблюдение |',
+            '| Изменения | Шаг | Покрываемые claims | Обязательная проверка и ожидаемое наблюдение |',
+        )
+        for old, new in (
+            ('| 1. Первый результат | claim-1 | путь A | проверка A |', '| путь A | 1. Первый результат | claim-1 | проверка A |'),
+            ('| 2. Второй результат | claim-2, claim-5, claim-6 | путь B | проверка B |', '| путь B | 2. Второй результат | claim-2, claim-5, claim-6 | проверка B |'),
+            ('| 3. Третий результат | claim-2, claim-3, claim-5 | путь C | проверка C |', '| путь C | 3. Третий результат | claim-2, claim-3, claim-5 | проверка C |'),
+            ('| 4. Четвёртый результат | claim-2, claim-4, claim-6 | путь D | проверка D |', '| путь D | 4. Четвёртый результат | claim-2, claim-4, claim-6 | проверка D |'),
+            ('| 5. Итоговый результат | claim-1, claim-2, claim-3, claim-4, claim-5, claim-6 | пути A–D | общая проверка |', '| пути A–D | 5. Итоговый результат | claim-1, claim-2, claim-3, claim-4, claim-5, claim-6 | общая проверка |'),
+        ):
+            reordered = reordered.replace(old, new)
+        self.assertTrue(flow.describes_multiple_chunks(reordered))
+        self.assertTrue(flow.claims_for_chunk(reordered, 1, claims)[1])
+        partial_plan = (self.plan.read_text('utf-8').replace(mapping, '').rstrip() + '\n'
+                        + '### Шаг 1 — описать первый результат\n- закрывает: claim-1\n'
+                        + mapping)
+        self.plan.write_text(partial_plan, encoding='utf-8')
+        prepared_partial = self.prepare()
+        self.assertEqual(prepared_partial.returncode, 1,
+                         prepared_partial.stdout + prepared_partial.stderr)
+        self.assertIn('Используй карточки', prepared_partial.stdout + prepared_partial.stderr)
+        self.assertFalse((self.d / '.chunk-1-preconditions.json').exists())
+        self.assertTrue(flow.claims_for_chunk(partial_plan, 1, claims)[1])
+
+    def test_single_chunk_step_claim_summary_is_not_a_chunk_assignment(self):
+        plan = '''### Шаг 1 — описать первый результат
+- закрывает: claim-1
+
+### Шаг 2 — описать второй результат
+- закрывает: claim-2
+
+| Шаг | Покрываемые claims | Изменения | Обязательная проверка и ожидаемое наблюдение |
+|---|---|---|---|
+| 1. Первый результат | claim-1 | путь | проверка |
+| 2. Второй результат | claim-2 | путь | проверка |
+'''
+        plan += ('\n## Проверки\n'
+                 'Verify rejection of a fixture with five chunks.\n'
+                 'Test input: Chunks 3-4 depend on chunk 2.\n'
+                 'Overall plan includes five chunks.\n')
+        claims = {'claim-1', 'claim-2'}
+        self.assertEqual(flow.claims_for_chunk(plan, 1, claims), (claims, []))
+        self.assertFalse(flow.multi_chunk_context(self.d, plan))
+
+    def test_local_single_chunk_summary_keeps_original_step_numbers(self):
+        plan = '''### Шаг 3 — описать третий результат
+- закрывает: claim-1
+
+### Шаг 4 — описать четвёртый результат
+- закрывает: claim-2
+
+| Шаг | Покрываемые claims | Изменения | Обязательная проверка и ожидаемое наблюдение |
+|---|---|---|---|
+| 3. Третий результат | claim-1 | путь C | проверка C |
+| 4. Четвёртый результат | claim-2 | путь D | проверка D |
+'''
+        self.assertEqual(flow.claims_for_chunk(plan, 1, {'claim-1', 'claim-2'}),
+                         ({'claim-1', 'claim-2'}, []))
+        self.assertFalse(flow.multi_chunk_context(self.d, plan))
+
+    def test_explicit_chunk_count_supports_two_digit_values(self):
+        plan = '- число chunks: 12\n'
+        self.assertTrue(flow.describes_multiple_chunks(plan))
+        self.assertTrue(flow.claims_for_chunk(plan, 1, {'claim-1'})[1])
+
+    def test_test_prose_does_not_define_chunk_assignments(self):
+        plan = ('### Шаг 1 — выполнить проверку\n- закрывает: claim-1\n'
+                '- число chunks: 1\n\n## Проверки\n'
+                'Verify rejection of a fixture with five chunks.\n'
+                'Test input: Chunks 3-4 depend on chunk 2.\n'
+                'Overall plan includes five chunks.\n')
+        self.assertEqual(flow.claims_for_chunk(plan, 1, {'claim-1'}), ({'claim-1'}, []))
+
 
 if __name__ == '__main__':
     unittest.main()

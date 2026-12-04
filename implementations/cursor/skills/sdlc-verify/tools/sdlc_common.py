@@ -524,7 +524,7 @@ def gate_context(root, d, command, chunk=None, attempt=None, layer=None, allow_p
     path = root / ARTIFACTS_DIR / 'gate-context.json'
     if not path.exists():
         return {}
-    contract = json.loads(path.read_text(encoding='utf-8'))
+    contract = json.loads(path.read_text(encoding='utf-8-sig'))
     if (not isinstance(contract, dict) or contract.get('version') != 1
             or not isinstance(contract.get('commands'), list)):
         raise ValueError('Ошибка конфигурации: недопустимый gate-context.json')
@@ -829,6 +829,10 @@ def run_shell(cmd: str, cwd, env=None):
     else:
         command = [bash, "-c", cmd] if bash else cmd
         use_shell = bash is None
+    return _run_process(command, cwd, env, use_shell)
+
+
+def _run_process(command, cwd, env, use_shell=False):
     if _execution_cancelled is None:
         proc = subprocess.run(command, cwd=cwd, shell=use_shell, capture_output=True, env=env)
         return proc.returncode, decode_console(proc.stdout + proc.stderr)

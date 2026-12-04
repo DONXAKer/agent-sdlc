@@ -165,6 +165,42 @@ class ContextEvidenceTests(unittest.TestCase):
         result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_preflight_run_gate_receipt_uses_current_chunk_patch(self):
+        self.snapshot()
+        command = f'"{Path(sys.executable).as_posix()}" check_patch.py'
+        script = self.root / 'check_patch.py'
+        script.write_text("import hashlib\nimport os\nfrom pathlib import Path\n"
+                          "print(hashlib.sha256(Path(os.environ['PATCH']).read_bytes()).hexdigest())\n",
+                          encoding='utf-8')
+        names = sdlc_common.MANDATORY_GATES
+        scope, anti = 'Scope: файлы вне плана', 'Анти-обход тест-гейта'
+        commands = {scope: command + ' scope', anti: command + ' anti'}
+        contract = {'version': 1, 'commands': [
+            {'command': commands[name], 'inputs': {'PATCH': 'chunk_patch'}} for name in (scope, anti)]}
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps(contract), encoding='utf-8')
+        gates = ['| Гейт | Вкл | Где отчитывается | Чем реализован |', '|---|---|---|---|']
+        gates.extend(f'| {name} | да | этап 6 | `{commands.get(name, "git --version")}` |' for name in names)
+        (self.root / '.sdlc/gates.md').write_text('\n'.join(gates), encoding='utf-8')
+        self.assertEqual(self.prepare().returncode, 0)
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write()
+
+        checked = self.tool('gates-preflight.py', self.root, '--json')
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        inputs = self.tool('attempt-evidence.py', 'preflight', self.root, 'T-1', 1, 1,
+                           '--gate', scope, '--phase', 'verify')
+        self.assertEqual(inputs.returncode, 0, inputs.stdout + inputs.stderr)
+        patch = self.d / 'chunk-1-attempt-1-chunk.patch'
+        self.assertEqual(json.loads(inputs.stdout)['inputs']['PATCH'], str(patch))
+
+        ran = self.tool('attempt-evidence.py', 'run-gate', self.root, 'T-1', 1, 1, '--gate', scope)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        receipt = next(self.d.glob('.chunk-1-gate-runs/attempt-1/*/run-*/receipt.json'))
+        record = json.loads(receipt.read_text(encoding='utf-8'))
+        self.assertEqual(record['chunk_patch_sha256'], fixtures.snapshot_base.digest(patch.read_bytes()))
+        self.assertEqual(record['context']['PATCH'], patch.name)
+        self.assertEqual(ran.stdout.strip(), record['chunk_patch_sha256'])
+
     def test_test_side_effect_outside_plan_remains_visible_to_scope(self):
         self.snapshot()
         self.assertEqual(self.prepare().returncode, 0)
@@ -210,6 +246,51 @@ class ContextEvidenceTests(unittest.TestCase):
             path.write_bytes(before + b' ')
             self.assertTrue(chunk_preconditions.errors(self.root, self.d, 1, rec['preconditions']['receipt_sha256']), path.name)
             path.write_bytes(before)
+
+    def test_claim_2_locator_restore_preserves_receipt(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        locator = self.d / 'locator-1.md'
+        original_locator = locator.read_bytes()
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write()
+
+        receipt = chunk_preconditions.receipt_path(self.d, 1)
+        evidence = self.d / 'chunk-1-attempt-1-evidence.json'
+        original_receipt = receipt.read_bytes()
+        original_evidence = evidence.read_bytes()
+        rec = json.loads(original_evidence)
+
+        locator.write_bytes(original_locator + b'Late evidence.\n')
+        errors = chunk_preconditions.errors(
+            self.root, self.d, 1, rec['preconditions']['receipt_sha256'])
+        self.assertIn('Отчёт locator изменился после квитанции', errors)
+
+        locator.write_bytes(original_locator)
+        self.assertEqual(
+            chunk_preconditions.errors(self.root, self.d, 1, rec['preconditions']['receipt_sha256']), [])
+        self.assertEqual(receipt.read_bytes(), original_receipt)
+        self.assertEqual(evidence.read_bytes(), original_evidence)
+
+    def test_claim_3_changed_locator_stays_blocked(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write()
+
+        locator = self.d / 'locator-1.md'
+        receipt = chunk_preconditions.receipt_path(self.d, 1)
+        evidence = self.d / 'chunk-1-attempt-1-evidence.json'
+        original_receipt = receipt.read_bytes()
+        original_evidence = evidence.read_bytes()
+        rec = json.loads(original_evidence)
+        locator.write_bytes(locator.read_bytes() + b'Unresolved drift.\n')
+
+        errors = chunk_preconditions.errors(
+            self.root, self.d, 1, rec['preconditions']['receipt_sha256'])
+        self.assertIn('Отчёт locator изменился после квитанции', errors)
+        self.assertEqual(receipt.read_bytes(), original_receipt)
+        self.assertEqual(evidence.read_bytes(), original_evidence)
 
     def test_next_chunk_requires_unchanged_previous_evidence(self):
         self.snapshot()
@@ -272,6 +353,9 @@ class ContextEvidenceTests(unittest.TestCase):
 
     def gates(self, row):
         minimum = '\n'.join(f'| {name} | да — минимум | этап 6 | `true` |' for name in sdlc_common.MANDATORY_GATES)
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
+            'version': 1, 'commands': [{'command': 'true', 'inputs': {'PATCH': 'chunk_patch'}}]}),
+            encoding='utf-8')
         return ('| Гейт | Вкл | Где отчитывается | Чем реализован |\n|---|---|---|---|\n' + minimum +
                 '\n| Дополнительная проверка | нет | этап 6 | н/п |\n\n## Долг\n\n'
                 '| Гейт | Где должен стоять | Как закрывается | Дата | Кто | Область | Свидетельство / условие пересмотра |\n'

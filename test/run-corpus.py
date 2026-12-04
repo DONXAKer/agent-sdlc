@@ -57,7 +57,9 @@ def run_case(case_dir: Path) -> str:
     if 'source' not in meta:
         if 'base' in meta:
             shutil.copytree(case_dir.parent / meta['base'] / '.sdlc', root / '.sdlc')
-        shutil.copytree(case_dir, root, dirs_exist_ok=True)
+        shutil.copytree(case_dir, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns('expected.txt', 'case.json'))
+        if meta.get('git_init'):
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
     if "source" in meta:
         src = (case_dir / meta["source"]).resolve()
         (root / ".sdlc" / slug).mkdir(parents=True)

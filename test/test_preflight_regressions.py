@@ -34,6 +34,9 @@ class PreflightRegressions(unittest.TestCase):
             how = review if review is not None and name == names[-1] else command
             rows.append(f'| {name} | да — минимум | этап 6 | {how} |')
         (self.root / '.sdlc/gates.md').write_text('\n'.join(rows), encoding='utf-8')
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
+            'version': 1, 'commands': [{'command': command.strip('`'),
+                                        'inputs': {'PATCH': 'chunk_patch'}}]}), encoding='utf-8')
 
     def run_cli(self, *args):
         result = subprocess.run([sys.executable, str(TOOLS / 'gates-preflight.py'), str(self.root),

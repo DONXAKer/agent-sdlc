@@ -1371,8 +1371,14 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             rec = json.loads(read(ev) or "{}")
             if not isinstance(rec, dict):
                 raise ValueError('Ожидался JSON-объект')
-        except (ValueError, OSError):
-            v.fail(f"свидетельство {ev.name} читается", "не JSON", "evidence.json пишет инструмент, не агент")
+            for field in ('base', 'preconditions', 'diffstat'):
+                if field in rec and not isinstance(rec[field], dict):
+                    raise ValueError(f'Некорректное поле {field}')
+            stat = rec.get('diffstat', {})
+            if any(type(stat.get(key, 0)) is not int for key in ('added', 'deleted', 'files')):
+                raise ValueError('Некорректные счётчики diffstat')
+        except (ValueError, OSError) as error:
+            v.fail(f"свидетельство {ev.name} читается", str(error), "evidence.json пишет инструмент, не агент")
             continue
         report_name = f'verification-report-{m.group(1)}-attempt-{m.group(2)}.md'
         if not tests_match_patch(rec) and re.search(r'\*\*passed:\*\*\s*true\b', texts.get(report_name) or ''):

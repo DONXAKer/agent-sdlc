@@ -7,6 +7,7 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding='utf-8', errors='replace')
 
 import argparse
+import difflib
 import hashlib
 import json
 import posixpath
@@ -144,7 +145,7 @@ def generated(root):
     return desired
 
 
-def sync(root=ROOT, check=False):
+def _planned_changes(root):
     root = root.resolve()
     desired = generated(root)
     owned = set()
@@ -203,15 +204,54 @@ def sync(root=ROOT, check=False):
         name: hashlib.sha256(data).hexdigest() for name, data in sorted(qwen_files.items())}})
     changes = [p for p, data in desired.items() if not (root / p).is_file() or (root / p).read_bytes() != data]
     removed = [p for p in stale if (root / p).exists()]
+    return root, desired, changes, removed
+
+
+def _validate_targets(root, paths):
+    for path in paths:
+        target = root / path
+        if not target.resolve().is_relative_to(root.resolve()) or any(p.is_symlink() for p in (target, *target.parents) if p.is_relative_to(root)):
+            raise ValueError(f'Недопустимая цель: {target}')
+
+
+def _preview_lines(data):
+    # Сохрани границы строк и покажи невидимые различия в окончаниях.
+    text = data.decode('utf-8', errors='backslashreplace')
+    lines = text.split('\n')
+    tail = lines.pop()
+    result = [line.replace('\r', r'\r') + '\n' for line in lines]
+    if tail:
+        result.append(tail.replace('\r', r'\r') + ' [нет перевода строки]\n')
+    return result
+
+
+def preview(root=ROOT):
+    root, desired, changes, removed = _planned_changes(root)
+    _validate_targets(root, changes + removed)
+    for path in sorted(changes + removed, key=lambda item: item.as_posix()):
+        target = root / path
+        old = target.read_bytes() if target.is_file() else None
+        new = desired.get(path)
+        # Отсутствие файла отличается от файла с нулевой длиной.
+        print(f'ПУТЬ {path.as_posix()}')
+        for label, content in (('ДО', old), ('ПОСЛЕ', new)):
+            digest = hashlib.sha256(content).hexdigest() if content is not None else 'отсутствует'
+            print(f'{label} {digest}')
+        old_name = '/dev/null' if old is None else 'a/' + path.as_posix()
+        new_name = '/dev/null' if new is None else 'b/' + path.as_posix()
+        for line in difflib.unified_diff(_preview_lines(old or b''), _preview_lines(new or b''),
+                                         fromfile=old_name, tofile=new_name):
+            print(line, end='')
+
+
+def sync(root=ROOT, check=False):
+    root, desired, changes, removed = _planned_changes(root)
     if check:
         for path in changes + removed:
             print(f'РАСХОЖДЕНИЕ: {path}')
         return not (changes or removed)
-    # Проверь цели до записи и удаления. Не переходи через символьные ссылки.
-    for path in changes + removed:
-        target = root / path
-        if not target.resolve().is_relative_to(root.resolve()) or any(p.is_symlink() for p in (target, *target.parents) if p.is_relative_to(root)):
-            raise ValueError(f'Недопустимая цель: {target}')
+    # Проверь цели до записи и удаления. Не переходи через символические ссылки.
+    _validate_targets(root, changes + removed)
     for path in changes:
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -259,10 +299,12 @@ def package(root=ROOT, revision=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('sync', 'check', 'package'))
+    parser.add_argument('command', choices=('sync', 'check', 'preview', 'package'))
     args = parser.parse_args()
     if args.command == 'package':
         package()
+    elif args.command == 'preview':
+        preview()
     else:
         return int(not sync(check=args.command == 'check'))
     return 0

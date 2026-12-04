@@ -33,9 +33,21 @@ class ParserRegressions(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def current_fixture(self):
+        source = ROOT / 'test/flow-verdict-corpus/snapshot-valid'
+        shutil.copytree(source, self.root, dirs_exist_ok=True, ignore=shutil.ignore_patterns('expected.txt', 'case.json'))
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        return self.root / '.sdlc/snapshot-valid'
+
+    def refresh_fixture_plan(self, d):
+        parser_receipt(d)
+        evidence = d / 'chunk-1-attempt-1-evidence.json'
+        data = json.loads(evidence.read_bytes())
+        data['preconditions']['receipt_sha256'] = snapshot_base.digest(chunk_preconditions.receipt_path(d, 1).read_bytes())
+        evidence.write_bytes(json.dumps(data).encode('utf-8'))
+
     def test_verify_requires_signed_inapplicability_for_each_skipped_gate(self):
-        slug = 'green'
-        shutil.copytree(ROOT / 'test/flow-verdict-corpus' / slug, self.root, dirs_exist_ok=True)
+        slug = self.current_fixture().name
         path = self.root / '.sdlc' / slug / 'verification-report-1-attempt-1.md'
         report = path.read_text(encoding='utf-8').replace('| Тесты | ✅ |', '| Тесты | ⏭ |')
         table = '| Гейт | Почему бессмыслен для этого diff\'а | Утвердил (человек) |\n|---|---|---|\n'
@@ -69,8 +81,7 @@ class ParserRegressions(unittest.TestCase):
             self.root, wrong_reference, 'Вывод claims', '2', 'exploration-report.md'), set())
 
     def test_verify_requires_early_gate_result_and_matching_plan_status(self):
-        slug = 'green'
-        shutil.copytree(ROOT / 'test/flow-verdict-corpus' / slug, self.root, dirs_exist_ok=True)
+        slug = self.current_fixture().name
         artifacts = self.root / '.sdlc'
         gates = artifacts / 'gates.md'
         gates.write_text(gates.read_text(encoding='utf-8').replace(
@@ -87,7 +98,7 @@ class ParserRegressions(unittest.TestCase):
                 if show_plan:
                     with plan.open('a', encoding='utf-8') as stream:
                         stream.write('\n## Полнота листа\n\n- **Статус:** ✅ — проверено\n')
-                    parser_receipt(artifacts / slug)
+                    self.refresh_fixture_plan(artifacts / slug)
                 with contextlib.redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(flow.main(self.root, slug, at='verify'), expected, output.getvalue())
 
@@ -209,8 +220,7 @@ class ParserRegressions(unittest.TestCase):
         self.assertEqual(flow.claims_for_chunk(plan, 2, claims), ({"claim-1"}, []))
 
     def test_verify_checks_only_current_chunk_claims_end_to_end(self):
-        shutil.copytree(ROOT / 'test/flow-verdict-corpus/green', self.root, dirs_exist_ok=True)
-        d = self.root / '.sdlc/green'
+        d = self.current_fixture()
         plan = d / 'plan.md'
         plan.write_text(plan.read_text(encoding='utf-8') +
                         '\n### Шаг 1 — первый\n- закрывает: claim-1, claim-3.\n'
@@ -223,11 +233,11 @@ class ParserRegressions(unittest.TestCase):
                                     (line.startswith('| claim-1') or line.startswith('| claim-3')))) + '\n'
         current += '\n## Продолжение\nclaim-2 перейдёт в chunk-2.\n'
         report.write_text(current, encoding='utf-8')
-        parser_receipt(d)
+        self.refresh_fixture_plan(d)
 
         def verdict():
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                result = flow.main(self.root, 'green', 'verify')
+                result = flow.main(self.root, d.name, 'verify')
             return result, output.getvalue()
 
         result, output = verdict()
@@ -259,7 +269,7 @@ class ParserRegressions(unittest.TestCase):
             'invariants_semantics': 'confirmed-only', 'regressions': [], 'retry_instruction': ''}),
             encoding='utf-8')
         validated = subprocess.run([sys.executable, str(fixtures.TOOLS / 'review-validate.py'),
-                                    str(self.root), 'green', '1', '1', str(answer)],
+                                    str(self.root), d.name, '1', '1', str(answer)],
                                    capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
         receipt = json.loads((d / '.review-validation-1-attempt-1.json').read_text(encoding='utf-8'))
@@ -445,21 +455,19 @@ class ParserRegressions(unittest.TestCase):
         self.assertTrue(flow.small_scope_errors(d, small))
 
     def test_approval_does_not_hide_intent_placeholder(self):
-        source = ROOT / 'test/flow-verdict-corpus/green'
-        shutil.copytree(source, self.root, dirs_exist_ok=True)
-        d = self.root / '.sdlc/green'
+        d = self.current_fixture()
         plan = d / 'plan.md'
         plan.write_text(re.sub(r'(?m)^.*\*\*Одобрение:\*\*.*$',
                               '- **Одобрение:** Пользователь поручил вести цель через $sdlc-run; '
                               'отдельное повторное согласование не требуется.', plan.read_text(encoding='utf-8')),
                         encoding='utf-8')
-        parser_receipt(d)
+        self.refresh_fixture_plan(d)
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(flow.main(self.root, 'green', 'verify'), 0)
+            self.assertEqual(flow.main(self.root, d.name, 'verify'), 0)
         intent = d / 'intent.md'
         intent.write_text(intent.read_text(encoding='utf-8') + '\nПробел: ‹уточнить›\n', encoding='utf-8')
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(flow.main(self.root, 'green', 'verify'), 1)
+            self.assertEqual(flow.main(self.root, d.name, 'verify'), 1)
         self.assertIn('нет ‹…› в intent.md**', output.getvalue())
         self.assertNotIn('одобрение плана записано**', output.getvalue())
 

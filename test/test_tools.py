@@ -65,6 +65,11 @@ class PreflightTests(unittest.TestCase):
 
     def write_gates(self, tests):
         (self.root / ".sdlc" / "gates.md").write_text(GATES.format(tests=tests), encoding="utf-8")
+        (self.root / ".sdlc" / "gate-context.json").write_text(json.dumps({
+            'version': 1, 'commands': [
+                {'command': 'git diff --stat', 'inputs': {'PATCH': 'chunk_patch'}},
+                {'command': 'git diff --check', 'inputs': {'PATCH': 'chunk_patch'}},
+            ]}), encoding='utf-8')
 
     def test_all_executable(self):
         self.write_gates("git status")

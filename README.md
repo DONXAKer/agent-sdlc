@@ -279,6 +279,7 @@ python implementations/qwen-code/install-qwen-code.py --project "/путь/к/п
 Требуются Python 3.11+ и Git:
 
 ```bash
+python tools/distribution.py preview
 python tools/distribution.py sync
 python implementations/codex/test_package.py
 python implementations/kimi-code/test_package.py
@@ -289,6 +290,7 @@ python tools/distribution.py package
 
 Команда `sync` обновляет установочные ресурсы Claude Code, копирует общие ресурсы в Codex, Cursor, Kimi Code и Qwen Code,
 преобразует навыки Codex для Cursor, Kimi Code и Qwen Code и пересчитывает манифесты Codex, Cursor, Kimi Code и Qwen Code.
+Команда `preview` показывает пути и diff ожидаемых изменений без записи файлов.
 Исходные тексты навыков и роли остаются отдельными для каждой реализации.
 Команда `package` проверяет актуальность ресурсов и упаковывает текущие файлы.
 Она не синхронизирует ресурсы и не запускает полный набор тестов.

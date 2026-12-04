@@ -47,9 +47,14 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertEqual(result.returncode, 1)
         self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
         path = self.d / 'chunk-1-attempt-2-evidence.json'
-        path.write_text('[]', encoding='utf-8')
-        result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
-        self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
+        app.write_text('answer = 2\n', encoding='utf-8')
+        original = json.loads(path.read_bytes())
+        for corrupt in ([], {**original, 'attempt': 1}, {**original, 'preconditions': [1]}):
+            path.write_text(json.dumps(corrupt), encoding='utf-8')
+            result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
+            self.assertNotIn('Traceback', result.stderr)
         path.unlink()
         result = self.tool('flow-verdict.py', '--at', 'verify', self.root, 'T-1')
         self.assertIn('Устаревшее, отсутствующее или повреждённое evidence', result.stdout)
@@ -73,6 +78,18 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
                 verify = (skills / 'sdlc-verify/SKILL.md').read_text(encoding='utf-8')
                 self.assertIn('На маршруте Runner проверь свидетельства через runner-lite.py check', verify)
                 self.assertIn('На прямом маршруте используй attempt-evidence.py verify', verify)
+
+    def test_explore_limits_plan_input_and_reports_missing_sources(self):
+        for variant in ('codex', 'qwen-code'):
+            with self.subTest(variant=variant):
+                path = ROOT / 'implementations' / variant / 'skills/sdlc-explore/SKILL.md'
+                skill = path.read_text(encoding='utf-8')
+                for rule in ('инструкции, историю, intent, карту требований, отчёт и передаваемые фрагменты',
+                             'contextWindow - max_tokens - max(10% contextWindow, 4096 токенов)',
+                             'Сохрани выбранный профиль и параметры модели', 'только показанные кандидаты',
+                             'точные ID требований', 'конец диапазона не должен превышать число строк',
+                             'После исчерпания попыток', 'недостающие доказательства и причину'):
+                    self.assertIn(rule, skill)
 
     def test_content_preview_contract_is_shipped_in_all_handoff_skills(self):
         manual = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
@@ -352,7 +369,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertEqual(tampered.returncode, 1)
         self.assertIn('SHA-256 вывода команды не совпадает', tampered.stdout)
 
-        command = commands[scope] + ' .sdlc/T-1/chunk-1-attempt-1-diff.patch'
+        command = commands[scope] + ' .sdlc/T-1/chunk-1-attempt-1-review.patch'
         contract['commands'][0]['command'] = command
         (self.d.parent / 'gate-context.json').write_text(json.dumps(contract), encoding='utf-8')
         (self.d.parent / 'gates.md').write_text(gates.replace(commands[scope], command), encoding='utf-8')
@@ -1607,9 +1624,13 @@ class GateEnvironmentAndInputTests(unittest.TestCase):
             root = Path(tmp)
             (root / '.sdlc').mkdir()
             (root / '.sdlc' / 'gates.md').write_text(self.GATES, encoding='utf-8')
+            (root / '.sdlc' / 'gate-context.json').write_text(json.dumps({
+                'version': 1, 'commands': [
+                    {'command': 'true', 'inputs': {'PATCH': 'chunk_patch'}},
+                ]}), encoding='utf-8')
             rows = self.preflight.preflight(root, 'этап 6')
             self.assertEqual(len(rows), 5)
-            self.assertTrue(all(r['status'] == 'ok' for r in rows))
+            self.assertTrue(all(r['status'] == 'ok' for r in rows), rows)
 
     def run_gate(self, script, *args):
         return subprocess.run([sys.executable, str(self.TOOLS / 'gates' / script), *map(str, args)],

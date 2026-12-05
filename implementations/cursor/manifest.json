@@ -42,7 +42,7 @@
     "skills/sdlc-verify/tools/gates/anti_bypass.py": "516e1eaa35893ed49adc877ca7c492265fece53471bdbc1e565e8f7fa768fd0d",
     "skills/sdlc-verify/tools/gates/scope.py": "ff4c39659f604fb1e9b41b3ee8d4e2ce1cf419c3db9ccd6492300f96baf58958",
     "skills/sdlc-verify/tools/gates/secrets.py": "b0bb2d467acc20938e10beb83480d377aa807dae54bad8fb9888755fc9ac30aa",
-    "skills/sdlc-verify/tools/gates/tests_claims.py": "457e2f8eac4a9c660b913ca27dca77a84359db5af4ed4c9060e0f4ff4b355e22",
+    "skills/sdlc-verify/tools/gates/tests_claims.py": "fdb8903d561e35c4fedffaed97ec8bcfa2234c3a0396b7d3befd638c5a13e3da",
     "skills/sdlc-verify/tools/gates/untracked.py": "77880bf0ec91febf5a6392f3ad67a28ebe3c62486a7ddb9abf05af3934d7912e",
     "skills/sdlc-verify/tools/git_operation.py": "07e03df25479f596861dc54b2d8441f5d9a384b1a2d6a00b32eed2427e42da36",
     "skills/sdlc-verify/tools/intent-sections.py": "7de227388b4d1c7b74eed465ca36069f8ec86129e72086ee356d38e89c649fb4",

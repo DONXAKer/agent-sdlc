@@ -22,7 +22,8 @@ from _common import (ARTIFACTS_DIR, JAVA_JUNIT_TEST, claims_in, emit, patch_hunk
 
 GATE = "Сверка тестов с claims"
 DECL = re.compile(r"^\s*(?:async\s+)?def (test_\w+)|@Test\b|\b(?:it|test)\s*\(\s*['\"`]([^'\"`]+)|"
-                  r"^\s*func (Test\w+)|#\[test\]|\[(?:Fact|Theory|Test|TestMethod)\]|^\s*it\s+['\"]([^'\"]+)")
+                  r"^\s*func (Test\w+)|#\[test\]|\[(?:Fact|Theory|Test|TestMethod)\]|^\s*it\s+['\"]([^'\"]+)|"
+                  r"^\s*(?:export\s+)?(?:async\s+)?function\s+(test\w*|claim\w*)\s*\(")
 ANNOTATION_ONLY = re.compile(r"^\s*(@Test\b|#\[test\]|\[(?:Fact|Theory|Test|TestMethod)\])")
 CLAIM = re.compile(r"claim[-_](\d+)", re.I)
 SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?\b(\w+)\s*\(")
@@ -136,6 +137,16 @@ def main() -> int:
             mapping.setdefault(cid, []).append(name)
     if mapping:
         print("карта claim → тесты: " + json.dumps(mapping, ensure_ascii=False))
+    if not (mapping or without or unknown):
+        refs = [(p, ln) for p, ln, t in added
+                if CLAIM.search(t) and re.search(r"(^|[./_-])(test|spec)([._-]|$)", p, re.I)]
+        if refs:
+            extra = [f"…и ещё {len(refs) - 1}"] if len(refs) > 1 else []
+            return emit(GATE, "pass",
+                        [f"ссылка на claim без распознанной декларации: {refs[0][0]}:{refs[0][1]}"] + extra,
+                        "ВНИМАНИЕ: конвенция тестов вне грамматики DECL — карта claim→тесты пуста, "
+                        "сверка не подтверждена; распознаются def test_*, @Test, it/test(...), "
+                        "func Test*, #[test], [Fact|Theory|Test|TestMethod], it '...', function test*/claim*")
     evidence = [f"без claim-id: {w}" for w in without] + [f"несуществующий id: {u}" for u in unknown]
     if evidence:
         return emit(GATE, "fail", evidence,

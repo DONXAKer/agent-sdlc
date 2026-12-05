@@ -39,7 +39,7 @@
     "skills/sdlc-verify/tools/chunk_preconditions.py": "c1ef23e2f770195438c538b9924076a76fd39fc6da7521f4b321dd6494ae2127",
     "skills/sdlc-verify/tools/flow-verdict.py": "fcf11961817be2b4f0697f3068a514690f6e3d109cccad2d9e87b92fd870d7b7",
     "skills/sdlc-verify/tools/gate_evidence.py": "c264db1044c04e2ac6bb4d04f6f67770e2ae67a2a595a1cd370190b833480356",
-    "skills/sdlc-verify/tools/gates-preflight.py": "1103301a4d2bc1f456feb355bd40c4a6110685e38ae360b6375f78f057ea3949",
+    "skills/sdlc-verify/tools/gates-preflight.py": "a1e6253f47cb7e6e1aab849385b69f185173ac1ee6ebbac405bfcf6cc3df0cf9",
     "skills/sdlc-verify/tools/gates/_common.py": "9950208ab142e374bb824b7abf2809bb90ae346673211941812549f1ad091288",
     "skills/sdlc-verify/tools/gates/anti_bypass.py": "516e1eaa35893ed49adc877ca7c492265fece53471bdbc1e565e8f7fa768fd0d",
     "skills/sdlc-verify/tools/gates/scope.py": "ff4c39659f604fb1e9b41b3ee8d4e2ce1cf419c3db9ccd6492300f96baf58958",

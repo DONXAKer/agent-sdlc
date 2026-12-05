@@ -13,7 +13,12 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
     `~/.claude/skills/sdlc-verify/tools/`);
   - для Scope и Анти-обхода — что команда объявляет динамический вход `chunk_patch`;
   - объявленные в секции «Предпосылки среды» предпосылки гейта — по факту ОС и окружения
-    (демон контейнеров, версия JDK, git-bash, ASCII-путь), без запуска команды гейта.
+    (демон контейнеров, версия JDK, git-bash, ASCII-путь), без запуска команды гейта;
+  - паритет копий инструментов: каталоги инструментов, которые реально вызовут команды
+    гейтов (например, vendored-копия в репозитории проекта), сверяются по версии с личной
+    поставкой `~/.agents/skills/sdlc-verify/tools/`. Расхождение версий — ошибка конфигурации
+    ДО попытки; если поведенческий паритет уже проверяет гейт проекта (регрессия методологии
+    с F8), расхождение — предупреждение с диагнозом и рекомендацией синхронизации.
 Ничего не запускает.
 
   python gates-preflight.py <корень проекта> [--stage "этап 6"] [--json]
@@ -41,6 +46,57 @@ import profile_guard  # noqa: E402
 
 INTERPRETERS = {"python", "python3", "py", "node", "bash", "sh"}
 BUILTINS = {"true", "false", "echo", "cd", "export", "set", "test"}
+PERSONAL_TOOLS = Path.home() / ".agents" / "skills" / "sdlc-verify" / "tools"
+
+
+def tool_version(directory: Path):
+    """Версия инструментов копии — константа VERSION из attempt-evidence.py."""
+    source = read(directory / "attempt-evidence.py", "")
+    match = re.search(r"^VERSION = (\d+)", source, re.M)
+    return int(match.group(1)) if match else None
+
+
+def copy_parity_rows(directories, personal_dir=None, arbitrated=False):
+    """Сверь версии копий инструментов, которые вызовут команды гейтов, с личной поставкой.
+
+    Сравнивается версия инструментов (константа VERSION), а не байты: поставки одной версии
+    могут отличаться дополнительными файлами. Расхождение версий — ошибка конфигурации ДО
+    попытки, если поведенческий паритет копий не проверяет ни один гейт проекта
+    (регрессия методологии с F8-паритетом); при таком арбитре расхождение — предупреждение
+    с диагнозом: vendored-копия старой линии может нести бэкпорты совместимости, и
+    окончательный вердикт о паритете даёт поведенческая регрессия, а не номер версии.
+    """
+    personal = Path(personal_dir) if personal_dir else PERSONAL_TOOLS
+    rows = []
+    if not personal.is_dir():
+        return rows
+    personal_version = tool_version(personal)
+    if personal_version is None:
+        return rows
+    for directory in sorted({Path(d).resolve() for d in directories}):
+        if directory == personal.resolve() or not (directory / "flow-verdict.py").is_file():
+            continue
+        version = tool_version(directory)
+        if version is None:
+            rows.append({"gate": "Паритет копий инструментов", "command": None,
+                         "token": str(directory), "status": "ok",
+                         "detail": f"версия копии {directory} не объявлена — паритет не проверяется"})
+        elif version != personal_version:
+            rows.append({"gate": "Паритет копий инструментов", "command": None,
+                         "token": str(directory),
+                         "status": "drift-warn" if arbitrated else "drift",
+                         "detail": (f"копия {directory} — версия {version}, личная поставка "
+                                    f"{personal} — версия {personal_version}. Синхронизируй "
+                                    "vendored-копию с поставкой отдельным инфраструктурным "
+                                    "коммитом или перебазируй виток — иначе обязательный гейт "
+                                    "упадёт на verify независимо от diff витка"
+                                    + ("; поведенческий паритет подтверждает регрессия "
+                                       "методологии в гейте «Тесты»" if arbitrated else ""))})
+        else:
+            rows.append({"gate": "Паритет копий инструментов", "command": None,
+                         "token": str(directory), "status": "ok",
+                         "detail": f"копия {directory} — версия {version}, как в личной поставке"})
+    return rows
 
 
 def _docker(root: Path):
@@ -207,6 +263,22 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
             ok, detail = False, f"скрипт «{script}» не найден: ни от корня проекта, ни по абсолютному пути, ни через ~"
         rows.append({"gate": name, "command": cmd, "token": tok, "status": "ok" if ok else "missing",
                      "detail": detail})
+    tool_dirs = []
+    arbitrated = False
+    for row in rows:
+        cmd = row.get("command")
+        if not cmd:
+            continue
+        if "regression_methodology" in cmd:
+            arbitrated = True
+        try:
+            script = script_of(command_tokens(cmd))
+        except ValueError:
+            continue
+        if script:
+            path = Path(script.replace("\\", "/")).expanduser()
+            tool_dirs.append(path.parent if path.is_absolute() else (root / path).parent)
+    rows.extend(copy_parity_rows(tool_dirs, arbitrated=arbitrated))
     return rows
 
 
@@ -229,16 +301,17 @@ def main() -> int:
         print(f"нет {root / ARTIFACTS_DIR / 'gates.md'} — набор не собран, виток не стартует")
         return 2
     missing = [r for r in rows if r["status"] == "missing"]
-    invalid = [r for r in rows if r["status"] in ("no-command", "invalid-command")]
+    invalid = [r for r in rows if r["status"] in ("no-command", "invalid-command", "drift")]
     if a.json:
         print(json.dumps({"stage": a.stage, "rows": rows, "blocked_env": bool(missing),
                           "configuration_error": bool(invalid)}, ensure_ascii=False, indent=2))
         return 1 if missing or invalid else 0
     print(f"# Preflight набора гейтов ({a.stage}): {root}\n")
     for r in rows:
-        glyph = {"ok": "✅", "missing": "❌", "no-command": "⚠", "invalid-command": "❌"}[r["status"]]
+        glyph = {"ok": "✅", "missing": "❌", "no-command": "⚠", "invalid-command": "❌",
+                 "drift": "❌", "drift-warn": "⚠"}[r["status"]]
         print(f"- {glyph} {r['gate']}: `{r['command']}`" if r["command"] else f"- {glyph} {r['gate']}: {r['detail']}")
-        if r["status"] in ("missing", "invalid-command"):
+        if r["status"] in ("missing", "invalid-command", "drift", "drift-warn"):
             print(f"    {r['detail']}")
     if any(r['gate'] == 'Ревью независимым агентом' and r['status'] == 'no-command' for r in invalid):
         print('Если доступен независимый агент ревью, повтори запуск с флагом --builtin-review.', file=sys.stderr)

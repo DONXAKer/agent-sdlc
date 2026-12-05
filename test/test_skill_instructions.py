@@ -25,7 +25,8 @@ class SkillInstructionsTests(unittest.TestCase):
                        'отбрось результат просмотра', 'Сам просмотр не закрывает гейт ревью'),
             'chunk': ('.sdlc/<slug>/chunk-N-journal.md',
                       'scaffold.py <корень> chunk-journal <slug> --chunk N',
-                      'продолжай хранить `chunk-1-journal.md`'),
+                      'продолжай хранить `chunk-1-journal.md`',
+                      '`chunk-N.md` не подходит'),
         }
         for variant in ('codex', 'qwen-code'):
             for stage, rules in cases.items():
@@ -34,6 +35,14 @@ class SkillInstructionsTests(unittest.TestCase):
                     text = path.read_text(encoding='utf-8')
                     for rule in rules:
                         self.assertIn(rule, text)
+
+
+    def test_codex_and_qwen_chunk_rules_match(self):
+        codex = (ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+        qwen = (ROOT / 'implementations/qwen-code/skills/sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+        for text in (codex, qwen):
+            self.assertIn('Для каждого следующего chunk создай отдельный журнал.', text)
+            self.assertIn('Имя `chunk-N.md` не подходит.', text)
 
 
 class ChunkJournalInstructionsTests(unittest.TestCase):

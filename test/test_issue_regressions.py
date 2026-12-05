@@ -28,6 +28,28 @@ spec.loader.exec_module(flow)
 
 
 class ParserRegressions(unittest.TestCase):
+    def test_preparation_preserves_early_readiness_refusal(self):
+        first = '**Вердикт прогона 1:** не готова — нужен ответ.\n'
+        for second, expected in [('готова', True), ('не готова', False), ('', False)]:
+            with self.subTest(second=second):
+                readiness = first + (f'**Вердикт прогона 2:** {second}\n' if second else '')
+                checks = flow.preparation_checks('', '', readiness, small=True)
+                self.assertIn((True, 'readiness: прогон 1 — историческая диагностика',
+                               'вердикт: не готова — нужен ответ.; допуск определяет прогон 2'), checks)
+                self.assertEqual(next(ok for ok, name, _ in checks if name.startswith('readiness: прогон 2')), expected)
+
+    def test_preparation_requires_first_readiness_run(self):
+        readiness = ('**Вердикт прогона 1:** ‹…›\n'
+                     '**Вердикт прогона 2:** готова — ответ получен.\n')
+        checks = flow.preparation_checks('', '', readiness, small=True)
+        first = next(ok for ok, name, _ in checks if name.startswith('readiness: прогон 1'))
+        second = next(ok for ok, name, _ in checks if name.startswith('readiness: прогон 2'))
+        self.assertFalse(first)
+        self.assertTrue(second)
+        checks = flow.preparation_checks('', '', '**Вердикт прогона 2:** готова\n', small=True)
+        first = next(ok for ok, name, _ in checks if name.startswith('readiness: прогон 1'))
+        self.assertFalse(first)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

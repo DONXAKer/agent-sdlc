@@ -340,8 +340,14 @@ def preparation_checks(intent, plan, readiness, small=False):
         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
     for n in (1, 2):
-        checks.append((readiness_ok(readiness, n), f'readiness: прогон {n} — «готова»',
-                       f'вердикт: {readiness_verdict(readiness, n) or "отсутствует"}; '
+        verdict = readiness_verdict(readiness, n)
+        ready = readiness_ok(readiness, n)
+        if n == 1 and verdict and PLACEHOLDER not in verdict and not ready:
+            checks.append((True, 'readiness: прогон 1 — историческая диагностика',
+                           f'вердикт: {verdict or "отсутствует"}; допуск определяет прогон 2'))
+            continue
+        checks.append((ready, f'readiness: прогон {n} — «готова»',
+                       f'вердикт: {verdict or "отсутствует"}; '
                        f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
     return checks
 

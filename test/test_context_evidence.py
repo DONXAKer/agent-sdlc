@@ -166,6 +166,50 @@ class ContextEvidenceTests(unittest.TestCase):
         result = self.tool('gates/scope.py', 'outside', self.root, 'T-1', patch)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_scaffold_uses_only_latest_matching_gate_receipt(self):
+        name = 'Контроль результата'
+        command = f'"{Path(sys.executable).as_posix()}" gate.py'
+        (self.root / 'gate.py').write_text(
+            "import json\nfrom pathlib import Path\n"
+            "status, code, name = json.loads(Path('.sdlc/control.json').read_bytes())\n"
+            "print(json.dumps(dict(gate=name, status='pass') if status == 'partial' else "
+            "dict(gate=name, status=status, evidence=[], detail='OK', missing_tool=None)))\n"
+            "raise SystemExit(code)\n", encoding='utf-8')
+        (self.d.parent / 'gates.md').write_text(
+            f'| Гейт | Вкл | Где отчитывается | Чем реализован |\n|---|---|---|---|\n'
+            f'| {name} | да | этап 6 | `{command}` |\n', encoding='utf-8')
+        self.snapshot()
+        self.write(extra=('--tests-cmd', 'git --version'))
+
+        def report():
+            result = self.tool('scaffold.py', self.root, 'verification-report', 'T-1',
+                               '--chunk', 1, '--attempt', 1, '--force')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return (self.d / 'verification-report-1-attempt-1.md').read_text(encoding='utf-8')
+
+        blank = f'| {name} | ‹✅/❌/⏭› |'
+        self.assertIn(blank, report())
+        for status, code, label, expected in [('pass', 0, name, '✅'), ('fail', 1, name, '❌'),
+                                               ('skip', 3, name, '⏭'), ('pass', 1, name, None),
+                                               ('pass', 0, 'Чужой гейт', None), ('partial', 0, name, None),
+                                               ('pass', 0, name, '✅')]:
+            with self.subTest(status=status, code=code, label=label):
+                (self.d.parent / 'control.json').write_text(json.dumps([status, code, label]), encoding='utf-8')
+                ran = self.tool('attempt-evidence.py', 'run-gate', self.root, 'T-1', 1, 1, '--gate', name)
+                self.assertEqual(ran.returncode, code, ran.stdout + ran.stderr)
+                text = report()
+                if expected is None:
+                    self.assertIn(blank, text)
+                else:
+                    self.assertIn(f'| {name} | {expected} | `{command}` · код {code}', text)
+                    self.assertIn('/receipt.json`', text)
+                    self.assertIn('/output.txt`', text)
+                if label != name or status == 'partial':
+                    self.assertTrue(gate_evidence.errors(self.root, self.d, 1, 1, name))
+        latest = sorted(self.d.glob('.chunk-1-gate-runs/attempt-1/*/run-*/output.txt'))[-1]
+        latest.write_bytes(b'changed')
+        self.assertIn(blank, report())
+
     def test_preflight_run_gate_receipt_uses_current_chunk_patch(self):
         self.snapshot()
         command = f'"{Path(sys.executable).as_posix()}" check_patch.py'

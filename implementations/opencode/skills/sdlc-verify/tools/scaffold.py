@@ -36,9 +36,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_evidence
 from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, AXES, DEFAULT_BUDGET, PLACEHOLDER, attempt_nums, base_sha_of, enabled_gates,
-    git_out, read,
+    command_of, git_out, read,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -123,6 +124,24 @@ def collapse_section(t: str, title: str, next_titles, body: str) -> str:
     return t[:start] + f"## {title}\n\n{body}\n\n" + t[end:]
 
 
+def gate_report_row(root, d, n, k, name, how):
+    blank = f"| {name} | ‹✅/❌/⏭› | ‹фактический результат› |"
+    command = command_of(how)
+    if not gate_evidence.needs_receipt(name, command):
+        return blank
+    try:
+        receipt, data, result = gate_evidence.read_run(root, d, int(n), int(k), name)
+    except (OSError, TypeError, ValueError):
+        return blank
+    if not isinstance(result, dict) or "gate" not in result:
+        return blank
+    glyph = {"pass": "✅", "fail": "❌", "skip": "⏭"}[result["status"]]
+    path = receipt.relative_to(d).as_posix()
+    output = receipt.with_name("output.txt").relative_to(d).as_posix()
+    display_command = command.replace("|", "&#124;")
+    return f"| {name} | {glyph} | `{display_command}` · код {data['exit_code']} · `{path}` · `{output}` |"
+
+
 def fill(stage: str, root: Path, slug: str, n: str, k: str, run: str) -> str:
     d = root / ARTIFACTS_DIR / slug
     gates, intent, plan = read(root / ARTIFACTS_DIR / "gates.md", ""), read(d / "intent.md", ""), read(d / "plan.md", "")
@@ -169,8 +188,8 @@ def fill(stage: str, root: Path, slug: str, n: str, k: str, run: str) -> str:
         t = sub1(t, r"одобрение от ‹дата›", f"одобрение от {approval_date(plan)}")
         t = sub1(t, r"от ‹дата последнего изменения[^›]*›", f"от {gates_date(gates)} — совпадает с журналом набора: ‹да/нет›")
         t = sub1(t, r"- \*\*Попытка:\*\* ‹K› из ‹бюджет›", f"- **Попытка:** {k} из {budget(gates)}")
-        stage6 = [name for name, st, _ in on if st == "этап 6"]
-        t = replace_row(t, "| ‹имя из набора› |", [f"| {g} | ‹✅/❌/⏭› | ‹фактический результат› |" for g in stage6])
+        rows = [gate_report_row(root, d, n, k, name, how) for name, stage_name, how in on if stage_name == "этап 6"]
+        t = replace_row(t, "| ‹имя из набора› |", rows)
         early = [(name, st) for name, st, _ in on if st in ("этап 1", "этап 2", "этап 4", "этап 5")]
         where = {"этап 1": "`readiness.md`", "этап 2": "`exploration-report.md`", "этап 4": "`plan.md`",
                  "этап 5": f"`chunk-{n}-journal.md`"}

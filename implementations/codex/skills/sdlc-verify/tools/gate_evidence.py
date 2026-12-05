@@ -174,50 +174,68 @@ def run(root, d, n, k, name, command, context, layer, current_revision):
     return code, output, published / 'receipt.json'
 
 
+def read_run(root, d, n, k, name):
+    command = gate_command(root, name)
+    runs = sorted(directory(d, n, k, name).glob('run-*'))
+    if not runs:
+        raise ValueError('нет квитанции запуска команды')
+    latest = runs[-1]
+    receipt, output = latest / 'receipt.json', latest / 'output.txt'
+    if any(path.is_symlink() for path in (latest, receipt, output)):
+        raise ValueError('квитанция и вывод команды должны быть обычными файлами')
+    data = json.loads(receipt.read_bytes())
+    raw = output.read_bytes()
+    if not isinstance(data, dict):
+        raise ValueError('Ожидался JSON-объект квитанции')
+    context = configured_context(root, d, name, command, n, k, data.get('layer'))
+    invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context)
+    expected = identity(d, n, k, name, command, context, invocation)
+    if invocation is None and 'input_sha256' not in data and data.get('version') == 1:
+        expected.pop('input_sha256')
+        expected['version'] = 1
+    if any(data.get(key) != value for key, value in expected.items()):
+        raise ValueError('квитанция относится к другому гейту, команде или патчу попытки')
+    if data.get('context') != portable_context(d, n, k, context):
+        raise ValueError('Входы команды отличаются от зафиксированных при запуске')
+    if type(data.get('exit_code')) is not int:
+        raise ValueError(f'код выхода команды: {data.get("exit_code")!r}')
+    if data.get('output_sha256') != snapshot_base.digest(raw):
+        raise ValueError('SHA-256 вывода команды не совпадает')
+    policy = test_results_policy(root, name, command)
+    if policy and data['exit_code'] == 0:
+        results = data.get('test_results')
+        if not isinstance(results, dict) or results.get('policy') != policy:
+            raise ValueError('Нет свидетельства по действующей политике свежести тестов')
+        fresh = results.get('fresh')
+        if (not isinstance(fresh, list) or any(not isinstance(path, str) for path in fresh)
+                or len(set(fresh)) < policy['minimum_results']):
+            raise ValueError('Недостаточно свежих файлов результатов тестов')
+    last = raw.rstrip().rsplit(b'\n', 1)[-1]
+    try:
+        result = json.loads(last)
+    except (ValueError, UnicodeError):
+        result = None
+    if isinstance(result, dict) and 'gate' in result:
+        if result['gate'] != name:
+            raise ValueError('имя гейта в выводе отличается от имени в наборе')
+        expected = {0: 'pass', 1: 'fail', 3: 'skip'}.get(data['exit_code'])
+        if expected is None or result.get('status') != expected:
+            raise ValueError('статус гейт-скрипта расходится с кодом выхода')
+        if not isinstance(result.get('detail'), str) or not result['detail'].strip():
+            raise ValueError('нет описания результата гейта')
+        if not isinstance(result.get('evidence'), list) or not all(isinstance(item, str) for item in result['evidence']):
+            raise ValueError('ожидался список свидетельств гейта')
+        if 'missing_tool' not in result or (result['missing_tool'] is not None
+                and (expected != 'skip' or not isinstance(result['missing_tool'], str) or not result['missing_tool'].strip())):
+            raise ValueError('некорректное поле missing_tool в результате гейта')
+    return receipt, data, result
+
+
 def errors(root, d, n, k, name):
     try:
-        command = gate_command(root, name)
-        runs = sorted(directory(d, n, k, name).glob('run-*'))
-        if not runs:
-            raise ValueError('нет квитанции запуска команды')
-        latest = runs[-1]
-        receipt, output = latest / 'receipt.json', latest / 'output.txt'
-        if any(path.is_symlink() for path in (latest, receipt, output)):
-            raise ValueError('квитанция и вывод команды должны быть обычными файлами')
-        data = json.loads(receipt.read_bytes())
-        raw = output.read_bytes()
-        if not isinstance(data, dict):
-            raise ValueError('Ожидался JSON-объект квитанции')
-        context = configured_context(root, d, name, command, n, k, data.get('layer'))
-        invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context)
-        expected = identity(d, n, k, name, command, context, invocation)
-        if invocation is None and 'input_sha256' not in data and data.get('version') == 1:
-            expected.pop('input_sha256')
-            expected['version'] = 1
-        if any(data.get(key) != value for key, value in expected.items()):
-            raise ValueError('квитанция относится к другому гейту, команде или патчу попытки')
-        if data.get('context') != portable_context(d, n, k, context):
-            raise ValueError('Входы команды отличаются от зафиксированных при запуске')
-        if type(data.get('exit_code')) is not int or data['exit_code'] != 0:
-            raise ValueError(f'код выхода команды: {data.get("exit_code")!r}')
-        if data.get('output_sha256') != snapshot_base.digest(raw):
-            raise ValueError('SHA-256 вывода команды не совпадает')
-        policy = test_results_policy(root, name, command)
-        if policy:
-            results = data.get('test_results')
-            if not isinstance(results, dict) or results.get('policy') != policy:
-                raise ValueError('Нет свидетельства по действующей политике свежести тестов')
-            fresh = results.get('fresh')
-            if (not isinstance(fresh, list) or any(not isinstance(path, str) for path in fresh)
-                    or len(set(fresh)) < policy['minimum_results']):
-                raise ValueError('Недостаточно свежих файлов результатов тестов')
-        last = raw.rstrip().rsplit(b'\n', 1)[-1]
-        try:
-            result = json.loads(last)
-        except (ValueError, UnicodeError):
-            result = None
-        if isinstance(result, dict) and 'gate' in result and result.get('status') != 'pass':
-            raise ValueError(f'вывод гейт-скрипта: {result.get("status")!r}')
+        _, data, _ = read_run(root, d, n, k, name)
+        if data['exit_code'] != 0:
+            raise ValueError(f'код выхода команды: {data["exit_code"]!r}')
     except (OSError, TypeError, ValueError) as error:
         return [f'Гейт «{name}», chunk {n}, попытка {k}: {error}']
     return []

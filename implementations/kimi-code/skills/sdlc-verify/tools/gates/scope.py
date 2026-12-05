@@ -18,6 +18,7 @@
 
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -65,6 +66,25 @@ def main() -> int:
     except ValueError as error:
         return emit('Scope: файлы вне плана' if mode == 'outside' else 'Scope: пути плана без правок',
                     'fail', [str(error)], 'База scope не подтверждена')
+    from sdlc_common import chunk_assignments
+    try:
+        groups = chunk_assignments(plan)
+        if groups and mode == 'outside':
+            match = re.fullmatch(r'chunk-([1-9]\d*)-attempt-([1-9]\d*)-(?:diff|chunk)\.patch', patch_path.name)
+            if not match or int(match[1]) not in groups:
+                raise ValueError('Укажи патч попытки для назначенного в плане chunk')
+            chunk_name = f'chunk-{match[1]}-attempt-{match[2]}-chunk.patch'
+            chunk_raw = snapshot_base.safe_path(root / ARTIFACTS_DIR / slug, chunk_name).read_bytes()
+            info = evidence.get('chunk_diff') or {}
+            if info.get('path') != chunk_name or snapshot_base.digest(chunk_raw) != info.get('sha256'):
+                raise ValueError('Патч текущего chunk не подтверждён evidence')
+            changed = patch_files(chunk_raw.decode('utf-8', errors='surrogateescape'))
+            allowed = groups[int(match[1])]['paths']
+            outside_chunk = sorted({entry['path'] for entry in changed} - allowed)
+            if outside_chunk:
+                return emit(gate, 'fail', outside_chunk, f'Пути вне области chunk-{match[1]}')
+    except (OSError, ValueError, TypeError) as error:
+        return emit(gate, 'fail', [str(error)], 'Область chunk не подтверждена')
     planned = files_to_touch(plan)
     directories = [p for p in planned if p.endswith("/")]
     if directories:

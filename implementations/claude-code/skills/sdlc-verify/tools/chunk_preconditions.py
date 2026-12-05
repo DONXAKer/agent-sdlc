@@ -9,7 +9,7 @@ from pathlib import Path
 import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
 from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, patch_files, plan_approved, preparation_checks, read, size_explained
-from sdlc_common import git_run, planned_paths
+from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
@@ -131,13 +131,18 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     planned = set(files_to_touch(plan))
     if not plan_approved(plan):
         raise ValueError('Проверь поле «Одобрение» до prepare')
-    # Отнесение пунктов приёмки следующему chunk'у не уменьшает этот: фактический
-    # размер измеряется по сохранённому патчу на Verify (flow-verdict → «размер chunk-N
-    # в ориентире или объяснён»). Освобождать от правила ссылкой на deferred здесь —
-    # значит иметь два разных условия у одного правила и ловить превышение постфактум.
-    if len(planned) > CHUNK_FILES and not size_explained(plan):
-        raise ValueError('Раздели план или укажи: почему этот chunk больше ориентира '
-                         '(«Уходит следующим chunk\'ам» размера не уменьшает)')
+    groups = chunk_assignments(plan)
+    if groups:
+        if int(n) not in groups:
+            raise ValueError(f'В плане нет области chunk-{n}')
+        scope = groups[int(n)]
+        if len(scope['paths']) > CHUNK_FILES or scope['lines'] > CHUNK_LINES:
+            raise ValueError(f'Раздели chunk-{n}: {len(scope["paths"])} файлов и {scope["lines"]} строк '
+                             f'при ориентире {CHUNK_FILES} файлов и {CHUNK_LINES} строк')
+    elif deferred_claim_chunks(plan):
+        raise ValueError('Перенос claims размера не уменьшает. Назначь пути и оценку строк карточкам chunk.')
+    elif len(planned) > CHUNK_FILES and not size_explained(plan):
+        raise ValueError('Раздели план или укажи: почему этот chunk больше ориентира')
     targets = artifact_targets(root, d)
     if not planned:
         raise ValueError('План не содержит files_to_touch; предусловия не доказаны')

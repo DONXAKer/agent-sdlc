@@ -1,1 +1,7 @@
-diff placeholder
+diff --git a/example.txt b/example.txt
+new file mode 100644
+index 0000000..33a9488
+--- /dev/null
++++ b/example.txt
+@@ -0,0 +1 @@
++example

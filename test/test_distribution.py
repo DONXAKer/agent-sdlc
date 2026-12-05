@@ -1,5 +1,6 @@
 """Регрессии синхронизации и упаковки без изменения исходного checkout."""
 import importlib.util
+import hashlib
 import fnmatch
 import json
 import re
@@ -94,6 +95,41 @@ class DistributionTests(unittest.TestCase):
         self.assertTrue(distribution.sync(self.root, check=True))
         distribution.sync(self.root)
         self.assertEqual(before, self.snapshot())
+
+    def test_preview_predicts_sync_without_writing(self):
+        script = self.root / 'tools/distribution.py'
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / 'tools/distribution.py', script)
+
+        def preview():
+            return subprocess.check_output([sys.executable, str(script), 'preview'], encoding='utf-8')
+
+        self.assertEqual(preview(), '')
+        missing = distribution.CODEX / 'skills/sdlc-run/references/SDLC.md'
+        (self.root / missing).unlink()
+        changed = distribution.CURSOR / 'skills/sdlc-run/references/SDLC.md'
+        (self.root / changed).write_bytes(b'old\r\n')
+        stale = distribution.CODEX / 'skills/sdlc-run/stale-preview.txt'
+        (self.root / stale).write_bytes(b'')
+        record = self.root / distribution.RESOURCE_RECORD
+        owned = json.loads(record.read_text(encoding='utf-8'))
+        record.write_text(json.dumps(owned + [stale.as_posix()]), encoding='utf-8')
+
+        sync_root = Path(self.temp.name) / 'sync-copy'
+        shutil.copytree(self.root, sync_root)
+        before = self.snapshot()
+        output = preview()
+        self.assertEqual(before, self.snapshot())
+        self.assertIn(f'--- /dev/null\n+++ b/{missing.as_posix()}', output)
+        self.assertIn(r'-old\r' + '\n', output)
+        distribution.sync(sync_root)
+        after = {p.relative_to(sync_root): p.read_bytes() for p in sync_root.rglob('*') if p.is_file()}
+        actual = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        self.assertEqual(actual, {Path(p) for p in re.findall(r'^ПУТЬ (.+)$', output, re.M)})
+        for path in actual:
+            old_hash = hashlib.sha256(before[path]).hexdigest() if path in before else 'отсутствует'
+            new_hash = hashlib.sha256(after[path]).hexdigest() if path in after else 'отсутствует'
+            self.assertIn(f'ПУТЬ {path.as_posix()}\nДО {old_hash}\nПОСЛЕ {new_hash}\n', output)
 
     def test_sources_propagate_without_changing_instructions(self):
         skill = self.root / distribution.CODEX / 'skills/sdlc-run/SKILL.md'

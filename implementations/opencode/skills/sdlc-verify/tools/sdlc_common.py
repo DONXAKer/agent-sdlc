@@ -67,6 +67,115 @@ def claims_in(text) -> set:
     return set(CLAIM_RE.findall(text or ""))
 
 
+def deferred_claim_chunks(plan):
+    assignments = {}
+    lines = (ln for ln in (plan or '').splitlines() if "Уходит следующим chunk'ам" in ln)
+    clauses = (
+        clause for line in lines
+        for clause in re.sub(r'(chunk\s*-?\s*\d+),\s*(?=claim-\d+)', r'\1;', line, flags=re.I).split(';')
+    )
+    for clause in clauses:
+        claims = claims_in(clause)
+        targets = {int(target) for target in re.findall(r'chunk\s*-?\s*(\d+)', clause, re.I)}
+        if targets:
+            for claim in claims:
+                assignments.setdefault(claim, set()).update(targets)
+    return assignments
+
+
+def plan_cards(plan):
+    """Верни содержимое карточек до следующего заголовка."""
+    parts = re.split(r'^### Шаг [1-9]\d*[ \t]+[^\n]+(?:\n|$)', plan or '', flags=re.M)
+    return [re.split(r'^#{1,3}[ \t]+', part, maxsplit=1, flags=re.M)[0] for part in parts[1:]]
+
+
+def describes_multiple_chunks(plan):
+    """Распознай признаки нескольких chunks в тексте или таблице назначения."""
+    plan = re.sub(r'(?ms)^```[^\n]*\n.*?^```[ \t]*$', '', plan or '')
+    number = r'(?:[2-9]|[1-9]\d+)'
+    if re.search(r'(?im)^#{1,6}[ \t]+chunk[ \t#-]+(?:[2-9]|[1-9]\d+)\b', plan):
+        return True
+    if re.search(r"(?im)^-[ \t]+(?:\*\*)?(?:число|количество) chunks?:\**[ \t]*(?:[2-9]|[1-9]\d+)\b", plan):
+        return True
+    card_mapping = {}
+    card_headers = list(re.finditer(r'(?m)^### Шаг ([1-9]\d*)[ \t]+[^\n]+(?:\n|$)', plan))
+    for header in card_headers:
+        card = re.split(r'(?m)^#{1,3}[ \t]+', plan[header.end():], maxsplit=1)[0]
+        closure = re.search(r'(?im)^\s*-\s*закрывает\s*:\s*(.*)$', card)
+        if closure:
+            card_mapping[int(header.group(1))] = {
+                claim.lower() for claim in re.findall(r'claim-\d+', closure.group(1), re.I)
+            }
+    for table in re.findall(r'(?m)(?:^\|[^\n]*\|[ \t]*(?:\n|$))+', plan):
+        rows = [line.strip().strip('|').split('|') for line in table.splitlines()]
+        headers = [cell.strip().casefold() for cell in rows[0]]
+        step_col = next((i for i, header in enumerate(headers) if header in ('шаг', 'step')), None)
+        claim_col = next((i for i, header in enumerate(headers) if 'claim' in header), None)
+        has_claim_mapping = (
+            step_col is not None and claim_col is not None
+            and any('измен' in header or 'change' in header for header in headers)
+            and any('провер' in header or 'verif' in header for header in headers)
+        )
+        if has_claim_mapping:
+            table_mapping = {}
+            for row in rows[1:]:
+                if step_col >= len(row) or claim_col >= len(row):
+                    continue
+                step_match = re.match(r'\s*([1-9]\d*)\.', row[step_col])
+                claims = {claim.lower() for claim in re.findall(r'claim-\d+', row[claim_col], re.I)}
+                if step_match and claims:
+                    table_mapping[int(step_match.group(1))] = claims
+            if len(table_mapping) > 1 and table_mapping != card_mapping:
+                return True
+        for col, header in enumerate(headers):
+            if header not in ('chunk', 'chunks', 'чанк', 'номер chunk'):
+                continue
+            if any(col < len(row) and re.fullmatch(r'(?:chunk[ \t#-]*)?' + number, row[col].strip(), re.I)
+                   for row in rows[1:]):
+                return True
+        if any(re.fullmatch(r'chunk[ \t#-]+' + number, cell.strip(), re.I)
+               for row in rows[1:] for cell in row):
+            return True
+    return False
+
+
+def chunk_assignments(plan):
+    """Прочитай пути, оценку строк и claims из карточек с явным номером chunk."""
+    cards = plan_cards(plan)
+    if not any(re.search(r'^- chunk\s*:', card, re.M | re.I) for card in cards):
+        return {}
+    chunks = {}
+    planned = set(files_to_touch(plan))
+    for index, card in enumerate(cards, 1):
+        def field(name):
+            values = re.findall(r'^- ' + name + r':[ \t]*(.*)$', card, re.M | re.I)
+            if len(values) != 1:
+                raise ValueError(f'Карточка {index}: требуется одно поле «{name}»')
+            return values[0].strip()
+        number, raw_lines = field('chunk'), field('оценка строк')
+        if not re.fullmatch(r'[1-9]\d*', number) or not re.fullmatch(r'\d+', raw_lines):
+            raise ValueError(f'Карточка {index}: проверь номер chunk и оценку числа изменённых строк')
+        path = re.sub(r'[ \t]+\((?:новый|существующий)\)$', '', field('файл')).strip('`')
+        if path not in planned:
+            raise ValueError(f'Карточка {index}: путь «{path}» отсутствует в files_to_touch')
+        closure = field('закрывает')
+        if not re.fullmatch(r'нет|claim-\d+(?:\s*,\s*claim-\d+)*\.?', closure):
+            raise ValueError(f'Карточка {index}: укажи «закрывает: нет» или список claim-ID')
+        group = chunks.setdefault(int(number), {'paths': set(), 'lines': 0, 'claims': set()})
+        group['paths'].add(path)
+        group['lines'] += int(raw_lines)
+        group['claims'].update(claims_in(closure))
+    if max(chunks) != len(chunks):
+        raise ValueError('Нумеруй chunk подряд с 1')
+    missing = planned - set.union(*(group['paths'] for group in chunks.values()))
+    if missing:
+        raise ValueError('Пути files_to_touch не назначены chunk: ' + ', '.join(sorted(missing)))
+    for claim, numbers in deferred_claim_chunks(plan).items():
+        if {n for n, group in chunks.items() if n > 1 and claim in group['claims']} != numbers:
+            raise ValueError('Перенос противоречит карточкам chunk для ' + claim)
+    return chunks
+
+
 def tests_match_patch(evidence):
     return (not evidence.get('tests_changed_tree', False)
             and evidence.get('pre_test_diff_sha256', evidence.get('diff_sha256')) == evidence.get('diff_sha256'))
@@ -200,10 +309,19 @@ def preparation_checks(intent, plan, readiness, small=False):
     if '**Профиль задачи:**' in (intent or '') or '**Маршрут:** пилотный' in (intent or '').splitlines():
         checks.append((bool(task_profile(intent)), 'профиль задачи распознан',
                        'укажи один профиль задачи на отдельной строке'))
-    cards = re.split(r'^### Шаг [1-9]\d*\s+[^\n]+\n', plan or '', flags=re.M)[1:]
+    cards = plan_cards(plan)
+    try:
+        groups = chunk_assignments(plan)
+        if groups:
+            assigned = set.union(*(group['claims'] for group in groups.values()))
+            if assigned != ci:
+                raise ValueError('Проверь назначение claims карточкам: ' + ', '.join(sorted(assigned ^ ci)))
+        elif not deferred_claim_chunks(plan) and describes_multiple_chunks(plan):
+            raise ValueError('Используй карточки «### Шаг N» с номером chunk и полем «закрывает»')
+    except ValueError as error:
+        checks.append((False, 'распределение по chunk задано в плане', str(error)))
     supports, closes, malformed = set(), set(), False
     for card in cards:
-        card = re.split(r'^#{1,3} +', card, maxsplit=1, flags=re.M)[0]
         direct = [value.strip() for value in re.findall(r'^- закрывает:[^\S\n]*([^\n]*)', card, re.M)]
         related = re.findall(r'^- обеспечивает проверку:[^\S\n]*([^\n]*)', card, re.M)
         if related:
@@ -524,7 +642,7 @@ def gate_context(root, d, command, chunk=None, attempt=None, layer=None, allow_p
     path = root / ARTIFACTS_DIR / 'gate-context.json'
     if not path.exists():
         return {}
-    contract = json.loads(path.read_text(encoding='utf-8'))
+    contract = json.loads(path.read_text(encoding='utf-8-sig'))
     if (not isinstance(contract, dict) or contract.get('version') != 1
             or not isinstance(contract.get('commands'), list)):
         raise ValueError('Ошибка конфигурации: недопустимый gate-context.json')
@@ -829,6 +947,10 @@ def run_shell(cmd: str, cwd, env=None):
     else:
         command = [bash, "-c", cmd] if bash else cmd
         use_shell = bash is None
+    return _run_process(command, cwd, env, use_shell)
+
+
+def _run_process(command, cwd, env, use_shell=False):
     if _execution_cancelled is None:
         proc = subprocess.run(command, cwd=cwd, shell=use_shell, capture_output=True, env=env)
         return proc.returncode, decode_console(proc.stdout + proc.stderr)

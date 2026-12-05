@@ -7,6 +7,8 @@ python profile_guard.py <корень установки> <manifest.json дов�
 import hashlib
 import json
 import os
+import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -69,7 +71,54 @@ def check(base, manifest_path, active_tools=None):
     if has_managed_component(legacy, managed_names(mapped, 'skills')):
         raise ValueError('Обнаружен второй корень SDLC: ' + str(legacy) + '; сохрани копию и явно устрани конфликт загрузки')
     return {'manifest_sha256': release, 'version': manifest['version'], 'paths': mapped,
-            'manifest_path': str(manifest_path.resolve())}
+            'manifest_path': str(manifest_path.resolve()), 'root': str(base)}
+
+
+def resolve_gate_command(command, tools, root, context):
+    """Разреши объявленный helper относительно активной установки."""
+    if command.split(maxsplit=1)[:1] != ['profile-gate']:
+        return None
+    parts = shlex.split(command)
+    if len(parts) < 2 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*\.py', parts[1]):
+        raise ValueError('Укажи имя Python-файла из tools/gates активного профиля')
+    key = 'skills/sdlc-verify/tools/gates/' + parts[1]
+    tools = tools.resolve()
+    vendor = tools.parents[2]
+    if vendor.name == '.qwen':
+        manifest_path = os.environ.get('SDLC_PROFILE_MANIFEST')
+        if not manifest_path:
+            raise ValueError('Для Qwen укажи доверенный manifest через SDLC_PROFILE_MANIFEST')
+        raw = Path(manifest_path).read_bytes()
+        manifest = json.loads(raw)
+        record = json.loads(plain(vendor, 'sdlc-installation.json').read_bytes())
+        target = plain(vendor, key)
+        files = manifest.get('files', {})
+        if (not manifest.get('version') or record.get('version') != manifest['version']
+                or key not in files):
+            raise ValueError('Helper не подтверждён установленным Qwen-профилем')
+        for component, expected in files.items():
+            if component.startswith('skills/sdlc-verify/tools/'):
+                if ('.qwen/' + component not in record.get('files', [])
+                        or digest(plain(vendor, component).read_bytes()) != expected):
+                    raise ValueError('Компонент отличается от проверенного Qwen-профиля: ' + component)
+        version, release = manifest['version'], digest(raw)
+    else:
+        profile = before_prepare(tools, root)
+        if not profile or key not in profile['paths']:
+            raise ValueError('Helper отсутствует в зарегистрированном skill-профиле')
+        target = Path(profile['paths'][key])
+        version, release = profile['version'], profile['manifest_sha256']
+    argv = [sys.executable, str(target)]
+    for arg in parts[2:]:
+        if arg.startswith('$') and arg[1:] in context:
+            argv.append(context[arg[1:]])
+        elif re.fullmatch(r'[A-Za-z0-9_./:=+-]+', arg):
+            argv.append(arg)
+        else:
+            raise ValueError(f'Неподдерживаемый аргумент или незаявленный вход: {arg}')
+    source = {'profile_root': str(vendor.parent), 'manifest_sha256': release,
+              'version': version, 'path': key, 'resolved_path': str(target)}
+    return {'argv': argv, 'source': source}
 
 
 def before_prepare(tools, project_root=None):

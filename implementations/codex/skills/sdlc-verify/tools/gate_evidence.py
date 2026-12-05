@@ -9,7 +9,9 @@ import uuid
 from pathlib import Path
 
 import snapshot_base
-from sdlc_common import ARTIFACTS_DIR, MANDATORY_GATES, command_of, enabled_gates, gate_context, read, require_execution_owner, run_shell
+from sdlc_common import (ARTIFACTS_DIR, MANDATORY_GATES, command_of, enabled_gates, gate_context, read,
+                         require_execution_owner, _run_process, run_shell)
+import profile_guard
 
 PATCH_GATES = {'Scope: файлы вне плана', 'Анти-обход тест-гейта'}
 OTHER_RESULTS = (set(MANDATORY_GATES) - PATCH_GATES) | {'Сверка отчёта с набором'}
@@ -32,15 +34,29 @@ def gate_command(root, name):
 def configured_context(root, d, name, command, n, k, layer, pending=False):
     if not all(re.fullmatch(r'[1-9][0-9]*', str(value)) for value in (n, k)):
         raise ValueError('Недопустимый номер chunk или попытки')
+    if re.search(r'chunk-\d+-attempt-\d+-.*?\.patch', command, re.IGNORECASE):
+        raise ValueError(f'Гейт «{name}»: убери фиксированный путь к патчу попытки')
     inputs = gate_context(root, d, command, n, k, layer, allow_pending_patch=pending)
     if name in PATCH_GATES:
         patch = d / f'chunk-{n}-attempt-{k}-chunk.patch'
-        if str(patch) not in inputs.values() or re.search(r'chunk-\d+-attempt-\d+-(?:diff|chunk)\.patch', command):
+        if str(patch) not in inputs.values():
             raise ValueError(f'Гейт «{name}»: объяви вход chunk_patch текущей попытки в gate-context.json и убери фиксированный путь')
     return inputs
 
 
-def identity(d, n, k, name, command):
+def input_hashes(d, n, k, context):
+    patch_inputs = (d / f'chunk-{n}-attempt-{k}-diff.patch', d / f'chunk-{n}-attempt-{k}-chunk.patch')
+    result = {}
+    for name, value in sorted(context.items()):
+        path = Path(value)
+        if path in patch_inputs and path.is_symlink():
+            raise ValueError(f'Вход {name} не может быть символической ссылкой')
+        raw = path.read_bytes() if path in patch_inputs else str(value).encode('utf-8')
+        result[name] = snapshot_base.digest(raw)
+    return result
+
+
+def identity(d, n, k, name, command, context=None, invocation=None):
     prefix = f'chunk-{n}-attempt-{k}'
     patch = snapshot_base.safe_path(d, prefix + '-diff.patch')
     evidence = snapshot_base.safe_path(d, prefix + '-evidence.json')
@@ -54,9 +70,13 @@ def identity(d, n, k, name, command):
             or source.get('diff_sha256') != patch_hash):
         raise ValueError('Патч и evidence не подтверждают текущую попытку')
     base = source.get('base', {'kind': 'git', 'id': source.get('base_sha')})
-    result = {'version': 1, 'tool': 'attempt-evidence.py run-gate', 'slug': d.name, 'base': base,
+    result = {'version': 2, 'tool': 'attempt-evidence.py run-gate', 'slug': d.name, 'base': base,
               'chunk': n, 'attempt': k, 'gate': name, 'command': command,
-              'patch_sha256': patch_hash, 'evidence_sha256': snapshot_base.digest(raw)}
+              'patch_sha256': patch_hash, 'evidence_sha256': snapshot_base.digest(raw),
+              'input_sha256': input_hashes(d, n, k, context or {})}
+    if invocation:
+        result['profile'] = {key: invocation['source'][key] for key in ('profile_root', 'manifest_sha256', 'version')}
+        result['command_source'] = {key: invocation['source'][key] for key in ('path', 'resolved_path')}
     if name in PATCH_GATES:
         chunk_patch = snapshot_base.safe_path(d, prefix + '-chunk.patch')
         chunk_diff = source.get('chunk_diff')
@@ -109,7 +129,8 @@ def result_files(root, policy):
 
 def run(root, d, n, k, name, command, context, layer, current_revision):
     n, k = int(n), int(k)
-    record = identity(d, n, k, name, command)
+    invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context)
+    record = identity(d, n, k, name, command, context, invocation)
     revision = record['base'], record['patch_sha256']
     if current_revision() != revision:
         raise ValueError(f'Гейт «{name}»: рабочее дерево отличается от патча текущей попытки')
@@ -119,10 +140,13 @@ def run(root, d, n, k, name, command, context, layer, current_revision):
     before = result_files(root, policy) if policy else {}
     started_at = time.time_ns()
     started = time.monotonic_ns()
-    code, output = run_shell(command, root, env={**os.environ, **context})
+    if invocation:
+        code, output = _run_process(invocation['argv'], root, env={**os.environ, **context})
+    else:
+        code, output = run_shell(command, root, env={**os.environ, **context})
     finished_at = time.time_ns()
     duration_ms = (time.monotonic_ns() - started) // 1_000_000
-    if identity(d, n, k, name, command) != record:
+    if identity(d, n, k, name, command, context, invocation) != record:
         raise ValueError(f'Гейт «{name}» изменил патч или evidence попытки')
     if current_revision() != revision:
         raise ValueError(f'Гейт «{name}» изменил рабочее дерево; квитанция не выпущена')
@@ -150,44 +174,68 @@ def run(root, d, n, k, name, command, context, layer, current_revision):
     return code, output, published / 'receipt.json'
 
 
+def read_run(root, d, n, k, name):
+    command = gate_command(root, name)
+    runs = sorted(directory(d, n, k, name).glob('run-*'))
+    if not runs:
+        raise ValueError('нет квитанции запуска команды')
+    latest = runs[-1]
+    receipt, output = latest / 'receipt.json', latest / 'output.txt'
+    if any(path.is_symlink() for path in (latest, receipt, output)):
+        raise ValueError('квитанция и вывод команды должны быть обычными файлами')
+    data = json.loads(receipt.read_bytes())
+    raw = output.read_bytes()
+    if not isinstance(data, dict):
+        raise ValueError('Ожидался JSON-объект квитанции')
+    context = configured_context(root, d, name, command, n, k, data.get('layer'))
+    invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context)
+    expected = identity(d, n, k, name, command, context, invocation)
+    if invocation is None and 'input_sha256' not in data and data.get('version') == 1:
+        expected.pop('input_sha256')
+        expected['version'] = 1
+    if any(data.get(key) != value for key, value in expected.items()):
+        raise ValueError('квитанция относится к другому гейту, команде или патчу попытки')
+    if data.get('context') != portable_context(d, n, k, context):
+        raise ValueError('Входы команды отличаются от зафиксированных при запуске')
+    if type(data.get('exit_code')) is not int:
+        raise ValueError(f'код выхода команды: {data.get("exit_code")!r}')
+    if data.get('output_sha256') != snapshot_base.digest(raw):
+        raise ValueError('SHA-256 вывода команды не совпадает')
+    policy = test_results_policy(root, name, command)
+    if policy and data['exit_code'] == 0:
+        results = data.get('test_results')
+        if not isinstance(results, dict) or results.get('policy') != policy:
+            raise ValueError('Нет свидетельства по действующей политике свежести тестов')
+        fresh = results.get('fresh')
+        if (not isinstance(fresh, list) or any(not isinstance(path, str) for path in fresh)
+                or len(set(fresh)) < policy['minimum_results']):
+            raise ValueError('Недостаточно свежих файлов результатов тестов')
+    last = raw.rstrip().rsplit(b'\n', 1)[-1]
+    try:
+        result = json.loads(last)
+    except (ValueError, UnicodeError):
+        result = None
+    if isinstance(result, dict) and 'gate' in result:
+        if result['gate'] != name:
+            raise ValueError('имя гейта в выводе отличается от имени в наборе')
+        expected = {0: 'pass', 1: 'fail', 3: 'skip'}.get(data['exit_code'])
+        if expected is None or result.get('status') != expected:
+            raise ValueError('статус гейт-скрипта расходится с кодом выхода')
+        if not isinstance(result.get('detail'), str) or not result['detail'].strip():
+            raise ValueError('нет описания результата гейта')
+        if not isinstance(result.get('evidence'), list) or not all(isinstance(item, str) for item in result['evidence']):
+            raise ValueError('ожидался список свидетельств гейта')
+        if 'missing_tool' not in result or (result['missing_tool'] is not None
+                and (expected != 'skip' or not isinstance(result['missing_tool'], str) or not result['missing_tool'].strip())):
+            raise ValueError('некорректное поле missing_tool в результате гейта')
+    return receipt, data, result
+
+
 def errors(root, d, n, k, name):
     try:
-        command = gate_command(root, name)
-        runs = sorted(directory(d, n, k, name).glob('run-*'))
-        if not runs:
-            raise ValueError('нет квитанции запуска команды')
-        latest = runs[-1]
-        receipt, output = latest / 'receipt.json', latest / 'output.txt'
-        if any(path.is_symlink() for path in (latest, receipt, output)):
-            raise ValueError('квитанция и вывод команды должны быть обычными файлами')
-        data = json.loads(receipt.read_bytes())
-        raw = output.read_bytes()
-        expected = identity(d, n, k, name, command)
-        if not isinstance(data, dict) or any(data.get(key) != value for key, value in expected.items()):
-            raise ValueError('квитанция относится к другому гейту, команде или патчу попытки')
-        context = configured_context(root, d, name, command, n, k, data.get('layer'))
-        if data.get('context') != portable_context(d, n, k, context):
-            raise ValueError('Входы команды отличаются от зафиксированных при запуске')
-        if type(data.get('exit_code')) is not int or data['exit_code'] != 0:
-            raise ValueError(f'код выхода команды: {data.get("exit_code")!r}')
-        if data.get('output_sha256') != snapshot_base.digest(raw):
-            raise ValueError('SHA-256 вывода команды не совпадает')
-        policy = test_results_policy(root, name, command)
-        if policy:
-            results = data.get('test_results')
-            if not isinstance(results, dict) or results.get('policy') != policy:
-                raise ValueError('Нет свидетельства по действующей политике свежести тестов')
-            fresh = results.get('fresh')
-            if (not isinstance(fresh, list) or any(not isinstance(path, str) for path in fresh)
-                    or len(set(fresh)) < policy['minimum_results']):
-                raise ValueError('Недостаточно свежих файлов результатов тестов')
-        last = raw.rstrip().rsplit(b'\n', 1)[-1]
-        try:
-            result = json.loads(last)
-        except (ValueError, UnicodeError):
-            result = None
-        if isinstance(result, dict) and 'gate' in result and result.get('status') != 'pass':
-            raise ValueError(f'вывод гейт-скрипта: {result.get("status")!r}')
+        _, data, _ = read_run(root, d, n, k, name)
+        if data['exit_code'] != 0:
+            raise ValueError(f'код выхода команды: {data["exit_code"]!r}')
     except (OSError, TypeError, ValueError) as error:
         return [f'Гейт «{name}», chunk {n}, попытка {k}: {error}']
     return []

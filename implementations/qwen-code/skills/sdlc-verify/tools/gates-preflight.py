@@ -11,6 +11,7 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
   - для интерпретаторов (`python`, `python3`, `node`, `bash`, `sh`) — что скрипт-аргумент
     существует: от корня проекта, абсолютно, либо через `~` (эталоны методологии живут в
     `~/.claude/skills/sdlc-verify/tools/`);
+  - для Scope и Анти-обхода — что команда объявляет динамический вход `chunk_patch`;
   - объявленные в секции «Предпосылки среды» предпосылки гейта — по факту ОС и окружения
     (демон контейнеров, версия JDK, git-bash, ASCII-путь), без запуска команды гейта.
 Ничего не запускает.
@@ -35,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sdlc_common import (ARTIFACTS_DIR, command_of, command_tokens, defect_class_catalog,  # noqa: E402
                          enabled_gates, gate_configuration_errors, gate_prerequisites, read)
+import gate_evidence  # noqa: E402
+import profile_guard  # noqa: E402
 
 INTERPRETERS = {"python", "python3", "py", "node", "bash", "sh"}
 BUILTINS = {"true", "false", "echo", "cd", "export", "set", "test"}
@@ -167,6 +170,17 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
                                    "если нет встроенной реализации"})
             continue
         try:
+            context_root = root / ARTIFACTS_DIR / (slug or 'preflight')
+            inputs = gate_evidence.configured_context(root, context_root, name, cmd, 1, 1, 'preflight', pending=True)
+            invocation = profile_guard.resolve_gate_command(cmd, Path(__file__).parent, root, inputs)
+            if invocation:
+                rows.append({'gate': name, 'command': cmd, 'token': invocation['source']['path'],
+                             'status': 'ok', 'detail': 'Helper найден в проверенном manifest профиля'})
+                continue
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
+            rows.append({"gate": name, "command": cmd, "status": "invalid-command", "detail": str(error)})
+            continue
+        try:
             parts = command_tokens(cmd)
         except ValueError as error:
             rows.append({"gate": name, "command": cmd, "status": "invalid-command", "detail": str(error)})
@@ -224,7 +238,7 @@ def main() -> int:
     for r in rows:
         glyph = {"ok": "✅", "missing": "❌", "no-command": "⚠", "invalid-command": "❌"}[r["status"]]
         print(f"- {glyph} {r['gate']}: `{r['command']}`" if r["command"] else f"- {glyph} {r['gate']}: {r['detail']}")
-        if r["status"] == "missing":
+        if r["status"] in ("missing", "invalid-command"):
             print(f"    {r['detail']}")
     if any(r['gate'] == 'Ревью независимым агентом' and r['status'] == 'no-command' for r in invalid):
         print('Если доступен независимый агент ревью, повтори запуск с флагом --builtin-review.', file=sys.stderr)

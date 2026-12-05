@@ -357,6 +357,8 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     patch_text = read_bytes_text(patch)
     patch_hash = sha256(patch_text)
     rec = json.loads(evidence.read_text(encoding="utf-8")) if evidence.exists() else None
+    if rec is not None and (not isinstance(rec, dict) or not isinstance(rec.get('preconditions', {}), dict)):
+        raise ValueError('Некорректная структура evidence текущей попытки')
     prepare_hash = (rec or {}).get('preconditions', {}).get('receipt_sha256')
     problems = []
     if prepare_hash:
@@ -370,6 +372,9 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
         "base": base,
         "diff_matches_tree": sha256(current) == patch_hash,
         "evidence_present": rec is not None,
+        "attempt_matches_evidence": rec is not None and (
+            rec.get('tool') == TOOL and rec.get('slug') == slug
+            and str(rec.get('chunk')) == str(n) and str(rec.get('attempt')) == str(k)),
         "patch_matches_evidence": rec is not None and rec.get("diff_sha256") == patch_hash,
         "tests_matches_evidence": (rec is not None and tests_out.exists()
                                    and rec.get("tests_sha256") == sha256(read_bytes_text(tests_out))),
@@ -383,7 +388,7 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     if problems:
         result['precondition_errors'] = problems
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    intact = ('diff_matches_tree', 'base_matches_evidence', 'patch_matches_evidence',
+    intact = ('attempt_matches_evidence', 'diff_matches_tree', 'base_matches_evidence', 'patch_matches_evidence',
               'tests_matches_evidence', 'tests_match_patch')
     return 0 if not problems and all(result[key] for key in intact) else 1
 
@@ -411,7 +416,8 @@ def main() -> int:
         runner = sub.add_parser(mode)
         runner.add_argument('root'); runner.add_argument('slug'); runner.add_argument('n'); runner.add_argument('k')
         selector = runner.add_mutually_exclusive_group(required=True)
-        selector.add_argument('--command')
+        if mode == 'preflight':
+            selector.add_argument('--command')
         selector.add_argument('--gate', help='Имя включённого гейта этапа 6 из gates.md')
         runner.add_argument('--layer')
         runner.add_argument('--phase', choices=('chunk', 'verify'), default='verify')
@@ -453,19 +459,17 @@ def main() -> int:
         else:
             context = gate_context(root, d, command, a.n, a.k, a.layer, allow_pending_patch=pending)
         if a.mode == 'preflight':
-            print(json.dumps({'status': 'configured', 'inputs': context}, ensure_ascii=False))
+            invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context) if a.gate else None
+            print(json.dumps({'status': 'configured', 'inputs': context,
+                              'profile': invocation['source'] if invocation else None}, ensure_ascii=False))
             return 0
-        if a.gate:
-            if a.phase != 'verify':
-                raise ValueError('Именованный запуск с квитанцией выполняется на Verify')
-            with attempt_lock(d, a.n, a.k), execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
-                rc, output, receipt = gate_evidence.run(root, d, a.n, a.k, a.gate, command, context, a.layer,
-                                                       lambda: current_revision(root, d))
-            print(f'Квитанция гейта: {receipt.relative_to(d)}', file=sys.stderr)
-        else:
-            with execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
-                rc, output = run_shell(command, root, env={**os.environ, **context})
-        print(output, end='')
+        if a.phase != 'verify':
+            raise ValueError('Именованный запуск с квитанцией выполняется на Verify')
+        with attempt_lock(d, a.n, a.k), execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
+            rc, output, receipt = gate_evidence.run(root, d, a.n, a.k, a.gate, command, context, a.layer,
+                                                   lambda: current_revision(root, d))
+        print(f'Квитанция гейта: {receipt.relative_to(d)}', file=sys.stderr)
+        print(output.replace('\r\n', '\n'), end='')
         return rc
     if a.mode == 'prepare':
         profile = profile_guard.before_prepare(Path(__file__).parent, root)

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 import test_snapshot_base as fixtures
 import gate_evidence
+import sdlc_common as common
 from sdlc_common import gate_context
 
 
@@ -53,8 +54,8 @@ class GateContextTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.root / 'executed.txt').exists())
         result = self.tool('attempt-evidence.py', 'run-gate', *args)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.root / 'executed.txt').read_text().endswith('chunk-2-attempt-4-diff.patch'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'executed.txt').exists())
 
     def test_verify_rejects_missing_patch_and_invalid_attempt(self):
         self.contract({'PATCH': 'patch'})
@@ -88,6 +89,128 @@ class GateContextTests(unittest.TestCase):
             self.skipTest('Среда не разрешает файловые ссылки')
         with self.assertRaisesRegex(ValueError, 'выходит за каталог'):
             gate_context(self.root, self.d, 'git --version', 2, 3)
+
+    def test_gate_preflight_and_run_gate_share_chunk_patch_contract(self):
+        scope = 'Scope: файлы вне плана'
+        command = 'git --version scope'
+        rows = ['| Гейт | Вкл | Где отчитывается | Чем реализован |', '|---|---|---|---|']
+        rows.extend(f'| {name} | да | этап 6 | `{command if name == scope else "git --version"}` |'
+                    for name in common.MANDATORY_GATES)
+        gates = self.root / '.sdlc/gates.md'
+        gates.write_text('\n'.join(rows), encoding='utf-8')
+        self.contract({'PATCH': 'patch'}, command)
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        result = json.loads(preflight.stdout)
+        scope_row = next(row for row in result['rows'] if row['gate'] == scope)
+        self.assertEqual(preflight.returncode, 1)
+        self.assertEqual(scope_row['status'], 'invalid-command')
+        self.assertIn('chunk_patch', scope_row['detail'])
+
+        self.contract({'PATCH': 'chunk_patch', 'UNKNOWN': 'stale_patch'}, command)
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        scope_row = next(row for row in json.loads(preflight.stdout)['rows'] if row['gate'] == scope)
+        self.assertEqual(scope_row['status'], 'invalid-command')
+        self.assertIn('неизвестный вход', scope_row['detail'])
+
+        self.contract({'PATCH': 'chunk_patch'}, command)
+        fixed = command + ' .sdlc/T-1/chunk-2-attempt-3-review.patch'
+        gates.write_text(gates.read_text(encoding='utf-8').replace(command, fixed), encoding='utf-8')
+        self.contract({'PATCH': 'chunk_patch'}, fixed)
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        result = json.loads(preflight.stdout)
+        scope_row = next(row for row in result['rows'] if row['gate'] == scope)
+        self.assertEqual(scope_row['status'], 'invalid-command')
+        self.assertIn('фиксированный путь', scope_row['detail'])
+
+        case_fixed = command + ' .sdlc/T-1/chunk-2-attempt-3-review.PATCH'
+        self.contract({'PATCH': 'chunk_patch'}, case_fixed)
+        with self.assertRaisesRegex(ValueError, 'фиксированный'):
+            gate_evidence.configured_context(self.root, self.d, scope, case_fixed, 2, 3, None)
+
+        gates.write_text('\n'.join(rows), encoding='utf-8')
+        self.contract({'PATCH': 'chunk_patch'}, command)
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        result = json.loads(preflight.stdout)
+        self.assertEqual(next(row for row in result['rows'] if row['gate'] == scope)['status'], 'ok')
+        checked = self.tool('attempt-evidence.py', 'preflight', self.root, 'T-1', 2, 3,
+                            '--gate', scope, '--phase', 'chunk')
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)['inputs']['PATCH'],
+                         str(self.d / 'chunk-2-attempt-3-chunk.patch'))
+
+        self.contract({'PATCH': 'patch'}, command)
+        (self.d / 'chunk-2-attempt-3-diff.patch').write_text('патч', encoding='utf-8')
+        failed = self.tool('attempt-evidence.py', 'run-gate', self.root, 'T-1', 2, 3, '--gate', scope)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn('chunk_patch', failed.stdout)
+        self.assertFalse(list(self.d.glob('.chunk-2-gate-runs/**/receipt.json')))
+
+    def test_preflight_validates_inputs_for_every_named_gate(self):
+        scope = 'Scope: файлы вне плана'
+        tests = 'Тесты'
+        scope_command = 'git --version scope'
+        tests_command = 'git --version tests'
+        rows = ['| Гейт | Вкл | Где отчитывается | Чем реализован |', '|---|---|---|---|']
+        rows.extend(f'| {name} | да | этап 6 | `{scope_command if name == scope else tests_command if name == tests else "git --version"}` |'
+                    for name in common.MANDATORY_GATES)
+        (self.root / '.sdlc/gates.md').write_text('\n'.join(rows), encoding='utf-8')
+        contract = {'version': 1, 'commands': [
+            {'command': scope_command, 'inputs': {'PATCH': 'chunk_patch'}},
+            {'command': tests_command, 'inputs': {'UNKNOWN': 'stale_patch'}},
+        ]}
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps(contract), encoding='utf-8')
+
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        result = json.loads(preflight.stdout)
+        tests_row = next(row for row in result['rows'] if row['gate'] == tests)
+        self.assertEqual(preflight.returncode, 1)
+        self.assertEqual(tests_row['status'], 'invalid-command')
+        self.assertIn('неизвестный вход', tests_row['detail'])
+
+    def test_gate_context_bom_is_accepted_by_preflight_and_runtime(self):
+        scope = 'Scope: файлы вне плана'
+        command = 'git --version scope'
+        rows = ['| Гейт | Вкл | Где отчитывается | Чем реализован |', '|---|---|---|---|']
+        rows.extend(f'| {name} | да | этап 6 | `{command if name == scope else "git --version"}` |'
+                    for name in common.MANDATORY_GATES)
+        (self.root / '.sdlc/gates.md').write_text('\n'.join(rows), encoding='utf-8')
+        contract = {'version': 1, 'commands': [
+            {'command': command, 'inputs': {'PATCH': 'chunk_patch'}},
+        ]}
+        path = self.root / '.sdlc/gate-context.json'
+        path.write_bytes(b'\xef\xbb\xbf' + json.dumps(contract).encode('utf-8'))
+
+        preflight = self.tool('gates-preflight.py', self.root, '--json')
+        scope_row = next(row for row in json.loads(preflight.stdout)['rows'] if row['gate'] == scope)
+        self.assertEqual(scope_row['status'], 'ok')
+        patch = self.d / 'chunk-2-attempt-3-chunk.patch'
+        patch.write_text('patch', encoding='utf-8')
+        runtime = gate_evidence.configured_context(self.root, self.d, scope, command, 2, 3, None)
+        self.assertEqual(runtime['PATCH'], str(patch))
+
+        for encoding in ('utf-16', 'utf-32'):
+            path.write_bytes(json.dumps(contract).encode(encoding))
+            preflight = self.tool('gates-preflight.py', self.root, '--json')
+            scope_row = next(row for row in json.loads(preflight.stdout)['rows'] if row['gate'] == scope)
+            self.assertEqual(scope_row['status'], 'invalid-command')
+            with self.assertRaises(UnicodeDecodeError):
+                gate_evidence.configured_context(self.root, self.d, scope, command, 2, 3, None)
+
+    def test_text_preflight_shows_invalid_command_detail(self):
+        scope = 'Scope: файлы вне плана'
+        command = 'git --version scope'
+        rows = ['| Гейт | Вкл | Где отчитывается | Чем реализован |', '|---|---|---|---|']
+        rows.extend(f'| {name} | да | этап 6 | `{command if name == scope else "git --version"}` |'
+                    for name in common.MANDATORY_GATES)
+        (self.root / '.sdlc/gates.md').write_text('\n'.join(rows), encoding='utf-8')
+        contract = {'version': 1, 'commands': [
+            {'command': command, 'inputs': {'PATCH': 'patch'}},
+        ]}
+        (self.root / '.sdlc/gate-context.json').write_text(json.dumps(contract), encoding='utf-8')
+
+        result = self.tool('gates-preflight.py', self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('chunk_patch', result.stdout)
 
     def test_named_tests_gate_distinguishes_reused_and_fresh_report(self):
         reports = self.root / 'reports'

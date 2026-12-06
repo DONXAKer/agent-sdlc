@@ -7,6 +7,9 @@ SDLC.md → этап 1: внутри витка intent.md не переписы�
   3. уточнение формулировки с одобрения человека — включая **дополнение приёмочного листа**
      по находке гейта этапа 4 (новый пункт дописывает человек).
 
+Служебный блок `sdlc-acceptance-procedures/v1` (контракт независимой приёмки) вырезается до
+разбора секций и правкой задачи не считается — симметрично отпечатку плана (#214).
+
   python intent-sections.py --snapshot <корень> <slug>   # этап 1 (прогон 1) и этап 4 после одобрения плана
   python intent-sections.py --check    <корень> <slug>   # этап 4 (прогон 2) и этап 6
 
@@ -27,7 +30,7 @@ from itertools import islice, product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sdlc_common import ARTIFACTS_DIR, CLAIM_RE, PLACEHOLDER  # noqa: E402
+from sdlc_common import ARTIFACTS_DIR, CLAIM_RE, PLACEHOLDER, strip_acceptance_procedure_blocks  # noqa: E402
 
 ALWAYS_ALLOWED = {"Что придётся тронуть"}
 QUESTIONS_SECTION = "Открытые вопросы"
@@ -138,7 +141,9 @@ def main() -> int:
         return 2
     mode, root, slug = args[0], Path(args[1]).resolve(), args[2]
     d = root / ARTIFACTS_DIR / slug
-    intent = (d / "intent.md").read_text(encoding="utf-8")
+    # Служебный блок процедур приёмки вырезается до разбора секций: он не содержание задачи
+    # для сверки снимка (agent-sdlc #214), симметрично отпечатку плана в раннере.
+    intent = strip_acceptance_procedure_blocks((d / "intent.md").read_text(encoding="utf-8"))
     snap_path = d / ".intent-sections.json"
     bodies = sections(intent)
     now = snapshot_of(bodies)

@@ -64,6 +64,29 @@ READY_SEPARATORS = "".join(re.escape(s) for s in
                            READINESS_VERDICTS.get("note_separators", ["—", "–", "-"]))
 
 
+ACCEPTANCE_PROCEDURES_START = "<!-- sdlc-acceptance-procedures/v1:start -->"
+ACCEPTANCE_PROCEDURES_END = "<!-- sdlc-acceptance-procedures/v1:end -->"
+_ACCEPTANCE_BLOCK_RE = re.compile(
+    r"^ {0,3}<!-- sdlc-acceptance-procedures/v1:start -->[ \t]*\n"
+    r".*?^ {0,3}<!-- sdlc-acceptance-procedures/v1:end -->[ \t]*\n?",
+    re.DOTALL | re.MULTILINE)
+
+
+def strip_acceptance_procedure_blocks(text: str) -> str:
+    """Блок процедур приёмки — служебный контракт, не содержимое секций задачи.
+
+    Оператор дописывает `sdlc-acceptance-procedures/v1` в intent после ревью плана для
+    регистрации независимой приёмки. Для сверки снимка секций этот блок вырезается — иначе
+    дозапись в тело последней секции («Решения человека для handoff») меняет её хэш и ломает
+    переход к chunk при уже одобренном плане. Симметрично отпечатку плана в раннере, который
+    уже вырезает тот же блок (agent-sdlc #214, Runner #487 `stripAcceptanceProcedureBlocks`).
+    """
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    stripped = _ACCEPTANCE_BLOCK_RE.sub("", normalized)
+    stripped = re.sub(r"\n{3,}$", "\n\n", stripped)
+    return stripped.rstrip()
+
+
 def strip_literal_spans(line: str) -> str:
     """Убрать код в бэктиках и цитаты в «ёлочках», где ‹…› — упоминание символа.
 

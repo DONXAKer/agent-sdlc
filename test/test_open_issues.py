@@ -1321,6 +1321,51 @@ class AdoptionSnapshotTests(unittest.TestCase):
         self.assertIn('"legal": true', result.stdout)
 
 
+class AcceptanceProcedureSnapshotTests(unittest.TestCase):
+    """#214: служебный блок процедур приёмки не считается правкой задачи при сверке снимка."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.d = self.root / '.sdlc' / 'T-1'
+        self.d.mkdir(parents=True)
+        self.tool = ROOT / 'implementations' / 'claude-code' / 'skills' / 'sdlc-verify' / 'tools' / 'intent-sections.py'
+
+    def run_sections(self, mode):
+        return subprocess.run([sys.executable, str(self.tool), mode, str(self.root), 'T-1'],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace')
+
+    def test_acceptance_block_in_last_section_is_not_illegal_rewrite(self):
+        base = ('# Задача\n\nКоротко.\n\n## Решения человека для handoff\n\n'
+                '- Проверяет человек: да\n')
+        intent = self.d / 'intent.md'
+        intent.write_text(base, encoding='utf-8')
+        self.assertEqual(self.run_sections('--snapshot').returncode, 0)
+        # Оператор дописывает служебный блок процедур приёмки в тело последней секции.
+        block = ('\n<!-- sdlc-acceptance-procedures/v1:start -->\n'
+                 '{\n  "version": 1,\n  "claims": [{"claimId": "claim-1", "procedure": "run test", '
+                 '"kind": "external-runtime", "adapter": "gradle-junit"}],\n  "publicContracts": []\n}\n'
+                 '<!-- sdlc-acceptance-procedures/v1:end -->\n')
+        intent.write_text(base + block, encoding='utf-8')
+        result = self.run_sections('--check')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('"legal": true', result.stdout)
+        self.assertIn('"illegal": []', result.stdout)
+
+    def test_real_edit_outside_block_still_illegal(self):
+        base = ('# Задача\n\nКоротко.\n\n## Решения человека для handoff\n\n'
+                '- Проверяет человек: да\n')
+        intent = self.d / 'intent.md'
+        intent.write_text(base, encoding='utf-8')
+        self.assertEqual(self.run_sections('--snapshot').returncode, 0)
+        # Настоящая правка тела секции (вне блока) по-прежнему нелегальна.
+        intent.write_text(base.replace('Проверяет человек: да', 'Проверяет человек: нет'), encoding='utf-8')
+        result = self.run_sections('--check')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('"legal": false', result.stdout)
+
+
 class OneShotSchemaArtifactsTests(unittest.TestCase):
     """#127: разведка и план предлагают новый файл схемы, а не правку применённого артефакта."""
 

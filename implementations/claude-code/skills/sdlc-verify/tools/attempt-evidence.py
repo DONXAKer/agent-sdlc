@@ -33,6 +33,13 @@ SDLC.md → «Свидетельства производит программа
     write сохраняет также отсутствие квитанции, чтобы честное отклонение не потерялось.
     flow-verdict требует квитанцию и её закреплённый хэш; текстовая подпись не доказывает порядок.
 
+Санкционированная переподготовка chunk (правка плана посреди chunk, добавление пути в files_to_touch):
+  python attempt-evidence.py prepare <корень> <slug> <n> --locator <отчёт> --amend --owner <кто> --reason <зачем>
+    Архивирует прежнюю квитанцию и её редакции в `.sdlc/<slug>/superseded/chunk-N-<sha>/`, фиксирует
+    причину и владельца в журнале chunk и выпускает новую квитанцию с полем `supersedes` (путь и хэш
+    прежней). Проверки новой подготовки проходят до переноса — неудачная замена не рушит живую квитанцию.
+    Машинный вердикт принимает цепочку supersedes и проверяет её целостность; ручного удаления не нужно.
+
 Режим именованного гейта (Verify):
   python attempt-evidence.py run-gate <корень> <slug> <n> <k> --gate <имя из набора> [--layer <слой>]
     Запускает указанную команду этапа 6, сохраняет вывод и квитанцию, связанную с патчем и evidence попытки.
@@ -90,7 +97,7 @@ import profile_guard
 
 TOOL = "attempt-evidence.py"
 VERSION = 3
-CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "run-gate", "snapshot", "verify", "write")
+CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "prepare-amend", "run-gate", "snapshot", "verify", "write")
 
 
 def write_bytes_text(path: Path, text: str):
@@ -427,6 +434,11 @@ def main() -> int:
     s.add_argument('root'); s.add_argument('slug')
     p = sub.add_parser('prepare')
     p.add_argument('root'); p.add_argument('slug'); p.add_argument('n'); p.add_argument('--locator', required=True)
+    p.add_argument('--amend', action='store_true',
+                   help='Санкционированная переподготовка chunk: архивирует прежнюю квитанцию и редакции, '
+                        'связывает новую через supersedes')
+    p.add_argument('--owner', help='Владелец решения о замене квитанции (требуется с --amend)')
+    p.add_argument('--reason', help='Причина замены квитанции (требуется с --amend)')
     a = sub.add_parser('amend-readiness', help='Запиши одобренную техническую поправку readiness')
     a.add_argument('root'); a.add_argument('slug'); a.add_argument('n', type=int)
     a.add_argument('replacement', type=Path); a.add_argument('--owner', required=True); a.add_argument('--reason', required=True)
@@ -485,7 +497,7 @@ def main() -> int:
                 print(f'Изменения относительно снимка: {len(paths)} путей' + (': ' + ', '.join(paths) if paths else ''))
             receipt = chunk_preconditions.create(root, d, a.n, a.locator, current,
                                                  lambda: baseline_mode(root, a.slug, a.n, snapshot_status),
-                                                 profile=profile)
+                                                 profile=profile, amend=a.amend, owner=a.owner, reason=a.reason)
         print(json.dumps(receipt, ensure_ascii=False))
         return 0
     if a.mode == 'snapshot':

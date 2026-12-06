@@ -13,6 +13,7 @@ from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, g
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
+SUPERSEDED_DIR = 'superseded'
 
 
 def receipt_path(d, n):
@@ -50,6 +51,57 @@ def publish(path, raw, expected_sha=None):
 
 def project_blob_store(root):
     return snapshot_base.safe_path(root, f'{ARTIFACTS_DIR}/{PROJECT_BLOB_STORE}')
+
+
+def prepare_editions(d, n):
+    """Редакции, закреплённые prepare за chunk N: их переносит в архив замена квитанции."""
+    editions = [receipt_path(d, n).name, f'.chunk-{n}-plan.md', f'.chunk-{n}-intent.md',
+                f'.chunk-{n}-readiness.md', f'.chunk-{n}-tree.json', f'.chunk-{n}-initial-journal.md',
+                f'.chunk-{n}-baseline.json']
+    attempts = sorted(path.name for path in d.glob(f'chunk-{n}-attempt-*') if path.is_file())
+    return editions + attempts
+
+
+def supersede_prepare(d, n, owner, reason):
+    """Архивировать прежнюю квитанцию и её редакции программой, не вручную.
+
+    Переносит квитанцию chunk N и закреплённые ею редакции в `superseded/chunk-N-<sha>/`,
+    фиксирует причину и владельца в журнале chunk и возвращает ссылку на архив для поля
+    `supersedes` новой квитанции. Порядок доказывает цепочка архивов + запись в журнале,
+    а не удаление файлов. Вызывается после прохождения проверок новой подготовки — чтобы
+    неудачная замена не разрушила живую квитанцию."""
+    if not (owner or '').strip() or not (reason or '').strip():
+        raise ValueError('Укажи владельца решения и причину замены квитанции')
+    target = receipt_path(d, n)
+    if target.is_symlink():
+        raise ValueError('Квитанция предусловий не должна быть ссылкой')
+    if not target.is_file():
+        raise ValueError(f'Нечего заменять: квитанция chunk-{n} отсутствует — используй prepare без --amend')
+    prior = target.read_bytes()
+    sha = snapshot_base.digest(prior)
+    archive_dir = snapshot_base.safe_path(d, f'{SUPERSEDED_DIR}/chunk-{n}-{sha}')
+    if archive_dir.exists() or archive_dir.is_symlink():
+        raise ValueError('Замещённая редакция с этим хэшем уже архивирована')
+    moved = []
+    for name in prepare_editions(d, n):
+        source = snapshot_base.safe_path(d, name, follow=False)
+        if source.is_symlink():
+            raise ValueError(f'Редакция {name} не должна быть ссылкой')
+        if source.is_file():
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            source.replace(archive_dir / name)
+            moved.append(name)
+    journal = artifact(d, f'chunk-{n}-journal.md')
+    record = {'version': 1, 'chunk': int(n), 'supersedes_sha256': sha,
+              'owner': owner.strip(), 'reason': reason.strip(), 'moved': sorted(moved)}
+    line = 'Замена квитанции: ' + json.dumps(record, ensure_ascii=False, sort_keys=True)
+    raw = journal.read_bytes()
+    if line.encode('utf-8') not in raw.splitlines():
+        with tempfile.TemporaryDirectory(dir=d, prefix='.supersede-') as tmp:
+            staged = Path(tmp) / 'journal.md'
+            staged.write_bytes(raw.rstrip(b'\r\n') + ('\n\n' + line + '\n').encode('utf-8'))
+            staged.replace(journal)
+    return {'path': f'{SUPERSEDED_DIR}/chunk-{n}-{sha}/{target.name}', 'sha256': sha}
 
 
 def normalized_readiness(raw):
@@ -115,9 +167,14 @@ def amend_readiness(root, d, n, replacement, owner, reason):
         (staged / 'readiness.md').replace(current)
 
 
-def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
+def create(root, d, n, locator, current_diff, capture_baseline, profile=None, amend=False, owner=None, reason=None):
     target = receipt_path(d, n)
-    if target.exists() or list(d.glob(f'chunk-{n}-attempt-*')):
+    if amend:
+        if not (target.is_file() or target.is_symlink()):
+            raise ValueError(f'Нечего заменять: квитанция chunk-{n} отсутствует — используй prepare без --amend')
+        if not (owner or '').strip() or not (reason or '').strip():
+            raise ValueError('Укажи владельца решения и причину замены квитанции')
+    elif target.exists() or list(d.glob(f'chunk-{n}-attempt-*')):
         raise ValueError('Квитанция уже существует или попытки начаты; поздняя запись не доказывает порядок')
     plan = read(d / 'plan.md', '')
     intent, readiness = read(d / 'intent.md', ''), read(d / 'readiness.md', '')
@@ -154,8 +211,10 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     if not journal.read_bytes().strip():
         raise ValueError('Журнал chunk пуст; создай его до prepare и первой попытки')
     if int(n) == 1:
+        # Санкционированная замена квитанции допускает уже написанный код: проверка «пути
+        # плана изменены до квитанции» относится к нетронутому дереву и для --amend снимается.
         touched = {record['path'] for record in patch_files(current_diff)}
-        if touched & planned:
+        if touched & planned and not amend:
             raise ValueError('До квитанции уже изменены пути плана; порядок не доказан. Сохрани отклонение в журнале')
     else:
         previous = [path for path in d.glob(f'chunk-{int(n) - 1}-attempt-*-evidence.json')
@@ -166,8 +225,11 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
         rec = json.loads(previous[-1].read_text(encoding='utf-8'))
         previous_base = rec.get('base', {'kind': 'git', 'id': rec.get('base_sha')})
         patch = previous[-1].with_name(previous[-1].name.replace('-evidence.json', '-diff.patch'))
-        if (previous_base != base or snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')) != rec.get('diff_sha256')
-                or not patch.is_file() or snapshot_base.digest(patch.read_bytes()) != rec.get('diff_sha256')):
+        stale = previous_base != base
+        if not amend:
+            stale = stale or (snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')) != rec.get('diff_sha256')
+                              or not patch.is_file() or snapshot_base.digest(patch.read_bytes()) != rec.get('diff_sha256'))
+        if stale:
             raise ValueError('Дерево отличается от предыдущей попытки; поздняя подготовка не доказывает порядок')
     original_paths = load_tree(root, d, 1) if int(n) > 1 and (d / '.chunk-1-tree.json').is_file() else None
     path_operations = list(planned_paths(plan))
@@ -175,6 +237,10 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
     for name, operation in path_operations:
         if any(char in name for char in '*?['):
             raise ValueError(f'Укажи точный путь плана: {name}')
+        if amend:
+            # Код chunk уже написан — проверки «путь ещё не занят / уже существует»
+            # относятся к нетронутому дереву и не применимы к санкционированной правке плана.
+            continue
         path = snapshot_base.safe_path(root, name, follow=False)
         exists_as_file = path.is_file() or path.is_symlink()
         if not exists_as_file and path.is_dir() and base['kind'] == 'git':
@@ -190,6 +256,8 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
                 raise ValueError(f'Конфликт строк плана для {name}: путь отсутствует, указаны [new] и {operation}. '
                                  'Укажи [new] для создания, а последовательность правок опиши в chunk.')
             raise ValueError(f'Путь плана не существует: {name}. Для создания укажи [new].')
+    # Проверки новой подготовки пройдены — теперь безопасно архивировать прежнюю редакцию.
+    supersedes = supersede_prepare(d, n, owner, reason) if amend else None
     baseline = d / f'.chunk-{n}-baseline.json'
     if not baseline.exists():
         capture_baseline()
@@ -208,6 +276,8 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None):
               'initial_diff_sha256': snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')),
               'contour': contour(read(d / 'intent.md', '')),
               'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if supersedes is not None:
+        record['supersedes'] = supersedes
     plan_archive = d / f'.chunk-{n}-plan.md'
     if plan_archive.exists() and text_digest(plan_archive) != record['plan_sha256']:
         raise ValueError('Историческая редакция плана уже существует и отличается')
@@ -312,6 +382,14 @@ def errors(root, d, n, expected_hash=None, historical=False):
         baseline = artifact(d, f'.chunk-{n}-baseline.json')
         if text_digest(baseline) != rec.get('baseline_sha256'):
             return ['Baseline изменился после квитанции']
+        supersedes = rec.get('supersedes')
+        if supersedes is not None:
+            if (not isinstance(supersedes, dict) or not isinstance(supersedes.get('path'), str)
+                    or not re.fullmatch('[0-9a-f]{64}', str(supersedes.get('sha256')))):
+                return ['Недопустимая ссылка supersedes в квитанции']
+            archived = artifact(d, supersedes['path'])
+            if snapshot_base.digest(archived.read_bytes()) != supersedes['sha256']:
+                return ['Замещённая квитанция изменена: цепочка supersedes нарушена']
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         return [f'Квитанция предусловий не подтверждена: {error}']
     return []

@@ -10,6 +10,10 @@ verify-review-v1.schema.json): статусы `passed|failed|uncertain|manual`; 
 
   python review-validate.py <корень> <slug> <n> <k> <файл с ответом рецензента>
   (путь ответа — от корня проекта или абсолютный; относительный ищется и от cwd)
+  --supersede --reason "<зачем>" — санкционированный пересмотр ответа той же попытки без смены
+  вердикта: прежняя квитанция и подтверждённый ответ сохраняются как raw-история в `superseded/`,
+  новая несёт поле `supersedes`. Без флага повторная валидация с другими входами по-прежнему
+  отклоняется («Квитанция ревью уже существует с другими входами»).
 
 Проверки: JSON-блок разбирается; `claims` — ровно id, назначенные текущему chunk в архивированном плане (для legacy — все id задачи); статус из словаря; у
 passed/failed — хотя бы одна ссылка evidence (path + anchor); у каждой находки во всех четырёх
@@ -32,6 +36,7 @@ import review_evidence
 import snapshot_base
 
 SCHEMA_VERSION = "agent-sdlc/verify-review/v1"
+SUPERSEDED_DIR = "superseded"
 STATUSES = {"passed", "failed", "uncertain", "manual"}
 KINDS = {"findings": {"mismatch", "uncovered_behavior"}, "scope": {"scope"},
          "invariants": {"invariant"}, "regressions": {"regression"}}
@@ -205,6 +210,30 @@ def retain_rejected(d, n, k, raw):
     return name
 
 
+def supersede_review(d, n, k, receipt, previous, reason):
+    """Санкционированный пересмотр ответа ревью: прежняя квитанция и её подтверждённый ответ
+    сохраняются как raw-история в `superseded/`, новая привязывается через `supersedes` с причиной.
+    Сохранение истории — не удаление: порядок доказывает цепочка архивов, а не исчезнувший файл."""
+    if not (reason or '').strip():
+        raise ValueError('Укажи причину пересмотра ответа ревью (--reason)')
+    raw_receipt = receipt.read_bytes()
+    sha = snapshot_base.digest(raw_receipt)
+    rel = f'{SUPERSEDED_DIR}/review-{n}-attempt-{k}-{sha}'
+    archive_dir = snapshot_base.safe_path(d, rel)
+    if archive_dir.exists() or archive_dir.is_symlink():
+        raise ValueError('Замещённая квитанция ревью с этим хэшем уже архивирована')
+    archive_dir.mkdir(parents=True)
+    (archive_dir / receipt.name).write_bytes(raw_receipt)
+    prior_name = previous.get('review_path', f'chunk-{n}-attempt-{k}-review.md')
+    prior_review = snapshot_base.safe_path(d, prior_name, follow=False)
+    archived_review = None
+    if prior_review.is_file() and not prior_review.is_symlink():
+        (archive_dir / prior_review.name).write_bytes(prior_review.read_bytes())
+        archived_review = f'{rel}/{prior_review.name}'
+    return {'path': f'{rel}/{receipt.name}', 'sha256': sha,
+            'review_path': archived_review, 'reason': reason.strip()}
+
+
 def assigned_claims(d, n):
     spec = importlib.util.spec_from_file_location('flow_verdict', Path(__file__).with_name('flow-verdict.py'))
     module = importlib.util.module_from_spec(spec)
@@ -217,11 +246,21 @@ def assigned_claims(d, n):
 
 
 def main() -> int:
-    if len(sys.argv) != 6:
+    import argparse
+    ap = argparse.ArgumentParser(prog='review-validate.py', add_help=True)
+    ap.add_argument('root'); ap.add_argument('slug'); ap.add_argument('n'); ap.add_argument('k'); ap.add_argument('answer')
+    ap.add_argument('--supersede', action='store_true',
+                    help='Санкционированный пересмотр ответа ревью той же попытки: прежняя квитанция '
+                         'и ответ сохраняются как raw-история, новая привязывается через supersedes')
+    ap.add_argument('--reason', help='Причина пересмотра (требуется с --supersede)')
+    try:
+        ns = ap.parse_args()
+    except SystemExit:
         print(__doc__)
         return 2
-    root, slug, n, k = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
-    answer = Path(sys.argv[5])
+    root, slug, n, k = Path(ns.root).resolve(), ns.slug, ns.n, ns.k
+    supersede, reason = ns.supersede, ns.reason
+    answer = Path(ns.answer)
     if not answer.is_absolute() and not answer.exists() and (root / answer).exists():
         answer = root / answer
     d = root / ARTIFACTS_DIR / slug
@@ -258,6 +297,7 @@ def main() -> int:
                       'review_path': f'chunk-{n}-attempt-{k}-review.md',
                       'source_review_path': str(answer.resolve())}
             receipt = d / f'.review-validation-{n}-attempt-{k}.json'
+            rewrite = False
             if receipt.exists():
                 previous = json.loads(receipt.read_bytes())
                 expected = dict(record)
@@ -265,19 +305,29 @@ def main() -> int:
                     expected['version'] = 1
                     expected.pop('review_path')
                     expected.pop('source_review_path')
-                if previous != expected:
-                    raise ValueError('Квитанция ревью уже существует с другими входами')
-                record = previous
+                previous_core = {key: value for key, value in previous.items() if key != 'supersedes'}
+                if previous_core == expected:
+                    record = previous          # та же привязка — идемпотентный повтор
+                elif supersede:
+                    record['supersedes'] = supersede_review(d, n, k, receipt, previous, reason)
+                    rewrite = True
+                else:
+                    raise ValueError('Квитанция ревью уже существует с другими входами; '
+                                     'для санкционированного пересмотра используй --supersede')
             canonical = confirmed_answer(d, record, n, k)
-            if canonical.exists():
-                if canonical.read_bytes() != raw_answer:
-                    raise ValueError('Подтверждённый ответ уже существует с другими байтами')
+            if rewrite:
+                canonical.write_bytes(raw_answer)
+                receipt.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
             else:
-                with canonical.open('xb') as output:
-                    output.write(raw_answer)
-            if not receipt.exists():
-                with receipt.open('x', encoding='utf-8') as output:
-                    json.dump(record, output, ensure_ascii=False, indent=2)
+                if canonical.exists():
+                    if canonical.read_bytes() != raw_answer:
+                        raise ValueError('Подтверждённый ответ уже существует с другими байтами')
+                else:
+                    with canonical.open('xb') as output:
+                        output.write(raw_answer)
+                if not receipt.exists():
+                    with receipt.open('x', encoding='utf-8') as output:
+                        json.dump(record, output, ensure_ascii=False, indent=2)
     except Exception as e:  # структура вне ожиданий — ошибка в списке, не traceback
         errors, statuses = [f"структура ответа не разбирается: {type(e).__name__}: {e}"], {}
     rejected = None

@@ -1,0 +1,177 @@
+"""#195: санкционированные пути замены квитанции chunk (prepare --amend) и пересмотра
+ответа ревью (review-validate --supersede) без ручного трогания программных квитанций.
+
+Положительные и отрицательные контроли: замена сохраняет прежнюю редакцию программой,
+связывает новую через supersedes, машинный вердикт принимает цепочку и ловит её подмену;
+без флага повторная запись с другими входами по-прежнему отклоняется.
+"""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test import test_snapshot_base as snapshot_fixtures
+from test import test_review_path_and_secrets as review_fixtures
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / 'implementations/claude-code/skills/sdlc-verify/tools'
+sys.path.insert(0, str(TOOLS))
+import chunk_preconditions
+import snapshot_base
+
+
+class PrepareAmendTests(unittest.TestCase):
+    setUp = snapshot_fixtures.SnapshotTests.setUp
+    git = snapshot_fixtures.SnapshotTests.git
+    tool = snapshot_fixtures.SnapshotTests.tool
+    snapshot = snapshot_fixtures.SnapshotTests.snapshot
+    write = snapshot_fixtures.SnapshotTests.write
+
+    def prepare(self, n=1, extra=()):
+        journal = self.d / f'chunk-{n}-journal.md'
+        if not journal.exists():
+            journal.write_text('**Подтвердил:** Оператор\n## Попытки\n', encoding='utf-8')
+        locator = self.d / f'locator-{n}.md'
+        locator.write_text('Точка правки: app.py, answer.\n', encoding='utf-8')
+        return self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', n, '--locator', locator.name, *extra)
+
+    def test_amend_reprepares_plan_mid_chunk_and_preserves_prior(self):
+        """claim-1/claim-3: правка плана посреди chunk через --amend даёт новую валидную
+        квитанцию, прежняя сохранена программой, цепочка supersedes проверяется вердиктом."""
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        receipt = chunk_preconditions.receipt_path(self.d, 1)
+        prior_sha = snapshot_base.digest(receipt.read_bytes())
+
+        # Код chunk уже написан; при реализации обнаружен новый путь files_to_touch.
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        (self.root / 'extra.py').write_text('helper = True\n', encoding='utf-8')
+
+        # Обычный повтор prepare отклонён — квитанция существует (это и есть симптом #195).
+        blocked = self.prepare()
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn('Квитанция уже существует', blocked.stdout + blocked.stderr)
+
+        # Санкционированная правка плана: добавлен обнаруженный путь.
+        self.plan.write_text(self.plan.read_text(encoding='utf-8') + '| extra.py | [new] создать |\n',
+                             encoding='utf-8')
+
+        # --amend без владельца/причины отклонён.
+        no_owner = self.prepare(extra=('--amend',))
+        self.assertEqual(no_owner.returncode, 1)
+        self.assertIn('владельца', no_owner.stdout + no_owner.stderr)
+        self.assertEqual(snapshot_base.digest(receipt.read_bytes()), prior_sha)  # живая квитанция цела
+
+        result = self.prepare(extra=('--amend', '--owner', 'Оператор', '--reason', 'добавлен путь extra.py'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # Новая квитанция валидна и несёт supersedes на прежнюю.
+        self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
+        rec = json.loads(receipt.read_bytes())
+        self.assertEqual(rec['supersedes']['sha256'], prior_sha)
+        archived = chunk_preconditions.artifact(self.d, rec['supersedes']['path'])
+        self.assertEqual(snapshot_base.digest(archived.read_bytes()), prior_sha)  # прежняя сохранена байт-в-байт
+
+        # Журнал фиксирует владельца и причину — порядок доказан записью, не удалением.
+        journal = (self.d / 'chunk-1-journal.md').read_text(encoding='utf-8')
+        self.assertIn('Замена квитанции', journal)
+        self.assertIn('добавлен путь extra.py', journal)
+
+        # Попытка пишется и верифицируется на новой квитанции.
+        self.write()
+        verified = self.tool('attempt-evidence.py', 'verify', self.root, 'T-1', 1, 1)
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+        # Подмена архива замещённой квитанции ломает цепочку; восстановление — снимает ошибку.
+        before = archived.read_bytes()
+        archived.write_bytes(before + b' ')
+        self.assertTrue(chunk_preconditions.errors(self.root, self.d, 1))
+        archived.write_bytes(before)
+        self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
+
+    def test_amend_requires_existing_receipt(self):
+        """--amend без прежней квитанции — ошибка, а не обычная первая подготовка."""
+        self.snapshot()
+        result = self.prepare(extra=('--amend', '--owner', 'Оператор', '--reason', 'нет прежней'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Нечего заменять', result.stdout + result.stderr)
+        self.assertFalse(chunk_preconditions.receipt_path(self.d, 1).exists())
+
+
+class ReviewSupersedeTests(review_fixtures.ReviewPathTests):
+    def revised_answer(self, newline='\n'):
+        """Тот же вердикт (все claims passed), другая форма: добавлен маркер семантики
+        инвариантов и remediation — байты меняются, вердикт нет."""
+        from sdlc_common import diffstat
+        paths = diffstat((self.d / 'chunk-1-attempt-1-diff.patch').read_text(encoding='utf-8'))['paths']
+        evidence = [{'path': paths[0], 'anchor': '1'}, {'path': 'qa/primary.json', 'anchor': 'value'}]
+        value = {'invariants_semantics': 'confirmed-only',
+                 'claims': [{'id': f'claim-{n}', 'status': 'passed', 'evidence': evidence, 'remediation': ''}
+                            for n in (1, 2, 3)],
+                 'findings': [], 'scope': [], 'invariants': [], 'regressions': [], 'retry_instruction': ''}
+        return ('Пересмотренная форма.\n```json\n' + json.dumps(value, ensure_ascii=False, indent=2)
+                + '\n```\n').replace('\n', newline).encode('utf-8')
+
+    def test_supersede_rebinds_review_and_keeps_raw_history(self):
+        """claim-2: пересмотр формы ответа через --supersede заменяет привязку без ручного
+        удаления; прежний ответ и квитанция сохранены; без флага — прежний отказ."""
+        source = self.root / 'review.md'
+        first = self.answer()
+        source.write_bytes(first)
+        self.assertEqual(self.validate(source).returncode, 0)
+        prior_receipt = self.receipt.read_bytes()
+        prior_sha = snapshot_base.digest(prior_receipt)
+        prior_canonical = self.canonical.read_bytes()
+
+        # Форма изменена, вердикт тот же.
+        revised = self.revised_answer()
+        source.write_bytes(revised)
+
+        # Без флага повторная валидация с другими входами по-прежнему отклоняется.
+        blocked = self.validate(source)
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn('Квитанция ревью уже существует', blocked.stdout + blocked.stderr)
+        self.assertEqual(self.receipt.read_bytes(), prior_receipt)       # квитанция не тронута
+        self.assertEqual(self.canonical.read_bytes(), prior_canonical)   # ответ не тронут
+
+        # Санкционированный пересмотр.
+        from subprocess import run as _run
+        superseded = _run([sys.executable, str(TOOLS / 'review-validate.py'), str(self.root), self.slug,
+                           '1', '1', str(source), '--supersede', '--reason', 'форма статусов под [manual]'],
+                          capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(superseded.returncode, 0, superseded.stdout + superseded.stderr)
+
+        rec = json.loads(self.receipt.read_bytes())
+        self.assertEqual(rec['review_sha256'], snapshot_base.digest(revised))   # привязка к новому ответу
+        self.assertEqual(rec['supersedes']['sha256'], prior_sha)
+        self.assertEqual(self.canonical.read_bytes(), revised)
+
+        # Прежняя квитанция и ответ сохранены как raw-история, байт-в-байт.
+        archived_receipt = chunk_preconditions.artifact(self.d, rec['supersedes']['path'])
+        self.assertEqual(archived_receipt.read_bytes(), prior_receipt)
+        archived_review = chunk_preconditions.artifact(self.d, rec['supersedes']['review_path'])
+        self.assertEqual(archived_review.read_bytes(), prior_canonical)
+
+        # Машинный вердикт принимает цепочку: handoff зелёный.
+        self.assertEqual(self.handoff().returncode, 0, self.handoff().stdout)
+
+        # Повтор того же пересмотра идемпотентен (та же привязка) — без флага проходит.
+        self.assertEqual(self.validate(source).returncode, 0)
+
+    def test_supersede_requires_reason(self):
+        source = self.root / 'review.md'
+        source.write_bytes(self.answer())
+        self.assertEqual(self.validate(source).returncode, 0)
+        source.write_bytes(self.revised_answer())
+        from subprocess import run as _run
+        result = _run([sys.executable, str(TOOLS / 'review-validate.py'), str(self.root), self.slug,
+                       '1', '1', str(source), '--supersede'],
+                      capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('причину', result.stdout + result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

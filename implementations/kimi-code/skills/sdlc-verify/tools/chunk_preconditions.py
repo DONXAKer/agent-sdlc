@@ -8,7 +8,7 @@ from pathlib import Path
 
 import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
-from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, patch_files, plan_approved, preparation_checks, read, size_explained
+from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, holes_in, patch_files, plan_approved, preparation_checks, read, size_explained
 from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
 
 PREPARE_VERSION = 2
@@ -180,6 +180,15 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     intent, readiness = read(d / 'intent.md', ''), read(d / 'readiness.md', '')
     problems = [f'{name}: {detail}' for ok, name, detail in
                 preparation_checks(intent, plan, readiness, contour(intent) == 'мелкий') if not ok]
+    # Fail-fast #201: prepare закрепляет редакцию хэшем. Незаполненный ‹…› в закрепляемом
+    # артефакте иначе всплывёт гейтом «нет ‹…›» лишь на handoff, когда архив уже неизменяем.
+    # Заполни секцию до квитанции — тот же детектор дыр, что и у flow-verdict этапа 6.
+    for document, body in (('intent.md', intent), ('plan.md', plan), ('readiness.md', readiness)):
+        holes = holes_in(body)
+        if holes:
+            problems.append(f'{document}: незаполненный плейсхолдер ‹…› до квитанции '
+                            f'(prepare закрепит редакцию хэшем); заполни секцию, '
+                            f'первая дыра: {holes[0].strip()[:60]}')
     catalog = defect_class_catalog(read(root / ARTIFACTS_DIR / 'gates.md', ''))
     problems.extend(profile_gate_errors(intent, read(root / ARTIFACTS_DIR / 'gates.md', '')))
     problems.extend(f'Классы дефектов проекта: {error}' for error in catalog['errors'])

@@ -45,6 +45,7 @@ def load_constants() -> dict:
 
 CONSTANTS = load_constants()
 PLACEHOLDER = (CONSTANTS.get("placeholder") or "‹…›")[0]
+HOLE_RE = re.compile(r"‹[^›\n]*›")
 ARTIFACTS_DIR = CONSTANTS.get("artifacts_dir", ".sdlc")
 NA = CONSTANTS.get("not_applicable", "н/п")
 CLAIM_RE = re.compile(r"\b" + (CONSTANTS.get("claim_id_pattern") or r"claim-[0-9]+") + r"\b")
@@ -61,6 +62,41 @@ READINESS_VERDICTS = CONSTANTS.get("readiness_verdicts") or {}
 READY_WORD = READINESS_VERDICTS.get("ready", "готова")
 READY_SEPARATORS = "".join(re.escape(s) for s in
                            READINESS_VERDICTS.get("note_separators", ["—", "–", "-"]))
+
+
+def strip_literal_spans(line: str) -> str:
+    """Убрать код в бэктиках и цитаты в «ёлочках», где ‹…› — упоминание символа.
+
+    Осознанное ограничение: настоящая дыра ВНУТРИ «ёлочек» («…‹причина›…») механически
+    неотличима от легитимной цитаты формы («Использовать ‹символ›» в подсказках шаблонов) —
+    проверено на живых артефактах. Скрипт выбирает отсутствие ложных провалов; дыры внутри
+    цитат остаются ручной части гейта «Заполненность артефактов» (верификатор + рецензент).
+    """
+    line = re.sub(r"`[^`]*`", "", line)
+    line = re.sub(r"«[^»]*»", "", line)
+    return line
+
+
+def holes_in(text: str):
+    """Строки с настоящими ‹…›: вне кода, вне цитат-упоминаний, вне fenced-блоков.
+
+    Осознанные слепые зоны механики: ‹…› внутри «ёлочек» и внутри fenced-блоков ```…```.
+    Дыры там остаются ручной части гейта (норма в SDLC.md): верификатор этапа 6 пробегает
+    все артефакты витка, рецензент — свои четыре входных.
+
+    Дыра засчитывается только парой ‹…›: голый ‹ без закрывающего › — упоминание самого
+    символа в прозе («„grep -c '‹'" находит незаполненные места»), а не незаполненное
+    место. Ячейка с одиночным символом без обратных кавычек не должна давать ложный провал."""
+    holes, fenced = [], False
+    for ln in text.splitlines():
+        if ln.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if HOLE_RE.search(strip_literal_spans(ln)):
+            holes.append(ln)
+    return holes
 
 
 def claims_in(text) -> set:

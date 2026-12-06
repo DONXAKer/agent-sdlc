@@ -33,6 +33,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
     chunk_assignments, deferred_claim_chunks, describes_multiple_chunks, plan_cards,
     enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
+    strip_literal_spans, holes_in,
 )
 import snapshot_base
 import chunk_preconditions
@@ -71,43 +72,7 @@ def read(p: Path):
 
 
 # ------------------------------------------------------------------ разбор артефактов (единый)
-
-def strip_literal_spans(line: str) -> str:
-    """Убрать код в бэктиках и цитаты в «ёлочках», где ‹…› — упоминание символа.
-
-    Осознанное ограничение: настоящая дыра ВНУТРИ «ёлочек» («…‹причина›…») механически
-    неотличима от легитимной цитаты формы («Использовать ‹символ›» в подсказках шаблонов) —
-    проверено на живых артефактах. Скрипт выбирает отсутствие ложных провалов; дыры внутри
-    цитат остаются ручной части гейта «Заполненность артефактов» (верификатор + рецензент).
-    """
-    line = re.sub(r"`[^`]*`", "", line)
-    line = re.sub(r"«[^»]*»", "", line)
-    return line
-
-
-HOLE_RE = re.compile(r"‹[^›\n]*›")
-
-
-def holes_in(text: str):
-    """Строки с настоящими ‹…›: вне кода, вне цитат-упоминаний, вне fenced-блоков.
-
-    Осознанные слепые зоны механики: ‹…› внутри «ёлочек» и внутри fenced-блоков ```…```.
-    Дыры там остаются ручной части гейта (норма в SDLC.md): верификатор этапа 6 пробегает
-    все артефакты витка, рецензент — свои четыре входных.
-
-    Дыра засчитывается только парой ‹…›: голый ‹ без закрывающего › — упоминание самого
-    символа в прозе («„grep -c '‹'" находит незаполненные места»), а не незаполненное
-    место. Ячейка с одиночным символом без обратных кавычек не должна давать ложный провал."""
-    holes, fenced = [], False
-    for ln in text.splitlines():
-        if ln.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        if HOLE_RE.search(strip_literal_spans(ln)):
-            holes.append(ln)
-    return holes
+# strip_literal_spans / holes_in — в sdlc_common: один детектор ‹…› для prepare и flow-verdict.
 
 
 def attempt_nums(journal: str):

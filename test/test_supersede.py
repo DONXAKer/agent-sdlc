@@ -99,6 +99,31 @@ class PrepareAmendTests(unittest.TestCase):
         self.assertIn('Нечего заменять', result.stdout + result.stderr)
         self.assertFalse(chunk_preconditions.receipt_path(self.d, 1).exists())
 
+    def test_prepare_rejects_placeholder_before_pinning_edition(self):
+        """#201: незаполненный ‹…› в закрепляемом артефакте отклоняется fail-fast на prepare.
+
+        Иначе плейсхолдер уходит в хэш-закреплённый архив и всплывает гейтом «нет ‹…›» лишь
+        на handoff, когда ни архив (хэш), ни текущий intent (квитанция) уже не поправить."""
+        self.snapshot()
+        intent = self.d / 'intent.md'
+        base = intent.read_text(encoding='utf-8')
+        intent.write_text(base + '\n## Что придётся тронуть\n\n- ‹заполняется разведкой›\n', encoding='utf-8')
+        blocked = self.prepare()
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn('intent.md: незаполненный плейсхолдер', blocked.stdout + blocked.stderr)
+        self.assertFalse(chunk_preconditions.receipt_path(self.d, 1).exists())
+        # ‹…› внутри бэктиков — упоминание символа формы, не дыра: prepare не ложно-срабатывает
+        # (тот же детектор holes_in, что и гейт «нет ‹…›» этапа 6 — единый источник).
+        intent.write_text(base + '\n## Что придётся тронуть\n\n- `‹символ›` — пример формы\n- app.py — правка\n',
+                          encoding='utf-8')
+        allowed = self.prepare()
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
+        # Восстановление доисторического витка, где ‹…› уже закреплён в архиве, идёт штатным
+        # prepare --amend: он дозаполняет редакцию и уводит прежнюю в superseded/ (её гейт «нет
+        # ‹…›» не сканирует). Механизм замены квитанции покрыт
+        # test_amend_reprepares_plan_mid_chunk_and_preserves_prior.
+
 
 class ReviewSupersedeTests(review_fixtures.ReviewPathTests):
     def revised_answer(self, newline='\n'):

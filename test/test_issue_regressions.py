@@ -693,5 +693,22 @@ class SparseSnapshotRegressions(unittest.TestCase):
         self.assertIn('old mode 100644\nnew mode 100755', actual)
 
 
+class PlanSymbolTypePlacementTests(unittest.TestCase):
+    """#209: новый тип верхнего уровня — отдельный файл; член существующего типа — camelCase."""
+
+    MARKER = ('Новый тип верхнего уровня объявляй отдельным файлом по имени типа; '
+              'добавление в существующий тип — член этого типа (camelCase-метод или поле), '
+              'а не второе имя типа в том же файле.')
+
+    def test_rule_present_in_canon_reference_copies_and_plan_skill(self):
+        canon = [ROOT / 'SDLC.md',
+                 *(ROOT / 'implementations').glob('*/skills/*/references/SDLC.md')]
+        for path in canon:
+            with self.subTest(path=path):
+                self.assertIn(self.MARKER, path.read_text(encoding='utf-8'))
+        skill = ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md'
+        self.assertIn(self.MARKER, skill.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

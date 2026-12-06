@@ -210,6 +210,50 @@ class ContextEvidenceTests(unittest.TestCase):
         latest.write_bytes(b'changed')
         self.assertIn(blank, report())
 
+    def test_scaffold_report_prefers_latest_receipt_after_forced_rewrite(self):
+        """#196: fail старше, pass новее (после write --force) — отчёт берёт последнюю квитанцию.
+
+        Статус строки, код возврата и путь берутся из квитанции с максимальным временем
+        прогона (имя run-* несёт time_ns), а не из первой (исторической, failed). Прежняя
+        квитанция остаётся в каталоге, но не определяет статус строки. Полевое воспроизведение
+        наблюдалось на устаревшей vendored-копии инструментов (дрейф версий, см. #194).
+        """
+        name = 'Сверка тестов с claims'
+        command = f'"{Path(sys.executable).as_posix()}" gate.py'
+        (self.root / 'gate.py').write_text(
+            "import json\nfrom pathlib import Path\n"
+            "ok = 'fixed' in Path('app.py').read_text(encoding='utf-8')\n"
+            "print(json.dumps(dict(gate='Сверка тестов с claims', status='pass' if ok else 'fail',"
+            " evidence=[], detail='OK' if ok else 'тест без claim-id', missing_tool=None)))\n"
+            "raise SystemExit(0 if ok else 1)\n", encoding='utf-8')
+        (self.d.parent / 'gates.md').write_text(
+            '| Гейт | Вкл | Где отчитывается | Чем реализован |\n|---|---|---|---|\n'
+            f'| {name} | да | этап 6 | `{command}` |\n', encoding='utf-8')
+        self.snapshot()
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write(extra=('--tests-cmd', 'git --version'))
+        first = self.tool('attempt-evidence.py', 'run-gate', self.root, 'T-1', 1, 1, '--gate', name)
+        self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
+        self.assertTrue(gate_evidence.errors(self.root, self.d, 1, 1, name))
+        # Исправляем причину и переписываем попытку — патч меняется (write --force).
+        (self.root / 'app.py').write_bytes(b'answer = 2  # fixed\r\n')
+        forced = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 1, 1,
+                           '--force', '--tests-cmd', 'git --version')
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        second = self.tool('attempt-evidence.py', 'run-gate', self.root, 'T-1', 1, 1, '--gate', name)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        runs = sorted((self.d / '.chunk-1-gate-runs/attempt-1').glob('*/run-*'))
+        self.assertEqual(len(runs), 2)  # первая (fail) квитанция сохранена рядом
+        # Авторитетная квитанция — последняя (pass); её же читает flow-verdict.
+        self.assertEqual(gate_evidence.errors(self.root, self.d, 1, 1, name), [])
+        result = self.tool('scaffold.py', self.root, 'verification-report', 'T-1',
+                           '--chunk', 1, '--attempt', 1, '--force')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = (self.d / 'verification-report-1-attempt-1.md').read_text(encoding='utf-8')
+        self.assertIn(f'| {name} | ✅ | `{command}` · код 0 ·', report)
+        self.assertNotIn(f'| {name} | ❌', report)
+        self.assertIn(runs[-1].name, report)  # путь указывает на последнюю квитанцию
+
     def test_preflight_run_gate_receipt_uses_current_chunk_patch(self):
         self.snapshot()
         command = f'"{Path(sys.executable).as_posix()}" check_patch.py'

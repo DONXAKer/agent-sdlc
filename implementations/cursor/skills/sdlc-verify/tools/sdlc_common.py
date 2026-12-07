@@ -60,6 +60,7 @@ CHUNK_FILES = int((CONSTANTS.get("chunk_size_guideline") or {}).get("files", 8))
 OVERWRITE_PERCENT = int(CONSTANTS.get("overwrite_threshold_percent", 50))
 READINESS_VERDICTS = CONSTANTS.get("readiness_verdicts") or {}
 READY_WORD = READINESS_VERDICTS.get("ready", "готова")
+NOT_READY_WORD = READINESS_VERDICTS.get("not_ready", "не готова")
 READY_SEPARATORS = "".join(re.escape(s) for s in
                            READINESS_VERDICTS.get("note_separators", ["—", "–", "-"]))
 
@@ -240,20 +241,32 @@ def tests_match_patch(evidence):
             and evidence.get('pre_test_diff_sha256', evidence.get('diff_sha256')) == evidence.get('diff_sha256'))
 
 
+def readiness_entries(readiness, n):
+    return [value.strip() for value in re.findall(
+        rf'^ {{0,3}}(?:[-*+][ \t]+)?[*_`]*вердикт[ \t]+прогона[ \t]+{n}[*_`]*[ \t]*:[ \t]*[*_`]*[ \t]*(.*)$',
+        readiness or '', re.I | re.M)]
+
+
 def readiness_verdict(readiness, n):
-    values = re.findall(rf'\*\*Вердикт прогона {n}:\*\*[^\S\n]*([^\n]+)', readiness or '')
-    return values[-1].strip() if values else ''
+    values = readiness_entries(readiness, n)
+    return values[-1] if values else ''
+
+
+def readiness_value(raw):
+    """Верни словарное значение вердикта с допустимым оформлением и пояснением."""
+    value = dictionary_value(raw)
+    if not value or PLACEHOLDER in raw or re.search(rf'{READY_WORD}\s*/\s*не\s+{READY_WORD}', value):
+        return None
+    note = rf'\s+[{READY_SEPARATORS}]\s+\S.*'
+    if re.fullmatch(rf'{re.escape(NOT_READY_WORD)}(?:{note})?', value):
+        return NOT_READY_WORD
+    if re.fullmatch(rf'(?:✅\s*)?{re.escape(READY_WORD)}(?:[.!]|{note})?', value):
+        return READY_WORD
+    return None
 
 
 def readiness_ok(readiness, n):
-    """Вердикт только из словаря readiness_verdicts: ровно «готова» (допустимы ✅, «.»/«!»,
-    пояснение через тире) либо «не готова». Свободная проза («готова для разведки…»)
-    готовность не даёт — тот же контракт, что проверяет Runner readinessVerdict."""
-    raw = readiness_verdict(readiness, n)
-    value = re.sub(r'\s+', ' ', re.sub(r'[*_`]', '', raw.lower().replace('ё', 'е'))).strip()
-    if not value or PLACEHOLDER in raw or re.search(rf'{READY_WORD}\s*/\s*не\s+{READY_WORD}', value):
-        return False
-    return bool(re.match(rf'^(?:✅\s*)?{READY_WORD}(?:[.!]|\s+[{READY_SEPARATORS}]\s+\S.*)?$', value))
+    return readiness_value(readiness_verdict(readiness, n)) == READY_WORD
 
 
 def dictionary_value(value):
@@ -399,13 +412,17 @@ def preparation_checks(intent, plan, readiness, small=False):
         checks.append((len(rows) >= 3 and sum('[edge]' in row for row in rows) >= 2,
                        'полный контур: ≥3 пунктов, ≥2 [edge]', 'недостаточно строк или граничных случаев'))
     for n in (1, 2):
-        verdict = readiness_verdict(readiness, n)
-        ready = readiness_ok(readiness, n)
-        if n == 1 and verdict and PLACEHOLDER not in verdict and not ready:
+        entries = readiness_entries(readiness, n)
+        if len(entries) > 1:
+            checks.append((False, f'readiness: прогон {n} — неоднозначный вердикт', 'оставь одну строку вердикта для номера прогона'))
+            continue
+        verdict = entries[0] if entries else ''
+        value = readiness_value(verdict)
+        if n == 1 and value == NOT_READY_WORD:
             checks.append((True, 'readiness: прогон 1 — историческая диагностика',
                            f'вердикт: {verdict or "отсутствует"}; допуск определяет прогон 2'))
             continue
-        checks.append((ready, f'readiness: прогон {n} — «готова»',
+        checks.append((value == READY_WORD, f'readiness: прогон {n} — «готова»',
                        f'вердикт: {verdict or "отсутствует"}; '
                        f'ожидается: {READY_WORD} или {READY_WORD} — пояснение'))
     return checks

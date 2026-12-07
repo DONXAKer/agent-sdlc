@@ -84,9 +84,18 @@ class ArtifactDictionaryTests(unittest.TestCase):
             self.assertTrue(readiness_ok(f'**Вердикт прогона 1:** {value}', 1), value)
         for value in CONSTANTS['readiness_verdicts']['rejected_prose_examples'] + ['не готова', 'готова / не готова']:
             self.assertFalse(readiness_ok(f'**Вердикт прогона 1:** {value}', 1), value)
-        detail = preparation_checks('', '', '**Вердикт прогона 1:** почти готова')[-2][2]
+        checks = preparation_checks('', '', '**Вердикт прогона 1:** почти готова\n**Вердикт прогона 2:** готова')
+        valid, _, detail = checks[-2]
+        self.assertFalse(valid)
+        self.assertTrue(checks[-1][0])
         self.assertIn('почти готова', detail)
         self.assertIn('ожидается: готова', detail)
+        for first in ('❌ не готова', 'не готова.', 'готова\n**Вердикт прогона 1:** не готова',
+                      'не готова\n**Вердикт прогона 1:** не готова', 'готова\n**Вердикт прогона 1:** готова'):
+            with self.subTest(first=first):
+                checks = preparation_checks('', '', f'**Вердикт прогона 1:** {first}\n**Вердикт прогона 2:** готова')
+                self.assertFalse(checks[-2][0])
+                self.assertTrue(checks[-1][0])
 
     def test_defect_dictionary_rejects_unknown_and_accepts_declared_alias(self):
         catalog = defect_class_catalog()

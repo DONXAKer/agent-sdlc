@@ -1,6 +1,7 @@
 """Контекст команды не должен зависеть от окружения родительского процесса."""
 
 import json
+import shutil
 import unittest
 from unittest.mock import patch
 import test_snapshot_base as fixtures
@@ -17,6 +18,54 @@ class GateContextTests(unittest.TestCase):
     def contract(self, inputs, command='git --version'):
         (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
             'version': 1, 'commands': [{'command': command, 'inputs': inputs}]}), encoding='utf-8')
+
+    def test_linked_worktree_uses_both_gate_files_from_the_approved_source(self):
+        old = 'outdated-tool --patch "$PATCH"'
+        current = 'git --version "$PATCH"'
+        config = self.root / '.sdlc'
+        header = '| Гейт | Вкл | Где отчитывается | Чем реализован |\n|---|---|---|---|\n'
+        rows = [f'| {name} | да | этап 6 | `{old}` |' for name in common.MANDATORY_GATES]
+        (config / 'gates.md').write_text(header + '\n'.join(rows), encoding='utf-8')
+        self.contract({'PATCH': 'chunk_patch'}, old)
+        self.git('add', '-f', '.sdlc/gates.md', '.sdlc/gate-context.json')
+        self.git('commit', '-qm', 'Исходный набор гейтов')
+        tree = self.root / 'linked'
+        self.git('worktree', 'add', '--detach', str(tree), 'HEAD')
+        target = tree / '.sdlc'
+        (config / 'gates.md').write_text(header + '\n'.join(rows).replace(old, current), encoding='utf-8')
+        self.contract({'PATCH': 'chunk_patch'}, current)
+
+        def preflight():
+            return self.tool('gates-preflight.py', tree, '--gate-source', self.root, '--json')
+
+        drift = preflight()
+        self.assertEqual(drift.returncode, 1)
+        self.assertEqual([row['status'] for row in json.loads(drift.stdout)['rows']], ['drift', 'drift'])
+        shutil.copyfile(config / 'gates.md', target / 'gates.md')
+        partial = preflight()
+        self.assertEqual(partial.returncode, 1)
+        self.assertIn('gate-context.json', json.loads(partial.stdout)['rows'][0]['detail'])
+        self.assertEqual(json.loads((target / 'gate-context.json').read_text('utf-8'))['commands'][0]['command'], old)
+        shutil.copyfile(config / 'gate-context.json', target / 'gate-context.json')
+        complete = preflight()
+        self.assertEqual(complete.returncode, 0, complete.stdout + complete.stderr)
+        self.assertTrue(all(row['status'] == 'ok' for row in json.loads(complete.stdout)['rows']))
+
+    def test_worktree_without_optional_context_rejects_a_stale_local_copy(self):
+        target = self.root / 'linked'
+        config = target / '.sdlc'
+        config.mkdir(parents=True)
+        shutil.copyfile(self.root / '.sdlc/gates.md', config / 'gates.md')
+        command = ('gates-preflight.py', target, '--gate-source', self.root, '--json')
+        regular = self.tool('gates-preflight.py', target, '--json')
+        matched = self.tool(*command)
+        self.assertEqual((matched.returncode, matched.stdout), (regular.returncode, regular.stdout))
+        stale = config / 'gate-context.json'
+        stale.write_text('{"version":1,"commands":[]}', encoding='utf-8')
+        result = self.tool(*command)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('gate-context.json', json.loads(result.stdout)['rows'][0]['detail'])
+        self.assertTrue(stale.is_file())
 
     def test_context_comes_from_explicit_values(self):
         self.contract({'TASK': 'slug', 'PATCH': 'patch', 'LAYER': 'layer'})

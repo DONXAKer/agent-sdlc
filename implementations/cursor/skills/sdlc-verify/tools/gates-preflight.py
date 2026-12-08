@@ -15,8 +15,8 @@ SDLC.md → «Набор гейтов проекта»: «Runner-реализа�
   - объявленные в секции «Предпосылки среды» предпосылки гейта — по факту ОС и окружения
     (демон контейнеров, версия JDK, git-bash, ASCII-путь), без запуска команды гейта;
   - паритет копий инструментов: каталоги инструментов, которые реально вызовут команды
-    гейтов (например, vendored-копия в репозитории проекта), сверяются по версии с личной
-    поставкой `~/.agents/skills/sdlc-verify/tools/`. Расхождение версий — ошибка конфигурации
+    гейтов (например, vendored-копия в репозитории проекта), сверяются по версии и содержимому
+    flow-verdict.py с личной поставкой `~/.agents/skills/sdlc-verify/tools/`. Расхождение версий — ошибка конфигурации
     ДО попытки; если поведенческий паритет уже проверяет гейт проекта (регрессия методологии
     с F8), расхождение — предупреждение с диагнозом и рекомендацией синхронизации.
 Ничего не запускает.
@@ -59,14 +59,15 @@ def tool_version(directory: Path):
 def copy_parity_rows(directories, personal_dir=None, arbitrated=False):
     """Сверь версии копий инструментов, которые вызовут команды гейтов, с личной поставкой.
 
-    Сравнивается версия инструментов (константа VERSION), а не байты: поставки одной версии
-    могут отличаться дополнительными файлами. Расхождение версий — ошибка конфигурации ДО
+    Сравнивай версию инструментов и исходник flow-verdict.py без учёта окончаний строк.
+    Расхождение исходников выводи как предупреждение. Расхождение версий — ошибка конфигурации ДО
     попытки, если поведенческий паритет копий не проверяет ни один гейт проекта
     (регрессия методологии с F8-паритетом); при таком арбитре расхождение — предупреждение
     с диагнозом: vendored-копия старой линии может нести бэкпорты совместимости, и
     окончательный вердикт о паритете даёт поведенческая регрессия, а не номер версии.
     """
     personal = Path(personal_dir) if personal_dir else PERSONAL_TOOLS
+    personal_flow = personal / "flow-verdict.py"
     rows = []
     if not personal.is_dir():
         return rows
@@ -74,7 +75,8 @@ def copy_parity_rows(directories, personal_dir=None, arbitrated=False):
     if personal_version is None:
         return rows
     for directory in sorted({Path(d).resolve() for d in directories}):
-        if directory == personal.resolve() or not (directory / "flow-verdict.py").is_file():
+        flow = directory / "flow-verdict.py"
+        if directory == personal.resolve() or not flow.is_file():
             continue
         version = tool_version(directory)
         if version is None:
@@ -92,6 +94,12 @@ def copy_parity_rows(directories, personal_dir=None, arbitrated=False):
                                     "упадёт на verify независимо от diff витка"
                                     + ("; поведенческий паритет подтверждает регрессия "
                                        "методологии в гейте «Тесты»" if arbitrated else ""))})
+        elif personal_flow.is_file() and read(flow, "") != read(personal_flow, ""):
+            rows.append({"gate": "Паритет копий инструментов", "command": None,
+                         "token": str(directory), "status": "drift-warn",
+                         "detail": (f"flow-verdict.py в {directory} и {personal} различается при версии "
+                                    f"{version}. Обнови обе копии штатными установщиками "
+                                    "из одной ревизии и проверь поведенческий паритет.")})
         else:
             rows.append({"gate": "Паритет копий инструментов", "command": None,
                          "token": str(directory), "status": "ok",
@@ -194,8 +202,36 @@ def script_of(parts: list):
     return None
 
 
-def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=None, available_skills=None):
+def gate_source_rows(root: Path, source: Path):
+    """Сверь конфигурацию worktree с явно выбранным основным деревом без записи файлов."""
+    rows = []
+    for name in ('gates.md', 'gate-context.json'):
+        relative = Path(ARTIFACTS_DIR) / name
+        reference, target = source / relative, root / relative
+        try:
+            if name == 'gate-context.json' and not reference.exists() and not target.exists():
+                continue
+            if not reference.is_file():
+                detail = f'В основном дереве отсутствует {reference}. Проверь источник и состав конфигурации.'
+            elif not target.is_file():
+                detail = f'В worktree отсутствует {target}. Перенеси конфигурацию из {source}.'
+            elif reference.read_bytes().replace(b'\r\n', b'\n') != target.read_bytes().replace(b'\r\n', b'\n'):
+                detail = f'{target} отличается от {reference}. Сверь оба файла конфигурации.'
+            else:
+                continue
+        except OSError as error:
+            detail = f'Не удалось прочитать конфигурацию {relative}: {error}'
+        rows.append({'gate': 'Конфигурация worktree', 'command': None, 'status': 'drift', 'detail': detail})
+    return rows
+
+
+def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=None, available_skills=None,
+              gate_source=None):
     available_skills = set(available_skills or ())
+    if gate_source is not None:
+        drift = gate_source_rows(root, gate_source)
+        if drift:
+            return drift
     gates = root / ARTIFACTS_DIR / "gates.md"
     if not gates.exists():
         return None
@@ -286,6 +322,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="gates-preflight.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root"); ap.add_argument("--stage", default="этап 6"); ap.add_argument("--json", action="store_true")
+    ap.add_argument('--gate-source', type=Path, metavar='КОРЕНЬ',
+                    help='Сверь gates.md и gate-context.json с утверждённой конфигурацией основного дерева')
     ap.add_argument("--builtin-review", action="store_true",
                     help="Вызывающая среда зарегистрировала доступного независимого агента ревью")
     ap.add_argument('--available-skill', action='append', default=[], metavar='ID',
@@ -296,7 +334,7 @@ def main() -> int:
     except SystemExit:
         return 2
     root = Path(a.root).resolve()
-    rows = preflight(root, a.stage, a.builtin_review, a.slug, a.available_skill)
+    rows = preflight(root, a.stage, a.builtin_review, a.slug, a.available_skill, a.gate_source)
     if rows is None:
         print(f"нет {root / ARTIFACTS_DIR / 'gates.md'} — набор не собран, виток не стартует")
         return 2

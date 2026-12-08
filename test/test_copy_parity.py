@@ -41,6 +41,28 @@ class CopyParity(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([row['status'] for row in rows], ['ok'])
 
+    def test_same_version_flow_verdict_drift_warns_before_verify(self):
+        make_tools(self.vendored, 3)
+        flow = self.vendored / 'flow-verdict.py'
+        flow.write_text('# другой инструмент\n', encoding='utf-8')
+        root = self.base / 'project'
+        (root / '.sdlc').mkdir(parents=True)
+        (root / '.sdlc/gates.md').write_text(
+            '| Гейт | Вкл | Где отчитывается | Чем реализован |\n'
+            '|---|---|---|---|\n'
+            f'| Тесты | да | этап 6 | `python "{flow.as_posix()}"` |\n', encoding='utf-8')
+        with patch.object(preflight, 'PERSONAL_TOOLS', self.personal):
+            rows = preflight.preflight(root)
+        parity = [row for row in rows if row['gate'] == 'Паритет копий инструментов']
+        self.assertEqual([row['status'] for row in parity], ['drift-warn'])
+        self.assertIn('flow-verdict.py', parity[0]['detail'])
+
+    def test_line_endings_do_not_warn(self):
+        make_tools(self.vendored, 3)
+        flow = self.vendored / 'flow-verdict.py'
+        flow.write_bytes((self.personal / 'flow-verdict.py').read_bytes().replace(b'\r\n', b'\n'))
+        self.assertEqual([row['status'] for row in self.rows()], ['ok'])
+
     def test_stale_version_is_drift(self):
         make_tools(self.vendored, 2)
         rows = self.rows()

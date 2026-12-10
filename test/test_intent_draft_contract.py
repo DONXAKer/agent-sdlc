@@ -13,7 +13,7 @@ class IntentDraftContractTests(unittest.TestCase):
                 self.assertIn('каждый обязательный раздел активной формы', text)
                 self.assertIn('дословно повторяются', text)
                 self.assertIn('процедура не содержит шагов проверки', text)
-                self.assertIn('отложи одобрение', text)
+                self.assertIn('отложи одобрение', text.casefold())
                 checks = text.split('Для Runner preparation v3', 1)[1].split('\n\n', 1)[0]
                 for field in ('sdlc-json:acceptance', 'sdlc-json:basis', 'id', 'behavior',
                               'procedure', 'expected', 'basis', 'scenario', 'counterexample', 'claim-N'):

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-sdlc.dev/schemas/stop-report-v1.schema.json",
+  "title": "Отчёт об остановке витка: текстовая причина с этапом, ресурсом и числом попыток",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "slug", "stage", "operation", "kind", "attempts", "resource", "symptom", "reason"],
+  "properties": {
+    "schema_version": {"const": "agent-sdlc/stop-report/v1"},
+    "slug": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "stage": {
+      "enum": ["intent", "explore", "ask", "plan", "chunk", "verify", "handoff"],
+      "description": "Этап, на котором произошла остановка."
+    },
+    "operation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Операция жизненного цикла из матрицы ответственности."
+    },
+    "kind": {
+      "enum": ["andon", "blocked_env", "escalation", "budget_exhausted"],
+      "description": "Вид остановки. Не является причиной: причина записывается текстом в reason."
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Число выполненных попыток операции до остановки; 0 — попытки не выполнялись."
+    },
+    "resource": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Модель или иной внешний ресурс вызова. При недоступности сведений — «свидетельство не получено»."
+    },
+    "symptom": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Наблюдаемый симптом. При отсутствии наблюдений — «свидетельство не получено», не строка статуса."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Причина остановки текстом: этап и операция, ресурс, число попыток, симптом. Строка статуса (failed, cancelled и подобные) запрещена."
+    },
+    "details": {
+      "description": "Подробности: массив блокировок, список прерываний, диагностика, выводы инструментов. Тип reason от этого поля не меняется."
+    },
+    "occurred_at": {"type": "string", "format": "date-time"}
+  }
+}

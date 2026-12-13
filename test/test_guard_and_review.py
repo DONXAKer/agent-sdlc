@@ -210,6 +210,61 @@ class ReviewValidateTests(unittest.TestCase):
         rc, res = self.run_validate("## 1. Пункты приёмки\n| claim-1 | ✅ | … |\n")
         self.assertEqual((rc, res["valid"]), (1, False))
 
+    def test_completeness_vocabulary_is_validated(self):
+        r = self.good()
+        r["completeness"] = {"coverage": "total"}
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("coverage" in e and "вне словаря" in e for e in res["errors"]), res["errors"])
+
+        r["completeness"] = {"coverage": "partial"}
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("список пропусков с причинами" in e for e in res["errors"]), res["errors"])
+
+        r["completeness"] = {"coverage": "crashed", "last_checked": "src/app.py"}
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("аварийный отчёт требует error" in e for e in res["errors"]), res["errors"])
+
+        r["completeness"] = {"coverage": "partial",
+                             "skipped": [{"area": "SEC-4 зависимости", "reason": "lock-файл не предоставлен"}]}
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual((rc, res["valid"]), (0, True), res)
+
+    def test_full_coverage_with_skipped_is_rejected(self):
+        r = self.good()
+        r["completeness"] = {"coverage": "full",
+                             "skipped": [{"area": "SEC-4 зависимости", "reason": "lock-файл не предоставлен"}]}
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("несовместим с пропусками" in e for e in res["errors"]), res["errors"])
+
+    def test_unconfirmed_finding_requires_missing_evidence(self):
+        r = self.good()
+        r["findings"] = [{"kind": "mismatch", "summary": "возможная гонка", "confirmation": "suspected",
+                          "severity": "high", "evidence": [{"path": "src/app.py", "anchor": "1"}]}]
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("missing_evidence" in e for e in res["errors"]), res["errors"])
+        r["findings"][0]["missing_evidence"] = "нет трассы параллельных вызовов"
+        r["findings"][0]["severity"] = "fatal"
+        rc, res = self.run_validate("```json\n" + json.dumps(r) + "\n```")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("severity" in e and "вне словаря" in e for e in res["errors"]), res["errors"])
+
+    def test_incomplete_coverage_blocks_clean_verdict(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("review_validate_module", VALIDATE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        clean = {"claims": [], "findings": [], "scope": [], "regressions": []}
+        self.assertEqual([], module.blocking_errors(dict(clean)))
+        self.assertEqual([], module.blocking_errors(dict(clean, completeness={"coverage": "full"})))
+        for coverage in ("partial", "empty", "crashed"):
+            blocked = module.blocking_errors(dict(clean, completeness={"coverage": coverage}))
+            self.assertIn("неполное покрытие ревью исключает чистый вердикт", blocked)
+
 
 if __name__ == "__main__":
     unittest.main()

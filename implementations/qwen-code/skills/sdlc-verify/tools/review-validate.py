@@ -20,6 +20,11 @@ passed/failed — хотя бы одна ссылка evidence (path + anchor); 
 массивах — kind своего массива и evidence с path из патча попытки (или `intent.md`/`plan.md`/
 `gates.md` для находок про артефакты); хотя бы одна ссылка ответа называет путь из патча;
 `retry_instruction` — строка. Любой мусор в структуре — ошибка в списке, не traceback.
+Полнота анализа отделена от серьёзности находок: необязательное поле `completeness` несёт `coverage`
+из словаря `full|partial|empty|crashed`; `partial` требует `skipped` с `area` и `reason`, `empty` и
+`crashed` — объяснение через `error` или пропуски; находка с `confirmation` `suspected|unconfirmed`
+требует причину в `missing_evidence`; `severity` — из словаря `critical|high|medium|low`.
+Покрытие не `full` блокирует чистый вердикт (см. `blocking_errors`).
 Итог — JSON последней строкой: {"valid", "errors", "claims", "review"}.
 Код возврата 0 — валиден, 1 — нет, 2 — неверный вызов.
 """
@@ -40,6 +45,9 @@ SUPERSEDED_DIR = "superseded"
 STATUSES = {"passed", "failed", "uncertain", "manual"}
 KINDS = {"findings": {"mismatch", "uncovered_behavior"}, "scope": {"scope"},
          "invariants": {"invariant"}, "regressions": {"regression"}}
+COVERAGE = {"full", "partial", "empty", "crashed"}
+CONFIRMATION = {"confirmed", "suspected", "unconfirmed"}
+SEVERITY = {"critical", "high", "medium", "low"}
 ARTIFACT_PATHS = {"intent.md", "plan.md", "gates.md"}
 GLYPH_STATUS = {"✅": "passed", "❌": "failed", "⚠": "uncertain"}
 
@@ -67,6 +75,9 @@ def blocking_errors(review):
         errors.append('legacy invariants без подтверждённой семантики блокируют приёмку')
     if any(review.get(section) for section in ('findings', 'scope', 'regressions')):
         errors.append('ответ ревью содержит блокирующую находку')
+    completeness = review.get('completeness')
+    if isinstance(completeness, dict) and completeness.get('coverage') in COVERAGE - {'full'}:
+        errors.append('неполное покрытие ревью исключает чистый вердикт')
     return errors
 
 
@@ -172,6 +183,53 @@ def validate(review, intent_claims: set, paths: set, primary_paths=None, artifac
             any_patch_ref = any_patch_ref or hit
     if not any_patch_ref and paths:
         errors.append("ни одна ссылка ответа не называет путь из патча — разбор неотличим от пересказа")
+    completeness = review.get("completeness")
+    if completeness is not None:
+        if not isinstance(completeness, dict):
+            errors.append("completeness: не объект")
+        else:
+            unknown = sorted(set(completeness) - {"coverage", "skipped", "error", "last_checked"})
+            if unknown:
+                errors.append(f"completeness: неизвестные поля {', '.join(unknown)}")
+            coverage = completeness.get("coverage")
+            if coverage not in COVERAGE:
+                errors.append(f"completeness.coverage «{coverage}» вне словаря {sorted(COVERAGE)}")
+            for key in ("error", "last_checked"):
+                if key in completeness and not isinstance(completeness.get(key), str):
+                    errors.append(f"completeness.{key}: не строка")
+            skipped = completeness.get("skipped", [])
+            if not isinstance(skipped, list):
+                errors.append("completeness.skipped: не массив")
+                skipped = []
+            for i, item in enumerate(skipped):
+                if not isinstance(item, dict):
+                    errors.append(f"completeness.skipped[{i}]: не объект")
+                    continue
+                unknown_item = sorted(set(item) - {"area", "reason"})
+                if unknown_item:
+                    errors.append(f"completeness.skipped[{i}]: неизвестные поля {', '.join(unknown_item)}")
+                if not str(item.get("area") or "").strip() or not str(item.get("reason") or "").strip():
+                    errors.append(f"completeness.skipped[{i}]: пропуск без area и причины")
+            if coverage == "partial" and not skipped:
+                errors.append("completeness: частичный охват требует список пропусков с причинами")
+            if coverage == "full" and (skipped or str(completeness.get("error") or "").strip()
+                                       or str(completeness.get("last_checked") or "").strip()):
+                errors.append("completeness: полный охват несовместим с пропусками, error или last_checked")
+            if coverage in ("empty", "crashed") and not skipped and not str(completeness.get("error") or "").strip():
+                errors.append(f"completeness: охват «{coverage}» без error и без пропусков с причинами")
+            if coverage == "crashed" and not str(completeness.get("error") or "").strip():
+                errors.append("completeness: аварийный отчёт требует error — текст сбоя и последнюю проверенную область")
+    for field in KINDS:
+        for i, f in enumerate(review.get(field) or []):
+            if not isinstance(f, dict):
+                continue
+            where = f"{field}[{i}]"
+            if "severity" in f and f.get("severity") not in SEVERITY:
+                errors.append(f"{where}: severity «{f.get('severity')}» вне словаря {sorted(SEVERITY)}")
+            if "confirmation" in f and f.get("confirmation") not in CONFIRMATION:
+                errors.append(f"{where}: confirmation «{f.get('confirmation')}» вне словаря {sorted(CONFIRMATION)}")
+            if f.get("confirmation") in ("suspected", "unconfirmed") and not str(f.get("missing_evidence") or "").strip():
+                errors.append(f"{where}: неподтверждённый вывод без причины в missing_evidence")
     if not isinstance(review.get("retry_instruction", ""), str):
         errors.append("retry_instruction не строка")
     review.setdefault("retry_instruction", "")

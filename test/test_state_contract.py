@@ -133,5 +133,94 @@ class StateContractTests(unittest.TestCase):
         self.assertNotIn("tags", claims[0])
 
 
+class ReviewCompletenessTests(unittest.TestCase):
+    """Полнота анализа отделена от серьёзности находок (#251)."""
+
+    def red_state(self):
+        state = valid_state()
+        state["verification"]["passed"] = False
+        state["verification"]["action"] = "retry"
+        return state
+
+    def test_legacy_review_without_completeness_stays_valid(self):
+        state = valid_state()
+        self.assertEqual([], state_contract.validate_state(state))
+
+    def test_passed_requires_full_coverage(self):
+        state = valid_state()
+        state["verification"]["review"]["completeness"] = {"coverage": "full"}
+        self.assertEqual([], state_contract.validate_state(state))
+        state["verification"]["review"]["completeness"] = {
+            "coverage": "partial", "skipped": [{"area": "SEC-4", "reason": "lock-файл не предоставлен"}]}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("неполному покрытию ревью" in error for error in errors), errors)
+
+    def test_partial_requires_skipped_with_reasons(self):
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {"coverage": "partial"}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("список пропусков с причинами" in error for error in errors), errors)
+
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {
+            "coverage": "partial", "skipped": [{"area": "CODE-6", "reason": ""}]}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("skipped[0].reason" in error for error in errors), errors)
+
+    def test_empty_and_crashed_require_explanation(self):
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {"coverage": "empty"}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("требует error" in error for error in errors), errors)
+
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {
+            "coverage": "crashed", "error": "процесс анализа завершился аварийно",
+            "last_checked": "config/service.yml"}
+        self.assertEqual([], state_contract.validate_state(state))
+
+    def test_unknown_coverage_value_is_rejected(self):
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {"coverage": "mostly"}
+        self.assertTrue(state_contract.validate_state(state))
+
+    def test_full_coverage_is_incompatible_with_skipped(self):
+        state = self.red_state()
+        state["verification"]["review"]["completeness"] = {
+            "coverage": "full", "skipped": [{"area": "SEC-4", "reason": "lock-файл не предоставлен"}]}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("несовместим с пропусками" in error for error in errors), errors)
+        state["verification"]["review"]["completeness"] = {"coverage": "full", "error": "сбой разбора"}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("несовместим с пропусками" in error for error in errors), errors)
+        state["verification"]["review"]["completeness"] = {"coverage": "full", "last_checked": "src/app.py"}
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("несовместим с пропусками" in error for error in errors), errors)
+
+    def test_unconfirmed_finding_requires_reason_and_severity_is_independent(self):
+        state = self.red_state()
+        review = state["verification"]["review"]
+        review["findings"] = [{"kind": "mismatch", "summary": "возможная гонка при повторном вызове",
+                               "confirmation": "suspected", "severity": "high",
+                               "evidence": [{"path": "scheduler/core.py", "anchor": "cancel:42"}]}]
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("missing_evidence" in error for error in errors), errors)
+        review["findings"][0]["missing_evidence"] = "нет трассы параллельных вызовов"
+        self.assertEqual([], state_contract.validate_state(state))
+        review["findings"][0]["severity"] = "fatal"
+        self.assertTrue(state_contract.validate_state(state))
+
+    def test_completeness_does_not_clean_unresolved_findings(self):
+        state = self.red_state()
+        review = state["verification"]["review"]
+        review["completeness"] = {"coverage": "full"}
+        review["findings"] = [{"kind": "mismatch", "summary": "расхождение",
+                               "evidence": [{"path": "scheduler/core.py", "anchor": "cancel:42"}]}]
+        state["verification"]["passed"] = True
+        state["verification"]["action"] = "continue"
+        errors = state_contract.validate_state(state)
+        self.assertTrue(any("findings" in error for error in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()

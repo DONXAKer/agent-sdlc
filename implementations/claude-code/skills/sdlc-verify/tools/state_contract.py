@@ -22,9 +22,25 @@ if not SCHEMA_DIR.is_dir():
 
 STATE_VERSION = "agent-sdlc/state/v1"
 REVIEW_VERSION = "agent-sdlc/verify-review/v1"
+STOP_VERSION = "agent-sdlc/stop-report/v1"
 CLAIM_RE = re.compile(r"claim-[1-9][0-9]*$")
 LEGACY_REPORT_RE = re.compile(r"verification-report-(\d+)-attempt-(\d+)\.md")
 SHA_RE = re.compile(r"[a-f0-9]{64}$")
+EVIDENCE_MISSING = "свидетельство не получено"
+COVERAGE_VALUES = {"full", "partial", "empty", "crashed"}
+CONFIRMATION_VALUES = {"confirmed", "suspected", "unconfirmed"}
+SEVERITY_VALUES = {"critical", "high", "medium", "low"}
+# Голая строка статуса вместо причины: откат на статус запрещён (SDLC.md → «Причина остановки»).
+STATUS_ECHOES = {
+    "", "-", "н/п", "нет", "none", "null", "n/a",
+    "failed", "failure", "fail", "cancelled", "canceled", "cancel",
+    "error", "timeout", "timed out", "aborted", "abort", "stopped", "stop",
+    "blocked", "blocked_env", "escalated", "escalation", "andon", "budget_exhausted",
+    "interrupted", "interrupted()", "request timeout", "fetch failed",
+    "ошибка", "сбой", "отказ", "таймаут", "отменено", "отмена", "провал",
+    "блокировано", "блокировка", "остановлено", "остановка", "превышен бюджет", "андон",
+    "эскалация", "эскалировано", "бюджет исчерпан", "исчерпание бюджета",
+}
 
 
 def load(path: Path):
@@ -67,7 +83,8 @@ def _validate_review_structure(review, claim_ids=None):
     obj = expect_keys(
         review, "review",
         {"schema_version", "claims", "findings", "scope", "invariants", "regressions", "retry_instruction"},
-        {"schema_version", "claims", "findings", "scope", "invariants", "invariants_semantics", "regressions", "retry_instruction"},
+        {"schema_version", "claims", "findings", "scope", "invariants", "invariants_semantics", "regressions",
+         "retry_instruction", "completeness"},
         errors,
     )
     if "invariants_semantics" in obj and obj["invariants_semantics"] != "confirmed-only":
@@ -114,11 +131,17 @@ def _validate_review_structure(review, claim_ids=None):
         for index, finding in enumerate(findings):
             where = f"review.{field}[{index}]"
             item = expect_keys(finding, where, {"kind", "summary", "evidence"},
-                               {"kind", "summary", "evidence"}, errors)
+                               {"kind", "summary", "evidence", "severity", "confirmation", "missing_evidence"}, errors)
             if item.get("kind") not in kinds:
                 errors.append(f"{where}.kind: не соответствует секции {field}")
             if not isinstance(item.get("summary"), str) or not item.get("summary"):
                 errors.append(f"{where}.summary: нужна непустая формулировка")
+            if "severity" in item and item.get("severity") not in SEVERITY_VALUES:
+                errors.append(f"{where}.severity: вне словаря {sorted(SEVERITY_VALUES)}")
+            if "confirmation" in item and item.get("confirmation") not in CONFIRMATION_VALUES:
+                errors.append(f"{where}.confirmation: вне словаря {sorted(CONFIRMATION_VALUES)}")
+            if item.get("confirmation") in {"suspected", "unconfirmed"} and not str(item.get("missing_evidence") or "").strip():
+                errors.append(f"{where}: неподтверждённый вывод без причины в missing_evidence")
             evidence = item.get("evidence")
             if not isinstance(evidence, list) or not evidence:
                 errors.append(f"{where}.evidence: нужна хотя бы одна ссылка")
@@ -127,6 +150,39 @@ def _validate_review_structure(review, claim_ids=None):
                     errors.extend(reference_errors(ref, f"{where}.evidence[{ref_index}]"))
     if not isinstance(obj.get("retry_instruction"), str):
         errors.append("review.retry_instruction: ожидается строка")
+    errors.extend(completeness_errors(obj.get("completeness")))
+    return errors
+
+
+def completeness_errors(completeness):
+    """Полнота анализа отделена от серьёзности находок: пропуски и сбои требуют причины."""
+    if completeness is None:
+        return []
+    errors = []
+    obj = expect_keys(completeness, "review.completeness", {"coverage"},
+                      {"coverage", "skipped", "error", "last_checked"}, errors)
+    coverage = obj.get("coverage")
+    if coverage not in COVERAGE_VALUES:
+        errors.append(f"review.completeness.coverage: вне словаря {sorted(COVERAGE_VALUES)}")
+        return errors
+    skipped = obj.get("skipped", [])
+    if not isinstance(skipped, list):
+        errors.append("review.completeness.skipped: ожидается массив")
+        skipped = []
+    for index, item in enumerate(skipped):
+        where = f"review.completeness.skipped[{index}]"
+        entry = expect_keys(item, where, {"area", "reason"}, {"area", "reason"}, errors)
+        for field in ("area", "reason"):
+            if not isinstance(entry.get(field), str) or not entry.get(field).strip():
+                errors.append(f"{where}.{field}: нужна непустая строка")
+    if coverage == "partial" and not skipped:
+        errors.append("review.completeness: частичный охват требует список пропусков с причинами")
+    if coverage == "full" and (skipped or str(obj.get("error") or "").strip() or str(obj.get("last_checked") or "").strip()):
+        errors.append("review.completeness: полный охват несовместим с пропусками, error или last_checked")
+    if coverage in {"empty", "crashed"} and not skipped and not str(obj.get("error") or "").strip():
+        errors.append(f"review.completeness: охват «{coverage}» требует error или пропуски с причинами")
+    if coverage == "crashed" and not str(obj.get("error") or "").strip():
+        errors.append("review.completeness: аварийный отчёт требует error — текст сбоя и последнюю проверенную область")
     return errors
 
 
@@ -269,6 +325,9 @@ def validate_state(state):
         if (any(review[field] for field in ("findings", "scope", "regressions"))
                 or (review["invariants"] and review.get("invariants_semantics") != "confirmed-only")):
             errors.append("passed противоречит findings или legacy invariants")
+        completeness = review.get("completeness")
+        if isinstance(completeness, dict) and completeness.get("coverage") in COVERAGE_VALUES - {"full"}:
+            errors.append("passed противоречит неполному покрытию ревью: чистый вердикт допустим только при coverage=full")
         limit = 7 if state["stage"] == "handoff" else 6
         required = {"Сборка", "Тесты", "Scope: файлы вне плана", "Анти-обход тест-гейта", "Ревью независимым агентом"}
         if any(g["name"] in required and g["stage"] != 6 for g in state["gates"]):
@@ -287,6 +346,82 @@ def validate_state(state):
     attempt_ids = [(a["chunk"], a["number"]) for a in state["attempts"]]
     if len(set(gate_ids)) != len(gate_ids) or len(set(attempt_ids)) != len(attempt_ids):
         errors.append("дублируются гейты или попытки")
+    return errors
+
+
+def bare_status_text(value):
+    """Нормализуй текст для сравнения с голыми строками статуса."""
+    return re.sub(r"[\s.!?,;:()\"']+", " ", str(value).casefold()).strip()
+
+
+def content_stems(value):
+    """Основы слов (≥4 символов) для поиска упоминания поля в тексте причины.
+    Основа сохраняет все символы слова кроме последнего, но не короче 4:
+    «модель» → «модел» находит и «модель», и «модели»; «независимое» находит «независимого»."""
+    return {word[:max(4, len(word) - 1)] for word in re.findall(r"[A-Za-zА-Яа-яЁё0-9_-]{4,}", str(value).casefold())}
+
+
+def validate_stop_report(report):
+    """Отчёт об остановке: reason всегда текст с этапом, ресурсом, числом попыток и симптомом."""
+    schema = load(SCHEMA_DIR / "stop-report-v1.schema.json")
+    errors = schema_errors(report, schema, schema, "stop")
+    if errors:
+        return errors
+    errors.extend(_validate_stop_structure(report))
+    return errors
+
+
+def _validate_stop_structure(report):
+    errors = []
+    obj = expect_keys(
+        report, "stop",
+        {"schema_version", "slug", "stage", "operation", "kind", "attempts", "resource", "symptom", "reason"},
+        {"schema_version", "slug", "stage", "operation", "kind", "attempts", "resource", "symptom", "reason",
+         "details", "occurred_at"},
+        errors,
+    )
+    if obj.get("schema_version") != STOP_VERSION:
+        errors.append("stop.schema_version: ожидается agent-sdlc/stop-report/v1")
+    reason = str(obj.get("reason") or "")
+    bare_reason = bare_status_text(reason)
+    if bare_reason in STATUS_ECHOES:
+        errors.append(f"stop.reason: откат на строку статуса запрещён («{reason}»); запиши причину текстом "
+                      f"или «{EVIDENCE_MISSING}»")
+    for field in ("stage", "operation", "kind"):
+        if bare_reason and bare_reason == bare_status_text(obj.get(field)):
+            errors.append(f"stop.reason: значение не отличается от {field} — причина не может быть строкой статуса")
+    if bare_reason != EVIDENCE_MISSING and not any(character.isdigit() for character in reason):
+        errors.append(f"stop.reason: текст обязан называть число попыток либо явно «{EVIDENCE_MISSING}»")
+    if bare_reason != EVIDENCE_MISSING:
+        haystack = reason.casefold()
+        stage_stems = content_stems(obj.get("operation")) | content_stems(obj.get("stage"))
+        if stage_stems and not any(stem in haystack for stem in stage_stems):
+            errors.append("stop.reason: текст не называет этап или операцию из структурных полей")
+        resource = str(obj.get("resource") or "")
+        if bare_status_text(resource) != EVIDENCE_MISSING:
+            resource_stems = content_stems(resource)
+            if resource_stems and not any(stem in haystack for stem in resource_stems):
+                errors.append(f"stop.reason: текст не называет ресурс «{resource}» "
+                              f"и не содержит «{EVIDENCE_MISSING}»")
+    for field in ("resource", "symptom"):
+        value = str(obj.get(field) or "")
+        if bare_status_text(value) in STATUS_ECHOES and bare_status_text(value) != EVIDENCE_MISSING:
+            errors.append(f"stop.{field}: строка статуса вместо значения; при отсутствии данных запиши «{EVIDENCE_MISSING}»")
+    if not isinstance(obj.get("attempts"), int) or isinstance(obj.get("attempts"), bool) or obj.get("attempts") < 0:
+        errors.append("stop.attempts: ожидается целое число попыток не меньше 0")
+    return errors
+
+
+def stop_archive_errors(report, archive):
+    """README архива обязан содержать причину остановки текстом, а не только статус."""
+    errors = []
+    readme = Path(archive) / "README.md"
+    if not readme.is_file():
+        errors.append(f"архив {archive}: нет README.md с причиной остановки")
+        return errors
+    text = readme.read_text(encoding="utf-8", errors="replace")
+    if str(report.get("reason") or "") not in text:
+        errors.append(f"архив {archive}: README.md не содержит текст причины остановки из stop.reason")
     return errors
 
 
@@ -425,6 +560,10 @@ def main():
     validate_review_parser = sub.add_parser("validate-review")
     validate_review_parser.add_argument("review", type=Path)
     validate_review_parser.add_argument("--claims", type=Path, help="state.json для сверки набора claim-id")
+    stop_parser = sub.add_parser("validate-stop-report")
+    stop_parser.add_argument("report", type=Path)
+    stop_parser.add_argument("--archive", type=Path,
+                             help="каталог архива витка: README.md обязан содержать текст причины из reason")
     import_parser = sub.add_parser("import-legacy")
     import_parser.add_argument("root", type=Path)
     import_parser.add_argument("slug")
@@ -445,6 +584,11 @@ def main():
             if args.claims:
                 claim_ids = [claim["id"] for claim in load(args.claims).get("claims", [])]
             errors = validate_review(load(args.review), claim_ids)
+        elif args.command == "validate-stop-report":
+            report = load(args.report)
+            errors = validate_stop_report(report)
+            if not errors and args.archive is not None:
+                errors = stop_archive_errors(report, args.archive)
         else:
             state = load(args.state)
             errors = validate_state(state)

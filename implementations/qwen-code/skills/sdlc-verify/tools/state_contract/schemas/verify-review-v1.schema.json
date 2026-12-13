@@ -53,6 +53,58 @@
     },
     "retry_instruction": {
       "type": "string"
+    },
+    "completeness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coverage"
+      ],
+      "properties": {
+        "coverage": {
+          "enum": [
+            "full",
+            "partial",
+            "empty",
+            "crashed"
+          ],
+          "description": "Полнота анализа: полный охват, частичный с пропусками, пустой или аварийный. Чистый вердикт допустим только при full."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "area",
+              "reason"
+            ],
+            "properties": {
+              "area": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Пропущенная область или направление проверки."
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Причина пропуска."
+              }
+            }
+          }
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Для empty и crashed: ошибка и последняя проверенная область."
+        },
+        "last_checked": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Последняя проверенная область до сбоя."
+        }
+      },
+      "description": "Полнота анализа фиксируется отдельно от серьёзности находок."
     }
   },
   "$defs": {
@@ -129,6 +181,28 @@
         "summary": {
           "type": "string",
           "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ],
+          "description": "Серьёзность находки по матрице критичности; не зависит от полноты охвата."
+        },
+        "confirmation": {
+          "enum": [
+            "confirmed",
+            "suspected",
+            "unconfirmed"
+          ],
+          "description": "Статус подтверждения. Спорный вывод без независимого подтверждения — suspected или unconfirmed с причиной в missing_evidence."
+        },
+        "missing_evidence": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Причина неподтверждённости: какое свидетельство отсутствует."
         },
         "evidence": {
           "type": "array",

@@ -122,17 +122,36 @@ fenced-блок ```json той же сути по схеме `verify-review-v1` 
 {"schema_version": "agent-sdlc/verify-review/v1",
  "claims": [{"id": "claim-N", "status": "passed|failed|uncertain|manual",
              "evidence": [{"path": "src/x.py", "anchor": "метод|строка|тест|hunk"}], "remediation": ""}],
- "findings": [{"kind": "mismatch|uncovered_behavior", "summary": "…", "evidence": [{"path": "…", "anchor": "…"}]}],
+ "findings": [{"kind": "mismatch|uncovered_behavior", "summary": "…",
+               "severity": "critical|high|medium|low",
+               "confirmation": "confirmed|suspected|unconfirmed",
+               "missing_evidence": "причина неподтверждённости — для suspected/unconfirmed",
+               "evidence": [{"path": "…", "anchor": "…"}]}],
  "scope": [{"kind": "scope", "summary": "…", "evidence": [...]}],
  "invariants": [{"kind": "invariant", "summary": "подтверждённое свойство", "evidence": [...]}],
  "invariants_semantics": "confirmed-only",
  "regressions": [{"kind": "regression", "summary": "…", "evidence": [...]}],
- "retry_instruction": "…"}
+ "retry_instruction": "…",
+ "completeness": {"coverage": "full|partial|empty|crashed",
+                  "skipped": [{"area": "пропущенная область", "reason": "причина пропуска"}],
+                  "error": "текст сбоя — для empty и crashed",
+                  "last_checked": "последняя проверенная область — при сбое"}}
 ```
 
 `✅` → `passed`, `❌` → `failed`, `⚠` → `uncertain`; ось плана, опровергнутая diff'ом, — находка
 `mismatch` с именем оси в summary. Пустые массивы — `[]`. Не добавляй
 вступление, пересказ задачи или вердикт.
+
+Полнота анализа и серьёзность находок — независимые характеристики ответа. `completeness` заполняй
+явно: `coverage` — `full`, `partial`, `empty` или `crashed`; пропущенные области — в `skipped`
+с `area` и `reason`; при сбое — `error` и последняя проверенная область в `error` или
+`last_checked`. `full` несовместим со `skipped`, `error` и `last_checked`. При неполном охвате
+чистый вердикт исключён: рантайм отклоняет `passed` для любого `coverage` кроме `full` — не
+завышай охват, честно запиши, что не проверено. `severity` находки
+(`critical`, `high`, `medium`, `low`) не зависит от объёма охвата. Спорный вывод получает
+`confirmation` — `suspected` или `unconfirmed` — с причиной в `missing_evidence`; подтверждённая
+находка — `confirmed`. Исправление находки проверяется на новой редакции с сохранением её
+идентификатора; рекомендация без решения человека исправленной не считается.
 
 ```markdown
 ## 1. Пункты приёмки
@@ -158,7 +177,7 @@ fenced-блок ```json той же сути по схеме `verify-review-v1` 
 retry_instruction: конкретная правка с адресом / н/п
 ```
 
-Пустая секция — явное `н/п` или `нет`, а не пропуск. В таблице должна быть строка для каждого
+Пустая секция — явное `н/п` или `нет`, а не пропуск. Полноту охвата и пропуски неси в `completeness` JSON-блока; в markdown-секциях отметь неполноту проверки, если пропуск ограничивает выводы. В таблице должна быть строка для каждого
 `claim-N` из задачи; новые id не создавай. Если доказательства нет, ставь `⚠`, а не придумывай его.
 
 **Адрес — не украшение.** Исполняющий раннер сверяет твой ответ с патчем попытки: ответ, в

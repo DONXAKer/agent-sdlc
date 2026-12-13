@@ -105,6 +105,31 @@ model: opus
 пришёл к тебе как `⏭` без подписанной строки неприменимости, ты фиксируешь это как есть, вердикт по
 нему считает вызывающий скилл.
 
+## Полнота анализа и серьёзность находок
+
+Это независимые характеристики ответа — фиксируй обе и не смешивай (`review-workflow.md` →
+«Полнота и важность»):
+
+- **Полнота** — поле `completeness`: `coverage` из словаря `full` (все применимые направления
+  проверены, пропусков нет), `partial` (пакет прерван или часть областей исключена — перечисли
+  пропуски в `skipped` с `area` и `reason` и сохрани все полученные замечания), `empty` (проверка
+  не выполнена) или `crashed` (прервана сбоем). Для `empty` и `crashed` запиши текст сбоя
+  и последнюю проверенную область в `error` или `last_checked`. `full` несовместим с пропусками,
+  `error` и `last_checked`.
+- **Чистый вердикт при неполном охвате исключён**: итог «находок нет» и `passed` допустимы только
+  при `coverage: full`. Валидатор отклоняет `passed=true` при любом другом покрытии — не
+  растягивай неполную проверку, честно запиши пропуски с причинами.
+- **Серьёзность** — `severity` каждой находки: `critical`, `high`, `medium`, `low` — по
+  подтверждаемому последствию, независимо от объёма охвата.
+- **Подтверждение** — спорный вывод получает `confirmation`: `confirmed`, `suspected` или
+  `unconfirmed`; неподтверждённый вывод требует причину в `missing_evidence` — какого
+  свидетельства не хватает. Без подтверждения неопределённость сохраняется явно, находка не
+  выбрасывается.
+
+Исправление находки привязано к ревизии: идентификатор и ссылка на проверенную ревизию сохраняются,
+а повторная проверка записывает новый SHA и результат по тому же идентификатору. Рекомендация без
+решения человека и повторной проверки на новой редакции исправленной не считается.
+
 ## Формат ответа
 
 Верни пять секций ниже — вызывающий скилл сам вставит их в §§1–5 отчёта — и **после них**
@@ -115,17 +140,28 @@ fenced-блок ```json той же сути по схеме `verify-review-v1` 
 {"schema_version": "agent-sdlc/verify-review/v1",
  "claims": [{"id": "claim-N", "status": "passed|failed|uncertain|manual",
              "evidence": [{"path": "src/x.py", "anchor": "метод|строка|тест|hunk"}], "remediation": ""}],
- "findings": [{"kind": "mismatch|uncovered_behavior", "summary": "…", "evidence": [{"path": "…", "anchor": "…"}]}],
- "scope": [{"kind": "scope", "summary": "…", "evidence": [...]}],
+ "findings": [{"kind": "mismatch|uncovered_behavior", "summary": "…",
+               "severity": "critical|high|medium|low",
+               "confirmation": "confirmed|suspected|unconfirmed",
+               "missing_evidence": "… — только для suspected/unconfirmed",
+               "evidence": [{"path": "…", "anchor": "…"}]}],
+ "scope": [{"kind": "scope", "summary": "…", "severity": "…", "confirmation": "…", "evidence": [...]}],
  "invariants": [{"kind": "invariant", "summary": "подтверждённое свойство", "evidence": [...]}],
  "invariants_semantics": "confirmed-only",
- "regressions": [{"kind": "regression", "summary": "…", "evidence": [...]}],
+ "regressions": [{"kind": "regression", "summary": "…", "severity": "…", "confirmation": "…", "evidence": [...]}],
+ "completeness": {"coverage": "full|partial|empty|crashed",
+                  "skipped": [{"area": "…", "reason": "…"}],
+                  "error": "… — только для empty/crashed",
+                  "last_checked": "… — только для empty/crashed"},
  "retry_instruction": "…"}
 ```
 
 `✅` → `passed`, `❌` → `failed`, `⚠` → `uncertain`; ось плана, опровергнутая diff'ом, — находка
 `mismatch` с именем оси в summary. Пустые массивы — `[]`. Не добавляй
-вступление, пересказ задачи или вердикт.
+вступление, пересказ задачи или вердикт. Новый ответ несёт `severity` для каждой находки
+и `completeness` явно; поля `skipped`, `error`, `last_checked` — только когда их требует
+значение `coverage` (см. «Полнота анализа и серьёзность находок»). Исторические ответы без
+`completeness` дочитываются прежними правилами.
 
 ```markdown
 ## 1. Пункты приёмки

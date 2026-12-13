@@ -41,6 +41,20 @@ for name, path in agents.items():
     tools = [line.strip()[2:] for line in frontmatter.splitlines() if line.startswith('  - ')]
     assert tools == expected_tools[name], (name, tools)
 
+reviewer = (root / 'agents' / 'sdlc-reviewer.md').read_text(encoding='utf-8')
+assert 'Полнота анализа и серьёзность находок' in reviewer
+assert 'agent-sdlc/verify-review/v1' in reviewer
+for field in ('"completeness"', '"coverage": "full|partial|empty|crashed"',
+              '"severity"', '"confirmation"', '"missing_evidence"'):
+    assert field in reviewer, field
+assert 'все его обязательные сценарии из задачи' in reviewer.casefold()
+claims = (root / 'agents' / 'sdlc-claims.md').read_text(encoding='utf-8')
+assert 'Независимый вывод' in claims and 'один раз на редакцию требований' in claims
+locator = (root / 'agents' / 'sdlc-locator.md').read_text(encoding='utf-8')
+assert 'Подготовка правки' in locator and 'attempt-evidence.py prepare' in locator
+methodologist = (root / 'agents' / 'sdlc-methodologist.md').read_text(encoding='utf-8')
+assert 'state_contract.py list-versions' in methodologist and '«Контур»' in methodologist
+
 with tempfile.TemporaryDirectory(prefix='sdlc-qwen-') as temp:
     dest = Path(temp) / 'проект с пробелами'
     command = [sys.executable, str(root / 'install-qwen-code.py'), '--project', str(dest)]

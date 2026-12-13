@@ -1,22 +1,22 @@
 {
   "files": {
-    "README.md": "ee9af7aa16902173c4d85641ef96ecd251c659019315b8cae717f836bc2f5867",
-    "agents/sdlc-claims.md": "75bfe5eaca92ec62191c728b6c1e1b634bdf10064654d8d4079d22c2907c0920",
-    "agents/sdlc-locator.md": "82955c2220e895aca98ebe3c00f0f9b579f52da3a0bccb42d30105eea8a4b9ee",
-    "agents/sdlc-methodologist.md": "c9e236062ba9505b3b740835ede27fbe65f04f03bc4691922ec5d798ce78257d",
-    "agents/sdlc-reviewer.md": "9ea2a4d93826b9cd8e0e8458318e5b93046a8bf63e78b1e263c8714730f64014",
-    "install-qwen-code.py": "d3b4a9f1a69010696b154328546e54147f2904ba8e6ba2e55f2f6ab1635dafb2",
+    "README.md": "8f6c5182ee8f735362b61609b3b268dde0864de82200c51338ee231653e9e8bc",
+    "agents/sdlc-claims.md": "c925627c6034c91f3f9a9c270ede8742d2deaa7d5f7dcfbc68551a44c3027fd1",
+    "agents/sdlc-locator.md": "6f84891f570e19085fa015e8df5e4f9293ea9167a0c31b5d6eeac5f75be039e3",
+    "agents/sdlc-methodologist.md": "8d79fca0b6cefb0bd2043943469cee67dbbbb195a91d055cdf4ebaafceae80b3",
+    "agents/sdlc-reviewer.md": "7be88d3a2157536e93fa1f2faea47d7d0decd2899aacc20ce0645df0071741ab",
+    "install-qwen-code.py": "1f3d0dec46ba93979097b972f9b86b2ed5e2da5e9dee0577cccc08c9d19f189b",
     "package.py": "0d81f76aabec6829731afd4c3d172036e495a068ab482e56ed427aa5686f3875",
     "skills/sdlc-ask/SKILL.md": "ce04a64db31747869e75fb5ca7e3de94ddc60f9305ec0dacf7696d815db9dff3",
-    "skills/sdlc-chunk/SKILL.md": "be11cd735920c473baaa6850aeaf6bfab562dc637b4fbb296dc020bc3a45299f",
+    "skills/sdlc-chunk/SKILL.md": "de4e9f4c8b91f10279827e5da99f926d21b56a1985468b3917b7bdbfda8df2c9",
     "skills/sdlc-explore/SKILL.md": "fd64c11e748f320a77914d33d90c6662eceab40d0c8a421b5e8d9fc5c05ab5a6",
     "skills/sdlc-handoff/SKILL.md": "2a001fed5e05ef20ec7452badc43e50fe5d20f359ca22c30bba7346a0e708144",
     "skills/sdlc-intent/SKILL.md": "268f26d54fd810df77e916495810e2ce74db36658359734d61b071fd36bcfd28",
     "skills/sdlc-plan/SKILL.md": "c713e1336950520aaae4cd5cea0eaa338dce647acabfcea9e320c17faf2dcb31",
     "skills/sdlc-retro/SKILL.md": "0f84d760a14446182d702bd654d9ee411e63fae116aeccdfa88c6cb70740a8d1",
-    "skills/sdlc-run/SKILL.md": "a662c689a7e88df2b7ec0140136e83fd9ec6daeb9ff6b46922df9ba97bfef252",
+    "skills/sdlc-run/SKILL.md": "1ad00dc1b5d7735c35867051ff01fbfbc9c8862d0232db2ec59fe0715f067389",
     "skills/sdlc-run/references/SDLC.md": "17bdfec11c7f8c25155a4418107d541089049564f71af39562fb0ca761557c16",
-    "skills/sdlc-run/references/implementation-contract.md": "b64f0b22022cf835d150dc5e9251a622a04177a8e9ae6532a170e66fc838babe",
+    "skills/sdlc-run/references/implementation-contract.md": "646ec3fb68307e587eb70118c6860690e2dad3b2e11fa81aad4533fabd68e139",
     "skills/sdlc-run/references/process-quality.md": "8c210342f7c8e97e6bf2a3ffc31f6571c3fc7885094e8e27272314a97e47f71a",
     "skills/sdlc-run/references/profiles/guided.md": "8a97f29e1b051fcf41ab438aa35616361b758e0c95c9e4254eb6efe54e3fbd83",
     "skills/sdlc-run/references/review-workflow.md": "ca13083afd7eef933fdd27a1313836acd9dfd822e2b17a880964035c43ee1dcd",
@@ -65,7 +65,7 @@
     "skills/sdlc-verify/tools/state_contract/schemas/transition-v1.schema.json": "dc960a4b9875014969e270b7e7a395f426ee11ffd91426055d2b057c562ee0c5",
     "skills/sdlc-verify/tools/state_contract/schemas/verify-review-v1.schema.json": "3f53414022482130b99f7e1be5dc8ef543c38a9f04c97263a657b6b9319f035f",
     "skills/sdlc-verify/tools/verification_runs.py": "bf3da6ff359f6a6d6124c3883cf8cb33e4f40f45783a2d57ed1e187075e8eea6",
-    "test_package.py": "17aab6dac5fdee73982a93b19442d3f32dd013c9238b9e0e195e87e0bea16945"
+    "test_package.py": "ddfe6e1fa0ace10b5501717a34baf9aa436d665eaa04b42bc37c56a416bb5fd7"
   },
   "version": "0.1.0"
 }

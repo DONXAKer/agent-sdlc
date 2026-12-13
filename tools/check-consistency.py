@@ -29,7 +29,10 @@ CLAUDE.md перечисляет сквозные инварианты («одн
  15. источник basis — JSON-маркер, удалённая таблица не возвращается в форму; подъём машинночитаемого
      контракта согласуется с реализацией до публикации;
  16. предпосылки среды гейта объявляются в наборе и проверяются предрейсом; отсутствующий вход гейта —
-     ошибка использования; реестр уроков несёт slug витка; files_to_touch называет точные пути файлов.
+     ошибка использования; реестр уроков несёт slug витка; files_to_touch называет точные пути файлов;
+ 17. первичный источник факта: раздел канона «Первичные источники и сборка документов», именование
+     источника в правилах заполнения каждого артефакта, аннотации в шаблонах и заполненном примере,
+     раздел контракта реализации и README runner-contract.
 
 Запуск: python tools/check-consistency.py   (код возврата 1 при расхождении)
 """
@@ -436,6 +439,35 @@ for rel, phrase in (("SDLC.md", "Объявляй их в секции «Пре�
         fail(rel, f"правило «{phrase}» не найдено")
 if "| id | Пункт | Как проверить (процедура + критерий) |" not in read("templates/intent.template.md"):
     fail("templates/intent.template.md", "форма задачи должна остаться трёхколоночной")
+
+# --- 17. Первичный источник факта и сборка документов из состояния ------------------------------
+if "## Первичные источники и сборка документов" not in sdlc:
+    fail("SDLC.md", "нет раздела «Первичные источники и сборка документов»")
+else:
+    src_rules = section_after(sdlc, "## Первичные источники и сборка документов")
+    for phrase in ("ровно один первичный источник", "без повторного вызова модели",
+                   "Конфликт свидетельств блокирует приёмку", "Потерянное требование блокирует приёмку"):
+        if phrase not in src_rules:
+            fail("SDLC.md", f"правило первичного источника «{phrase}» не найдено")
+rules_area = sdlc.split("# Правила заполнения артефактов", 1)[-1]
+for artifact in ("acceptance-checks", "chunk-journal", "clarification-report", "exploration-report",
+                 "gates", "handoff", "intent", "plan", "readiness", "retro-a3", "verification-report"):
+    block = section_after(rules_area, f"## {artifact}").casefold()
+    if not block or "первичны" not in block:
+        fail("SDLC.md", f"правила заполнения «{artifact}» не называют первичный источник фактов")
+for p in sorted((ROOT / "templates").glob("*.template.md")):
+    head = "\n".join(p.read_text(encoding="utf-8").splitlines()[:3])
+    if "<!-- Первичный источник:" not in head:
+        fail(str(p.relative_to(ROOT)), "шаблон не несёт аннотацию первичного источника фактов")
+for name in ("intent.md", "readiness.md", "exploration-report.md", "clarification-report.md", "plan.md",
+             "gates.md", "chunk-1-journal.md", "verification-report-1-attempt-1.md", "handoff.md"):
+    head = "\n".join(read(f"example/{name}").splitlines()[:4])
+    if "<!-- Первичный источник:" not in head:
+        fail(f"example/{name}", "заполненный пример не несёт аннотацию первичного источника фактов")
+for rel, phrase in (("implementation-contract.md", "## Первичные источники и сборка документов"),
+                    ("implementations/runner-contract/README.md", "Первичные источники и сборка проекций")):
+    if phrase not in read(rel):
+        fail(rel, f"правило «{phrase}» не найдено")
 
 # --- Итог --------------------------------------------------------------------------------------
 if failures:

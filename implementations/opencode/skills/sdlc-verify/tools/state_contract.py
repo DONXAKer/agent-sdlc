@@ -206,6 +206,9 @@ def _validate_review_structure(review, claim_ids=None):
                 errors.append(f"{where}.severity: вне словаря {sorted(SEVERITY_VALUES)}")
             if "confirmation" in item and item.get("confirmation") not in CONFIRMATION_VALUES:
                 errors.append(f"{where}.confirmation: вне словаря {sorted(CONFIRMATION_VALUES)}")
+            if (field == "invariants" and obj.get("invariants_semantics") == "confirmed-only"
+                    and item.get("confirmation") in ("suspected", "unconfirmed")):
+                errors.append(f"{where}.confirmation: свойство должно быть подтверждено")
             if item.get("confirmation") in {"suspected", "unconfirmed"} and not str(item.get("missing_evidence") or "").strip():
                 errors.append(f"{where}: неподтверждённый вывод без причины в missing_evidence")
             evidence = item.get("evidence")

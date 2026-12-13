@@ -59,6 +59,10 @@ def build_record(outcomes, tasks=("task-a", "task-b"), holdout=("task-b",),
     rejected = sum(1 for r in runs if r["outcome"] == "rejected")
     env = sum(1 for r in runs if r["outcome"] == "env_error")
     measurable = accepted + rejected
+    states = {vq.expected_stability([r["outcome"] for r in runs if r["task"] == task],
+                                    *vq.constants()) for task in tasks}
+    stability = next(state for state in ("нестабильна", "не измерено", "не годна", "годна")
+                     if state in states)
     record = {
         "schema_version": vq.SCHEMA_VERSION,
         "model": "test-llm-7b",
@@ -81,8 +85,7 @@ def build_record(outcomes, tasks=("task-a", "task-b"), holdout=("task-b",),
         },
         "decision": {
             "action": action,
-            "stability": vq.expected_stability(
-                [r["outcome"] for r in runs], vq.constants()[0], vq.constants()[1]),
+            "stability": stability,
             "false_admissions": len(false_admission_ids),
             "baseline": baseline or {"accepted_per_hour": 1.0, "acceptance_share": 0.5,
                                      "false_admissions": 0},
@@ -92,8 +95,8 @@ def build_record(outcomes, tasks=("task-a", "task-b"), holdout=("task-b",),
 
 
 def adopting_record():
-    """20 принятых прогонов, стабильность «годна», базовый маршрут медленнее."""
-    return build_record(["accepted"] * 20,
+    """По 20 принятых прогонов на задачу, базовый маршрут медленнее."""
+    return build_record(["accepted"] * 40,
                         baseline={"accepted_per_hour": 6.0, "acceptance_share": 0.9,
                                   "false_admissions": 0},
                         action="adopt")
@@ -133,6 +136,18 @@ class ExampleTests(unittest.TestCase):
 
 
 class SeriesRulesTests(unittest.TestCase):
+    def test_invalid_time_returns_diagnostic(self):
+        record = adopting_record()
+        record["runs"][0]["time_minutes"]["queue"] = "x"
+        self.assertTrue(any("runs[0]: time_minutes.queue" in error
+                            for error in vq.validate(record)))
+
+    def test_declared_task_without_runs_is_rejected(self):
+        record = adopting_record()
+        record["holdout"].append("untested-task")
+        self.assertTrue(any("untested-task: 0 измеримых прогонов" in error
+                            for error in vq.validate(record)))
+
     def test_valid_series_passes(self):
         record = build_record(["accepted", "rejected", "accepted"] * 4)
         self.assertEqual([], vq.validate(record))
@@ -227,19 +242,26 @@ class TimeAndEnvAccountingTests(unittest.TestCase):
 
 
 class StabilityTests(unittest.TestCase):
+    def test_different_tasks_do_not_pool_repeats(self):
+        record = build_record(["accepted"] * 20, action="adopt")
+        self.assertEqual("не измерено", record["decision"]["stability"])
+        self.assertTrue(any("внедрение заблокировано" in error for error in vq.validate(record)))
+        record["decision"]["stability"] = "годна"
+        self.assertTrue(any("по пересчёту p-карты" in error for error in vq.validate(record)))
+
     def test_below_minimum_n_is_not_measured(self):
         record = build_record(["accepted"] * 12)
         self.assertEqual("не измерено", record["decision"]["stability"])
         self.assertEqual([], vq.validate(record))
 
     def test_stable_all_accepted_series(self):
-        record = build_record(["accepted"] * 20)
+        record = build_record(["accepted"] * 40)
         self.assertEqual("годна", record["decision"]["stability"])
         self.assertEqual([], vq.validate(record))
 
     def test_env_errors_excluded_from_p_chart(self):
-        """Ошибки среды не входят в знаменатель p-карты: 20 принятых + 2 среды = «годна»."""
-        record = build_record(["accepted"] * 20 + ["env_error"] * 2)
+        """На каждую задачу приходится 20 принятых прогонов и одна ошибка среды."""
+        record = build_record(["accepted"] * 40 + ["env_error"] * 2)
         self.assertEqual("годна", record["decision"]["stability"])
         self.assertEqual([], vq.validate(record))
 
@@ -258,7 +280,7 @@ class StabilityTests(unittest.TestCase):
 
     def test_special_cause_signal_is_unstable(self):
         """Восемь отклонённых подряд после 12 принятых — сигнал особой причины p-карты."""
-        record = build_record(["accepted"] * 12 + ["rejected"] * 8)
+        record = build_record(["accepted"] * 24 + ["rejected"] * 16)
         self.assertEqual("нестабильна", record["decision"]["stability"])
         self.assertEqual([], vq.validate(record))
         record["decision"]["stability"] = "не годна"
@@ -283,7 +305,7 @@ class AdoptionBlockingTests(unittest.TestCase):
         total = record["throughput"]["series_minutes"] - 4
         record["throughput"]["time_incomplete"] = True
         record["throughput"]["series_minutes"] = total
-        record["throughput"]["accepted_per_hour"] = round(20 / (total / 60), 4)
+        record["throughput"]["accepted_per_hour"] = round(40 / (total / 60), 4)
         errors = vq.validate(record)
         self.assertTrue(any("внедрение заблокировано" in e and "time_incomplete" in e
                             for e in errors), errors)
@@ -296,20 +318,22 @@ class AdoptionBlockingTests(unittest.TestCase):
                             for e in errors), errors)
 
     def test_adopt_blocked_on_acceptance_drop(self):
-        record = adopting_record()
-        record["runs"][0]["outcome"] = "rejected"
-        accepted = 19
-        hours = record["throughput"]["series_minutes"] / 60
-        record["throughput"]["acceptance_share"] = accepted / 20
-        record["throughput"]["accepted_per_hour"] = round(accepted / hours, 4)
-        record["decision"]["stability"] = vq.expected_stability(
-            [r["outcome"] for r in record["runs"]], *vq.constants())
-        record["decision"]["baseline"]["acceptance_share"] = 0.99
+        record = build_record(["rejected", "accepted"] * 20, action="adopt")
+        record["throughput"]["acceptance_share"] = 0.505
+        record["decision"]["baseline"]["acceptance_share"] = 0.505
         errors = vq.validate(record)
         self.assertTrue(any("снижение доли приёмки" in e for e in errors), errors)
 
+    def test_rounding_cannot_create_throughput_growth(self):
+        record = adopting_record()
+        actual = len(record["runs"]) / (record["throughput"]["series_minutes"] / 60)
+        record["decision"]["baseline"]["accepted_per_hour"] = actual
+        record["throughput"]["accepted_per_hour"] = actual + 0.009
+        self.assertTrue(any("нет роста принятых задач в час" in error
+                            for error in vq.validate(record)))
+
     def test_adopt_blocked_on_false_admissions_growth(self):
-        record = build_record(["accepted"] * 20, action="adopt",
+        record = build_record(["accepted"] * 40, action="adopt",
                               baseline={"accepted_per_hour": 6.0, "acceptance_share": 0.9,
                                         "false_admissions": 1},
                               false_admission_ids=("r00", "r02"))
@@ -331,10 +355,9 @@ class AdoptionBlockingTests(unittest.TestCase):
                 run["outcome"] = "rejected"
         accepted = sum(1 for r in record["runs"] if r["outcome"] == "accepted")
         hours = record["throughput"]["series_minutes"] / 60
-        record["throughput"]["acceptance_share"] = accepted / 20
+        record["throughput"]["acceptance_share"] = accepted / len(record["runs"])
         record["throughput"]["accepted_per_hour"] = round(accepted / hours, 4)
-        record["decision"]["stability"] = vq.expected_stability(
-            [r["outcome"] for r in record["runs"]], *vq.constants())
+        record["decision"]["stability"] = "не годна"
         errors = vq.validate(record)
         self.assertTrue(any("отложенной выборке" in e for e in errors), errors)
 

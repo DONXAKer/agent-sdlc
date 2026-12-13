@@ -260,6 +260,10 @@ class ReviewValidateTests(unittest.TestCase):
         spec.loader.exec_module(module)
         clean = {"claims": [], "findings": [], "scope": [], "regressions": []}
         self.assertEqual([], module.blocking_errors(dict(clean)))
+        invariant = {"confirmation": "unconfirmed", "missing_evidence": "нет результата проверки"}
+        errors = module.blocking_errors(dict(clean, invariants=[invariant],
+                                             invariants_semantics="confirmed-only"))
+        self.assertTrue(any("invariants[0].confirmation" in error for error in errors))
         self.assertEqual([], module.blocking_errors(dict(clean, completeness={"coverage": "full"})))
         for coverage in ("partial", "empty", "crashed"):
             blocked = module.blocking_errors(dict(clean, completeness={"coverage": coverage}))

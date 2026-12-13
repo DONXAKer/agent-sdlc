@@ -45,6 +45,14 @@ class StateContractTests(unittest.TestCase):
         self.assertTrue(state_contract.validate_state(state))
         review["invariants_semantics"] = "confirmed-only"
         self.assertEqual([], state_contract.validate_state(state))
+        for confirmation in ("suspected", "unconfirmed"):
+            with self.subTest(confirmation=confirmation):
+                review["invariants"][0].update(confirmation=confirmation,
+                                               missing_evidence="нет результата проверки")
+                errors = state_contract.validate_state(state)
+                self.assertTrue(any("invariants[0].confirmation" in error for error in errors))
+        review["invariants"][0]["confirmation"] = "confirmed"
+        self.assertEqual([], state_contract.validate_state(state))
         review["invariants_semantics"] = "other"
         self.assertTrue(state_contract.validate_state(state))
 

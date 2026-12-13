@@ -169,7 +169,7 @@
         },
         "stability": {
           "type": "string",
-          "description": "Значение stability_states из sdlc-constants.json либо пояснение «не измерено» при числе измеримых прогонов меньше p_chart.minimum_n"
+          "description": "Сводное состояние по отдельным p-картам заявленных задач. Приоритет: «нестабильна», «не измерено», «не годна», «годна»."
         },
         "false_admissions": {
           "type": "integer",

@@ -142,13 +142,16 @@ def validate(record):
             errors.append("params.context должно быть положительным числом")
 
     screening, holdout = record["screening"], record["holdout"]
+    previous_error_count = len(errors)
     for name, value in (("screening", screening), ("holdout", holdout)):
         if not isinstance(value, list) or not value or not all(non_empty_str(t) for t in value):
             errors.append(f"{name} должен быть непустым списком строк")
-    if isinstance(screening, list) and isinstance(holdout, list):
-        overlap = sorted(set(screening) & set(holdout))
-        if overlap:
-            errors.append(f"отложенная выборка пересекается со скринингом: {', '.join(overlap)}")
+    if len(errors) != previous_error_count:
+        return errors
+    screening_tasks, holdout_tasks = set(screening), set(holdout)
+    overlap = sorted(screening_tasks & holdout_tasks)
+    if overlap:
+        errors.append(f"отложенная выборка пересекается со скринингом: {', '.join(overlap)}")
 
     runs = record["runs"]
     if not isinstance(runs, list) or not runs:
@@ -156,10 +159,12 @@ def validate(record):
         runs = []
 
     seen_ids = set()
-    known_tasks = set(screening or []) | set(holdout or [])
-    per_task = {}
+    known_tasks = screening_tasks | holdout_tasks
+    per_task = {task: {"outcomes": [], "orders": []} for task in known_tasks}
+    valid_runs = []
     for index, run in enumerate(runs):
         where = f"runs[{index}]"
+        previous_error_count = len(errors)
         if not isinstance(run, dict):
             errors.append(f"{where} должен быть объектом")
             continue
@@ -199,27 +204,24 @@ def validate(record):
                     continue
                 if not is_number(value) or value < 0:
                     errors.append(f"{where}: time_minutes.{key} должен быть числом >= 0 или null")
-        if non_empty_str(task) and task in known_tasks:
-            entry = per_task.setdefault(task, {"measurable": 0, "orders": []})
-            if outcome in ("accepted", "rejected"):
-                entry["measurable"] += 1
-            if run.get("pair_order") in (1, 2):
-                entry["orders"].append(run["pair_order"])
+        if len(errors) == previous_error_count:
+            valid_runs.append(run)
+            per_task[task]["outcomes"].append(outcome)
+            per_task[task]["orders"].append(run["pair_order"])
 
+    series_states = set()
     for task in sorted(per_task):
         entry = per_task[task]
-        if entry["measurable"] < MIN_REPEATS:
-            errors.append(f"задача {task}: {entry['measurable']} измеримых прогонов, нужно не "
+        measured = sum(outcome != "env_error" for outcome in entry["outcomes"])
+        if measured < MIN_REPEATS:
+            errors.append(f"задача {task}: {measured} измеримых прогонов, нужно не "
                           f"менее {MIN_REPEATS} повторов; ошибки среды не считаются повторами")
         orders = entry["orders"]
         if any(orders[i] == orders[i - 1] for i in range(1, len(orders))):
             errors.append(f"задача {task}: нет чередования порядка пар — две позиции подряд "
                           f"с одинаковым pair_order")
+        series_states.add(expected_stability(entry["outcomes"], p_chart, stability_states))
 
-    valid_runs = [run for run in runs
-                  if isinstance(run, dict) and run.get("outcome") in OUTCOMES
-                  and isinstance(run.get("time_minutes"), dict)
-                  and set(run.get("time_minutes", {})) == set(TIME_CATEGORIES)]
     total_minutes = 0.0
     incomplete = False
     for run in valid_runs:
@@ -233,7 +235,6 @@ def validate(record):
     env_errors = sum(1 for run in valid_runs if run["outcome"] == "env_error")
     measurable = accepted + rejected
     false_admissions = sum(1 for run in valid_runs if run.get("false_admission") is True)
-    outcomes = [run["outcome"] for run in valid_runs]
 
     throughput = record["throughput"]
     if not isinstance(throughput, dict) or set(throughput) != set(THROUGHPUT_KEYS):
@@ -246,6 +247,8 @@ def validate(record):
         errors.append(f"throughput.series_minutes должно быть равно сумме категорий прогонов "
                       f"({total_minutes})")
     series_hours = total_minutes / 60
+    expected_share = None
+    expected_rate = 0.0
     if measurable == 0:
         if throughput.get("acceptance_share") is not None:
             errors.append("acceptance_share должна быть null, когда измеримых прогонов нет")
@@ -289,14 +292,15 @@ def validate(record):
     if decision.get("false_admissions") != false_admissions:
         errors.append(f"decision.false_admissions должно быть равно {false_admissions} "
                       f"по отметкам прогонов")
-    expected_state = expected_stability(outcomes, p_chart, stability_states)
+    expected_state = next((state for state in ("нестабильна", NOT_MEASURED, "не годна", "годна")
+                           if state in series_states), NOT_MEASURED)
     stability = decision.get("stability")
     allowed_states = list(stability_states) + [NOT_MEASURED]
     if stability not in allowed_states:
         errors.append(f"decision.stability должен быть одним из {', '.join(allowed_states)}")
     elif stability != expected_state:
         errors.append(f"decision.stability должно быть «{expected_state}» по пересчёту p-карты "
-                      f"({measurable} измеримых прогонов)")
+                      f"для отдельных задач")
     baseline = decision.get("baseline")
     if not isinstance(baseline, dict) or set(baseline or {}) != set(BASELINE_KEYS):
         errors.append(f"decision.baseline должен содержать ровно {', '.join(BASELINE_KEYS)}")
@@ -317,18 +321,16 @@ def validate(record):
         if stability not in stability_states or stability == "нестабильна":
             errors.append("внедрение заблокировано: стабильность не измерена или серия нестабильна")
         if is_number(baseline.get("accepted_per_hour")) and \
-                is_number(throughput.get("accepted_per_hour")) and \
-                throughput["accepted_per_hour"] <= baseline["accepted_per_hour"]:
+                expected_rate <= baseline["accepted_per_hour"]:
             errors.append("внедрение заблокировано: нет роста принятых задач в час относительно "
                           "базового маршрута")
-        if is_number(baseline.get("acceptance_share")) and \
-                is_number(throughput.get("acceptance_share")) and \
-                throughput["acceptance_share"] < baseline["acceptance_share"]:
+        if is_number(baseline.get("acceptance_share")) and expected_share is not None and \
+                expected_share < baseline["acceptance_share"]:
             errors.append("внедрение заблокировано: снижение доли приёмки")
         if is_number(baseline.get("false_admissions")) and \
                 false_admissions > baseline["false_admissions"]:
             errors.append("внедрение заблокировано: рост ложных допусков")
-        holdout_accepted = any(run.get("outcome") == "accepted" and run.get("task") in set(holdout)
+        holdout_accepted = any(run["outcome"] == "accepted" and run["task"] in holdout_tasks
                                for run in valid_runs)
         if not holdout_accepted:
             errors.append("внедрение заблокировано: нет принятого прогона на отложенной выборке")

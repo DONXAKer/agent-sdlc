@@ -65,6 +65,15 @@ def extract_json(text: str):
         return None, f"JSON не разбирается: {e}"
 
 
+def invariant_confirmation_errors(review):
+    invariants = review.get("invariants")
+    if review.get("invariants_semantics") != "confirmed-only" or not isinstance(invariants, list):
+        return []
+    return [f"invariants[{i}].confirmation: свойство должно быть подтверждено"
+            for i, item in enumerate(invariants)
+            if isinstance(item, dict) and item.get("confirmation") in ("suspected", "unconfirmed")]
+
+
 def blocking_errors(review):
     """Верни блокирующие категории с учётом legacy-семантики invariants."""
     errors = []
@@ -73,6 +82,7 @@ def blocking_errors(review):
         errors.append('invariants_semantics должен быть confirmed-only')
     if review.get('invariants') and marker != 'confirmed-only':
         errors.append('legacy invariants без подтверждённой семантики блокируют приёмку')
+    errors.extend(invariant_confirmation_errors(review))
     if any(review.get(section) for section in ('findings', 'scope', 'regressions')):
         errors.append('ответ ревью содержит блокирующую находку')
     completeness = review.get('completeness')
@@ -230,6 +240,7 @@ def validate(review, intent_claims: set, paths: set, primary_paths=None, artifac
                 errors.append(f"{where}: confirmation «{f.get('confirmation')}» вне словаря {sorted(CONFIRMATION)}")
             if f.get("confirmation") in ("suspected", "unconfirmed") and not str(f.get("missing_evidence") or "").strip():
                 errors.append(f"{where}: неподтверждённый вывод без причины в missing_evidence")
+    errors.extend(invariant_confirmation_errors(review))
     if not isinstance(review.get("retry_instruction", ""), str):
         errors.append("retry_instruction не строка")
     review.setdefault("retry_instruction", "")

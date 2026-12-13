@@ -1,6 +1,6 @@
 {
   "files": {
-    "README.md": "b4f0b0e8f8f13798ad895438b5f898b09d648dee7fffab419c8a02c10434a98b",
+    "README.md": "4ae3ad5d1b7d0e1f1d20848d508d0c6d3389f1e4190bd724888c936d60dba8f2",
     "agents/sdlc-claims.toml": "52a25c051024c019bc9cda0d6c9af138402a02bd56d90b2fdfcd300897efefd6",
     "agents/sdlc-locator.toml": "5beb06c4f74458b08d6ed502527dc51590bcc85e650ddab4e4cdc1f920965afd",
     "agents/sdlc-methodologist.toml": "99b2d9507b9aff22084c149df1c72ce9d97dbab68cde13ea118552fe0fc5c634",
@@ -17,7 +17,7 @@
     "skills/sdlc-retro/SKILL.md": "b8085a8b0ce83c14d15b92ed364851e9fabfdfd650bde93452c8e2d07ced3f98",
     "skills/sdlc-run/SKILL.md": "c0e98bc0b72b3569b3014d7459162cf97c6ce60bd9f1dd86ea1189872fb5200c",
     "skills/sdlc-run/references/SDLC.md": "17bdfec11c7f8c25155a4418107d541089049564f71af39562fb0ca761557c16",
-    "skills/sdlc-run/references/implementation-contract.md": "b64f0b22022cf835d150dc5e9251a622a04177a8e9ae6532a170e66fc838babe",
+    "skills/sdlc-run/references/implementation-contract.md": "646ec3fb68307e587eb70118c6860690e2dad3b2e11fa81aad4533fabd68e139",
     "skills/sdlc-run/references/process-quality.md": "8c210342f7c8e97e6bf2a3ffc31f6571c3fc7885094e8e27272314a97e47f71a",
     "skills/sdlc-run/references/profiles/guided.md": "8a97f29e1b051fcf41ab438aa35616361b758e0c95c9e4254eb6efe54e3fbd83",
     "skills/sdlc-run/references/review-workflow.md": "ca13083afd7eef933fdd27a1313836acd9dfd822e2b17a880964035c43ee1dcd",

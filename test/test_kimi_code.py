@@ -1,5 +1,6 @@
 """Проверки самостоятельного комплекта Kimi Code."""
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -11,6 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'implementations/kimi-code'
 CODEX = ROOT / 'implementations/codex'
+spec = importlib.util.spec_from_file_location('distribution', ROOT / 'tools/distribution.py')
+distribution = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(distribution)
 
 
 def install(source, project, *args):
@@ -30,10 +34,11 @@ class KimiCodeTests(unittest.TestCase):
             relative = source.relative_to(CODEX)
             target = SOURCE / relative
             if source.name == 'SKILL.md':
-                expected = source.read_text(encoding='utf-8').replace(
-                    'Общий контракт Codex', 'Общий контракт Kimi Code',
-                ).replace('../sdlc-', '${KIMI_SKILL_DIR}/../sdlc-')
-                self.assertEqual(target.read_text(encoding='utf-8'), expected, str(relative))
+                expected = distribution.kimi_skill_text(source.read_text(encoding='utf-8'))
+                text = target.read_text(encoding='utf-8')
+                self.assertEqual(text, expected, str(relative))
+                for alien in ('Codex', '$sdlc-', '.agents/skills', '.codex/sdlc-profile-manifest'):
+                    self.assertNotIn(alien, text, f'{relative}: обращение к среде Codex «{alien}»')
             else:
                 self.assertEqual(source.read_bytes(), target.read_bytes(), str(relative))
 

@@ -65,7 +65,7 @@ Preflight shell-команд использует PATH и пути проект�
 В `.sdlc/gate-context.json` для этой точной команды объяви `TASK` от `slug` и `PATCH` от `chunk_patch`.
 Запусти `attempt-evidence.py run-gate` с именем гейта через `--gate`.
 Исполнитель загружает Python-файл из каталога `skills/sdlc-verify/tools/gates/` активной установки. Аргументы передаются без оболочки.
-Для Codex используй зарегистрированную установку. Для Qwen укажи путь к доверенному manifest поставки в `SDLC_PROFILE_MANIFEST`.
+Для Codex используй зарегистрированную установку. Для Qwen укажи путь к доверенному manifest поставки в `SDLC_PROFILE_MANIFEST`. В средах кроме Codex и Qwen profile manifest не сохраняется: проверка профиля перед prepare пропускается, квитанция prepare фиксирует отсутствие профиля, а `profile-gate` недоступен и его отсутствие — блокер.
 Квитанция сохраняет имя гейта, источник команды, хэши входов и патча, вывод и код завершения.
 
 Запусти `python test_package.py`. Для архива выполни `python package.py`.

@@ -34,10 +34,11 @@ class QwenCodeTests(unittest.TestCase):
             relative = source.relative_to(CODEX)
             target = SOURCE / relative
             if source.name == 'SKILL.md':
-                expected = source.read_text(encoding='utf-8').replace(
-                    'Общий контракт Codex', 'Общий контракт Qwen Code',
-                ) + distribution.QWEN_SKILL_FOOTER
-                self.assertEqual(target.read_text(encoding='utf-8'), expected, str(relative))
+                expected = distribution.qwen_skill_text(source.read_text(encoding='utf-8'))
+                text = target.read_text(encoding='utf-8')
+                self.assertEqual(text, expected, str(relative))
+                for alien in ('Codex', '$sdlc-', '.agents/skills', '.codex/sdlc-profile-manifest'):
+                    self.assertNotIn(alien, text, f'{relative}: обращение к среде Codex «{alien}»')
             else:
                 self.assertEqual(source.read_bytes(), target.read_bytes(), str(relative))
 

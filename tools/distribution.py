@@ -27,6 +27,59 @@ QWEN_SKILL_FOOTER = (
     '\nНавыки вызываются как /sdlc-<этап> или инструментом skill по имени sdlc-*.\n'
     'Роли вызываются инструментом agent с subagent_type sdlc-claims, sdlc-locator, sdlc-reviewer или sdlc-methodologist.\n'
 )
+# Проверка профиля перед prepare описана для установки Codex. Среды без сохранённого
+# profile manifest получают собственный текст: пропуск с явным основанием в квитанции.
+CODEX_PROFILE_GUARD = (
+    'Если skills установлены в `.agents/skills`, перед prepare проверь `profile_guard.py <корень установки> <корень установки>/.codex/sdlc-profile-manifest.json`.\n'
+    'Без `SDLC_PROFILE_MANIFEST` guard использует этот сохранённый установщиком manifest; явная переменная имеет приоритет. Не собирай manifest из текущих установленных файлов.\n'
+    'Отсутствие или расхождение сохранённого manifest, неверный явный путь и смешанная установка блокируют ready-квитанцию. Повтори установку из проверенной поставки.'
+)
+
+
+def no_manifest_guard(skills_dir, environment, extra=''):
+    """Текст проверки профиля для среды без сохранённого manifest."""
+    return (
+        f'Навыки установлены в `{skills_dir}`; комплект {environment} не сохраняет profile manifest.\n'
+        'Проверка профиля перед prepare пропускается с явным основанием: квитанция prepare фиксирует отсутствие профиля. Не собирай manifest из установленных файлов.\n'
+        + (extra or f'Гейт `profile-gate` в {environment} недоступен: отсутствующий проверяющий — блокер. Не объявляй такой этап пройденным.')
+    )
+
+
+CURSOR_PROFILE_GUARD = no_manifest_guard('.cursor/skills', 'Cursor')
+KIMI_PROFILE_GUARD = no_manifest_guard(
+    '.kimi-code/skills', 'Kimi Code',
+    extra='Установщик сохраняет запись `.kimi-code/sdlc-installation.json`. Гейт `profile-gate` в Kimi Code недоступен: отсутствующий проверяющий — блокер. Не объявляй такой этап пройденным.')
+OPENCODE_PROFILE_GUARD = no_manifest_guard('.opencode/skills', 'OpenCode')
+QWEN_PROFILE_GUARD = no_manifest_guard(
+    '.qwen/skills', 'Qwen Code',
+    extra='Установщик сохраняет запись `.qwen/sdlc-installation.json`. Для гейта `profile-gate` укажи путь к доверенному manifest поставки в `SDLC_PROFILE_MANIFEST`; без переменной гейт недоступен, отсутствующий проверяющий — блокер.')
+
+
+def cursor_skill_text(text):
+    return (text.replace(CODEX_PROFILE_GUARD, CURSOR_PROFILE_GUARD)
+                .replace('Codex', 'Cursor')
+                .replace('$sdlc-', '/sdlc-'))
+
+
+def kimi_skill_text(text):
+    return (text.replace(CODEX_PROFILE_GUARD, KIMI_PROFILE_GUARD)
+                .replace('Общий контракт Codex', 'Общий контракт Kimi Code')
+                .replace('../sdlc-', '${KIMI_SKILL_DIR}/../sdlc-')
+                .replace('$sdlc-', '/skill:sdlc-'))
+
+
+def qwen_skill_text(text):
+    return (text.replace(CODEX_PROFILE_GUARD, QWEN_PROFILE_GUARD)
+                .replace('Общий контракт Codex', 'Общий контракт Qwen Code')
+                .replace('$sdlc-', '/sdlc-')
+                + QWEN_SKILL_FOOTER)
+
+
+def opencode_skill_text(text):
+    return (text.replace(CODEX_PROFILE_GUARD, OPENCODE_PROFILE_GUARD)
+                .replace('Codex', 'OpenCode')
+                .replace('$sdlc-', 'sdlc-')
+                + '\nЗагрузи нужный навык инструментом skill по имени sdlc-*.\nВызывай роли инструментом subagent с новым контекстом.\nПередай роли абсолютный путь к установленному ../sdlc-run/references/SDLC.md.\n')
 TEMPLATES = {
     'intent': ('intent',), 'gates': ('intent',),
     'readiness': ('intent', 'plan'), 'exploration-report': ('explore',),
@@ -123,25 +176,22 @@ def generated(root):
     # Cursor использует те же ресурсы. Меняются только обращения к среде и вызовы навыков.
     for path, data in codex_skills.items():
         if path.name == 'SKILL.md':
-            data = data.decode('utf-8').replace('Codex', 'Cursor').replace('$sdlc-', '/sdlc-').encode('utf-8')
+            data = cursor_skill_text(data.decode('utf-8')).encode('utf-8')
         desired[CURSOR / path.relative_to(CODEX)] = data
     # Kimi Code дополнительно получает абсолютные ссылки на ресурсы через KIMI_SKILL_DIR.
     for path, data in codex_skills.items():
         if path.name == 'SKILL.md':
-            data = data.decode('utf-8').replace('Общий контракт Codex', 'Общий контракт Kimi Code').replace('../sdlc-', '${KIMI_SKILL_DIR}/../sdlc-').encode('utf-8')
+            data = kimi_skill_text(data.decode('utf-8')).encode('utf-8')
         desired[KIMI / path.relative_to(CODEX)] = data
     # Qwen Code загружает навыки из .qwen/skills и роли из .qwen/agents; относительные пути ресурсов сохраняются.
     for path, data in codex_skills.items():
         if path.name == 'SKILL.md':
-            text = data.decode('utf-8').replace('Общий контракт Codex', 'Общий контракт Qwen Code')
-            data = (text + QWEN_SKILL_FOOTER).encode('utf-8')
+            data = qwen_skill_text(data.decode('utf-8')).encode('utf-8')
         desired[QWEN / path.relative_to(CODEX)] = data
     # OpenCode загружает навыки по имени через инструмент skill.
     for path, data in codex_skills.items():
         if path.name == 'SKILL.md':
-            text = data.decode('utf-8').replace('Codex', 'OpenCode').replace('$sdlc-', 'sdlc-')
-            text += '\nЗагрузи нужный навык инструментом skill по имени sdlc-*.\nВызывай роли инструментом subagent с новым контекстом.\nПередай роли абсолютный путь к установленному ../sdlc-run/references/SDLC.md.\n'
-            data = text.encode('utf-8')
+            data = opencode_skill_text(data.decode('utf-8')).encode('utf-8')
         desired[OPENCODE / path.relative_to(CODEX)] = data
     return desired
 

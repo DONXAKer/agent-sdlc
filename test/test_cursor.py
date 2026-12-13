@@ -101,7 +101,10 @@ class CursorTests(unittest.TestCase):
             relative = source.relative_to(ROOT / 'implementations/codex')
             self.assertEqual(source.read_bytes(), (SOURCE / relative).read_bytes(), str(relative))
         for skill in (SOURCE / 'skills').glob('*/SKILL.md'):
-            self.assertNotIn('Общий контракт Codex', skill.read_text(encoding='utf-8'))
+            text = skill.read_text(encoding='utf-8')
+            self.assertNotIn('Общий контракт Codex', text)
+            for alien in ('Codex', '$sdlc-', '.agents/skills', '.codex/sdlc-profile-manifest'):
+                self.assertNotIn(alien, text, f'{skill.parent.name}: обращение к среде Codex «{alien}»')
 
 
 if __name__ == '__main__':

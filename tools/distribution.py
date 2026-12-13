@@ -323,9 +323,9 @@ def package(root=ROOT, revision=None):
     dest.mkdir(exist_ok=True)
     version = json.loads((root / CODEX / 'manifest.json').read_text(encoding='utf-8'))['version']
     archives = []
-    for variant, base in (('codex', CODEX), ('claude-code', CLAUDE), ('kimi-code', KIMI), ('opencode', OPENCODE), ('qwen-code', QWEN)):
+    for variant, base in (('codex', CODEX), ('cursor', CURSOR), ('claude-code', CLAUDE), ('kimi-code', KIMI), ('opencode', OPENCODE), ('qwen-code', QWEN)):
         payload = selected_files(root, inventory(root)[variant])
-        if variant in ('codex', 'kimi-code', 'opencode', 'qwen-code'):
+        if variant in ('codex', 'cursor', 'kimi-code', 'opencode', 'qwen-code'):
             entries = {p.relative_to(base).as_posix(): data for p, data in payload.items()}
         else:
             entries = {p.as_posix(): data for p, data in payload.items()}

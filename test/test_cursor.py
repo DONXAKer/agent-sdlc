@@ -1,6 +1,7 @@
 """Проверки установки комплекта Cursor и синхронизации ресурсов."""
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -91,6 +92,13 @@ class CursorTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding='utf-8'), 'Локальная версия')
             self.assertEqual(other.read_text(encoding='utf-8'), 'Другое правило')
+
+    def test_distribution_inventory_covers_kit(self):
+        listing = json.loads((ROOT / 'distribution-files.json').read_text(encoding='utf-8'))['cursor']
+        manifest = json.loads((SOURCE / 'manifest.json').read_text(encoding='utf-8'))
+        expected = {'implementations/cursor/' + name for name in manifest['files']}
+        expected |= {'implementations/cursor/' + name for name in ('README.md', 'install-cursor.py', 'manifest.json')}
+        self.assertEqual(set(listing), expected)
 
     def test_native_layout_and_shared_resources(self):
         self.assertEqual(len(list((SOURCE / 'skills').glob('*/SKILL.md'))), 10)

@@ -130,7 +130,7 @@ State-first Runner хранит каноническое состояние в `
 не стартует: команда сборки, команда тестов, сверка diff со списком файлов из плана, проверка
 на обход тестов и ревью независимым агентом. Остальное включается поверх; чего ещё нет — живёт в долге набора с подписью.
 
-Готовые комплекты для Codex, Claude Code, Kimi Code и Qwen Code покрывают семь этапов, калибровку гейтов посевом и ретроспективу методологии.
+Готовые комплекты для Codex, Claude Code, Cursor, Kimi Code, OpenCode и Qwen Code покрывают семь этапов, калибровку гейтов посевом и ретроспективу методологии.
 Для мелких правок используй правила раздела «Мелкий виток» в [`SDLC.md`](SDLC.md).
 Команды установки приведены ниже.
 
@@ -153,8 +153,8 @@ cd agent-sdlc
 Тег сборки имеет вид `main-<номер запуска>-<короткий SHA>`. Артефакты также доступны в workflow.
 Тег `v<версия>` публикует отдельный версионный релиз.
 
-Внутри комплектов Codex, Kimi Code и Qwen Code установщик лежит в корне. После распаковки перейди в `agent-sdlc-codex/`, `agent-sdlc-kimi-code/` или `agent-sdlc-qwen-code/`
-и замени команду установки из соответствующего раздела ниже на `python install-codex.py`, `python install-kimi-code.py` или `python install-qwen-code.py`.
+Внутри комплектов Codex, Cursor, Kimi Code, OpenCode и Qwen Code установщик лежит в корне. После распаковки перейди в `agent-sdlc-codex/`, `agent-sdlc-cursor/`, `agent-sdlc-kimi-code/`, `agent-sdlc-opencode/` или `agent-sdlc-qwen-code/`
+и замени команду установки из соответствующего раздела ниже или из README комплекта на `python install-codex.py`, `python install-cursor.py`, `python install-kimi-code.py`, `python install-opencode.py` или `python install-qwen-code.py`.
 Для Claude Code перейди в `agent-sdlc-claude-code/` и выполни те же команды `bash install.sh`.
 Файл `SHA256SUMS` содержит контрольные суммы ZIP.
 
@@ -169,7 +169,10 @@ docker pull ghcr.io/donxaker/agent-sdlc:<версия>
 docker create --name agent-sdlc ghcr.io/donxaker/agent-sdlc:<версия>
 docker cp agent-sdlc:/packages/agent-sdlc-codex.zip .
 docker cp agent-sdlc:/packages/agent-sdlc-claude-code.zip .
+docker cp agent-sdlc:/packages/agent-sdlc-cursor.zip .
 docker cp agent-sdlc:/packages/agent-sdlc-kimi-code.zip .
+docker cp agent-sdlc:/packages/agent-sdlc-opencode.zip .
+docker cp agent-sdlc:/packages/agent-sdlc-qwen-code.zip .
 docker cp agent-sdlc:/packages/SHA256SUMS .
 docker rm agent-sdlc
 ```
@@ -273,6 +276,27 @@ python implementations/qwen-code/install-qwen-code.py --project "/путь/к/п
 Если скачивал ZIP, скачай свежий архив и запусти установщик из него.
 После обновления открой новую сессию агента.
 
+Обновление действующей установки — обратимая миграция:
+
+- Установщик заменяет только файлы из манифеста комплекта, которые отличаются от установленных.
+  Пользовательские настройки, чужие навыки, агенты, правила и прочие файлы сохраняются.
+  Исключение — `install.sh` Claude Code: он сверяет и заменяет `sdlc-*` навыки целиком, поэтому
+  добавленные внутрь навыка файлы переезжают в резервную копию вместе с прежней версией.
+- Отличающиеся файлы перед заменой копируются в резервную копию `sdlc-backup-*`
+  внутри каталога установки (`.codex/`, `.cursor/`, `.kimi-code/`, `.opencode/`, `.qwen/`, `~/.claude/`).
+  Откат — скопируй файлы из резервной копии обратно поверх установленных.
+- Комплекты с записью об установке (Codex, Kimi Code, Qwen Code) и `install.sh` Claude Code
+  дополнительно переносят в резервную копию и удаляют файлы `sdlc-*`, которых больше нет в комплекте.
+  Установщики Cursor и OpenCode заменяют файлы из манифеста и не удаляют осиротевшие копии.
+- Состояние незавершённых витков установщик не затрагивает: артефакты витков живут в проекте
+  (каталоги slug, `.sdlc/`, набор гейтов) и остаются доступными. Продолжи прерванный виток
+  в новой сессии тем же slug. Старые витки state-first Runner с `state.json` продолжай в Runner;
+  переносимые комплекты их автоматически не мигрируют.
+- Установка с нуля выполняется той же командой в пустой каталог: установщик создаёт структуру,
+  а комплекты с записью об установке — также фиксируют состав установленных файлов.
+- После обновления запусти установщик с `--check`: нулевой результат подтверждает,
+  что установленная копия совпадает с комплектом.
+
 ## Сборка комплектов
 
 Этот раздел предназначен для сопровождения репозитория. Выполни команды из его корня.
@@ -288,8 +312,8 @@ python check.py
 python tools/distribution.py package
 ```
 
-Команда `sync` обновляет установочные ресурсы Claude Code, копирует общие ресурсы в Codex, Cursor, Kimi Code и Qwen Code,
-преобразует навыки Codex для Cursor, Kimi Code и Qwen Code и пересчитывает манифесты Codex, Cursor, Kimi Code и Qwen Code.
+Команда `sync` обновляет установочные ресурсы Claude Code, копирует общие ресурсы в Codex, Cursor, Kimi Code, OpenCode и Qwen Code,
+преобразует навыки Codex для Cursor, Kimi Code, OpenCode и Qwen Code и пересчитывает манифесты Codex, Cursor, Kimi Code, OpenCode и Qwen Code.
 Команда `preview` показывает пути и diff ожидаемых изменений без записи файлов.
 Исходные тексты навыков и роли остаются отдельными для каждой реализации.
 Команда `package` проверяет актуальность ресурсов и упаковывает текущие файлы.
@@ -298,8 +322,10 @@ python tools/distribution.py package
 Результат в `dist/`:
 
 - `agent-sdlc-codex.zip` — самостоятельный комплект Codex;
+- `agent-sdlc-cursor.zip` — самостоятельный комплект Cursor;
 - `agent-sdlc-claude-code.zip` — комплект Claude Code с установщиком;
 - `agent-sdlc-kimi-code.zip` — самостоятельный комплект Kimi Code;
+- `agent-sdlc-opencode.zip` — самостоятельный комплект OpenCode;
 - `agent-sdlc-qwen-code.zip` — самостоятельный комплект Qwen Code;
 - `SHA256SUMS` — контрольные суммы архивов.
 

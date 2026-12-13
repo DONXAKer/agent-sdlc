@@ -160,6 +160,7 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual((self.root / relative).read_bytes(), expected)
         listing = distribution.inventory(self.root)
         for variant, key in ((distribution.CODEX, 'codex'), (distribution.CLAUDE, 'claude-code'),
+                             (distribution.CURSOR, 'cursor'),
                              (distribution.KIMI, 'kimi-code'), (distribution.OPENCODE, 'opencode'),
                              (distribution.QWEN, 'qwen-code')):
             relative = next(path for path in copies if path.is_relative_to(variant))
@@ -228,6 +229,22 @@ class DistributionTests(unittest.TestCase):
         subprocess.run([sys.executable, str(install), '--project', str(dest)], check=True)
         subprocess.run([sys.executable, str(install), '--project', str(dest), '--check'], check=True)
         subprocess.run([sys.executable, str(dest / '.qwen/skills/sdlc-verify/tools/flow-verdict.py'),
+                        '--metrics', str(dest)], check=True)
+
+    def test_cursor_archive_installs_without_checkout(self):
+        (self.root / distribution.CURSOR / '.env').write_bytes(b'LOCAL_SECRET_SENTINEL')
+        archives = {path.name: path for path in distribution.package(self.root, revision='test-revision')}
+        unpacked = Path(self.temp.name) / 'cursor-распаковано'
+        with zipfile.ZipFile(archives['agent-sdlc-cursor.zip']) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertNotIn('agent-sdlc-cursor/.env', archive.namelist())
+            archive.extractall(unpacked)
+        install = unpacked / 'agent-sdlc-cursor/install-cursor.py'
+        dest = Path(self.temp.name) / 'cursor-установка'
+        dest.mkdir(parents=True)
+        subprocess.run([sys.executable, str(install), str(dest)], check=True)
+        subprocess.run([sys.executable, str(install), str(dest), '--check'], check=True)
+        subprocess.run([sys.executable, str(dest / '.cursor/skills/sdlc-verify/tools/flow-verdict.py'),
                         '--metrics', str(dest)], check=True)
 
     def test_automation_includes_generated_qwen_code_changes(self):

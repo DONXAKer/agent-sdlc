@@ -45,6 +45,9 @@ python implementations/cursor/install-cursor.py /путь/к/проекту --ch
 Локальные `.env` и другие незаявленные файлы исходного каталога не устанавливаются.
 Ссылки и Windows reparse point в путях источника и назначения блокируют установку.
 
+Для ZIP выполни `python tools/distribution.py package`. Архив появится в `dist/agent-sdlc-cursor.zip`.
+В распакованном ZIP перейди в `agent-sdlc-cursor/` и используй `python install-cursor.py <корень проекта>` с теми же аргументами.
+
 ## Точки запуска
 
 Запусти новый чат Cursor и вызови `/sdlc-run <slug>` с явным корнем проекта.

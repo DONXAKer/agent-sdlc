@@ -1,0 +1,13 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "automatic-gates",
+  "to": "independent-review",
+  "kind": "next",
+  "at": "2026-12-01T09:40:00Z",
+  "review": {
+    "executor": "agent-executor-1",
+    "reviewer": "agent-reviewer-2",
+    "narrative_withheld": true
+  }
+}

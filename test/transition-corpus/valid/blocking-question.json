@@ -1,0 +1,9 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "intent-statement",
+  "to": "question-resolution",
+  "kind": "next",
+  "at": "2026-12-01T09:10:00Z",
+  "basis": "запрос допускает два толкования; блокирующий вопрос сохранён"
+}

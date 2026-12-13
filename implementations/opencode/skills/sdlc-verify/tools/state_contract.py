@@ -23,6 +23,64 @@ if not SCHEMA_DIR.is_dir():
 STATE_VERSION = "agent-sdlc/state/v1"
 REVIEW_VERSION = "agent-sdlc/verify-review/v1"
 STOP_VERSION = "agent-sdlc/stop-report/v1"
+TRANSITION_VERSION = "agent-sdlc/transition/v1"
+VALIDATOR_VERSION = "agent-sdlc/state-contract-validator/v2"
+# Явный реестр версий схем: неизвестная версия отклоняется, а не угадывается.
+SCHEMA_FILES = {
+    STATE_VERSION: "agent-sdlc-state-v1.schema.json",
+    REVIEW_VERSION: "verify-review-v1.schema.json",
+    STOP_VERSION: "stop-report-v1.schema.json",
+    TRANSITION_VERSION: "transition-v1.schema.json",
+}
+# review-evidence-v1 версионируется именем файла; запись пакета не несёт schema_version.
+EVIDENCE_SCHEMA_FILE = "review-evidence-v1.schema.json"
+
+# Операции жизненного цикла (SDLC.md → «Жизненный цикл задачи и матрица ответственности»).
+# Машинные идентификаторы устойчивы; «skip» — единственное основание пропуска из матрицы,
+# «reuse» — разрешено переиспользование результата на неизменных входах и стратегии.
+OPERATIONS = {
+    "intent-statement": {"name": "Постановка результата", "stage": 1},
+    "readiness-check": {"name": "Проверка готовности", "stage": 1, "reuse": True},
+    "context-exploration": {"name": "Исследование контекста", "stage": 2, "reuse": True,
+                            "skip": "мелкий контур: первичное свидетельство вместо отчёта"},
+    "claims-derivation": {"name": "Независимый вывод claims", "stage": 2, "reuse": True,
+                          "skip": "гейт выключен либо мелкий контур"},
+    "question-resolution": {"name": "Решение вопросов", "stage": 3,
+                            "skip": "развилок нет — этап условный"},
+    "plan-draft": {"name": "Составление плана", "stage": 4},
+    "depth-fix": {"name": "Фиксация глубины", "stage": 4},
+    "patch-preparation": {"name": "Подготовка правки", "stage": 5},
+    "chunk-implementation": {"name": "Реализация chunk'а", "stage": 5,
+                             "skip": "шаг явно помечен «не потребовалось» с причиной в редакции плана"},
+    "automatic-gates": {"name": "Автоматические гейты", "stage": 6, "reuse": True,
+                        "skip": "⏭ с подписанной неприменимостью; зелёный прогон на неизменных входах переиспользуется"},
+    "independent-review": {"name": "Независимое ревью", "stage": 6},
+    "verdict-computation": {"name": "Вычисление вердикта", "stage": 6},
+    "human-acceptance": {"name": "Приёмка человеком", "stage": 7},
+    "publish-close": {"name": "Публикация и закрытие", "stage": 7,
+                      "skip": "разрешение не запрашивалось: поля «н/п»"},
+    "context-handoff": {"name": "Передача контекста", "stage": 7},
+    "stop": {"name": "Остановка", "stage": None},
+}
+LIFECYCLE_ORDER = [
+    "intent-statement", "readiness-check", "context-exploration", "claims-derivation",
+    "question-resolution", "plan-draft", "depth-fix", "patch-preparation",
+    "chunk-implementation", "automatic-gates", "independent-review", "verdict-computation",
+    "human-acceptance", "publish-close", "context-handoff",
+]
+NEXT_OPERATION = dict(zip(LIFECYCLE_ORDER, LIFECYCLE_ORDER[1:]))
+FORWARD_EDGES = set(NEXT_OPERATION.items())
+# Возвраты и ветвления сценариев жизненного цикла; каждое — из матрицы операций или сценариев SDLC.md.
+EXTRA_EDGES = {
+    ("intent-statement", "question-resolution"),   # блокирующий вопрос останавливает работу
+    ("question-resolution", "intent-statement"),   # требования обновлены в области ответа
+    ("plan-draft", "context-exploration"),         # доразведка при расхождении карты с планом
+    ("automatic-gates", "patch-preparation"),      # новая попытка после падения гейта
+    ("independent-review", "patch-preparation"),   # новая попытка после находок ревью
+    ("verdict-computation", "patch-preparation"),  # retry на новую попытку
+    ("human-acceptance", "patch-preparation"),     # возврат на доработку
+}
+TRANSITION_EDGES = FORWARD_EDGES | EXTRA_EDGES
 CLAIM_RE = re.compile(r"claim-[1-9][0-9]*$")
 LEGACY_REPORT_RE = re.compile(r"verification-report-(\d+)-attempt-(\d+)\.md")
 SHA_RE = re.compile(r"[a-f0-9]{64}$")
@@ -48,6 +106,15 @@ def load(path: Path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
+
+
+def unknown_version_errors(value, expected, where):
+    """Отказ при неизвестной версии: виток останавливается до записи, прежняя форма не подразумевается."""
+    if value == expected:
+        return []
+    if isinstance(value, str) and value.strip():
+        return [f"{where}.schema_version: неизвестная версия «{value}»; поддерживается «{expected}»; остановись до записи"]
+    return [f"{where}.schema_version: версия отсутствует; ожидается «{expected}»"]
 
 
 def expect_object(value, where, errors):
@@ -89,8 +156,7 @@ def _validate_review_structure(review, claim_ids=None):
     )
     if "invariants_semantics" in obj and obj["invariants_semantics"] != "confirmed-only":
         errors.append("review.invariants_semantics должен быть confirmed-only")
-    if obj.get("schema_version") != REVIEW_VERSION:
-        errors.append("review.schema_version: ожидается agent-sdlc/verify-review/v1")
+    errors.extend(unknown_version_errors(obj.get("schema_version"), REVIEW_VERSION, "review"))
     seen = set()
     claims = obj.get("claims")
     if not isinstance(claims, list):
@@ -194,8 +260,7 @@ def _validate_state_structure(state):
         {"schema_version", "slug", "stage", "claims", "gates", "attempts", "decisions", "verification", "migration"},
         errors,
     )
-    if obj.get("schema_version") != STATE_VERSION:
-        errors.append("state.schema_version: ожидается agent-sdlc/state/v1")
+    errors.extend(unknown_version_errors(obj.get("schema_version"), STATE_VERSION, "state"))
     if not isinstance(obj.get("slug"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", obj.get("slug", "")):
         errors.append("state.slug: недопустимый slug")
     if obj.get("stage") not in {"intent", "explore", "ask", "plan", "chunk", "verify", "handoff", "blocked"}:
@@ -292,7 +357,11 @@ def schema_errors(value, schema, document, where):
 
 
 def validate_review(review, claim_ids=None):
-    schema = load(SCHEMA_DIR / "verify-review-v1.schema.json")
+    if isinstance(review, dict):
+        version_errors = unknown_version_errors(review.get("schema_version"), REVIEW_VERSION, "review")
+        if version_errors:
+            return version_errors
+    schema = load(SCHEMA_DIR / SCHEMA_FILES[REVIEW_VERSION])
     errors = schema_errors(review, schema, schema, "review")
     if errors:
         return errors
@@ -300,7 +369,11 @@ def validate_review(review, claim_ids=None):
 
 
 def validate_state(state):
-    schema = load(SCHEMA_DIR / "agent-sdlc-state-v1.schema.json")
+    if isinstance(state, dict):
+        version_errors = unknown_version_errors(state.get("schema_version"), STATE_VERSION, "state")
+        if version_errors:
+            return version_errors
+    schema = load(SCHEMA_DIR / SCHEMA_FILES[STATE_VERSION])
     errors = schema_errors(state, schema, schema, "state")
     if errors:
         return errors
@@ -363,11 +436,83 @@ def content_stems(value):
 
 def validate_stop_report(report):
     """Отчёт об остановке: reason всегда текст с этапом, ресурсом, числом попыток и симптомом."""
-    schema = load(SCHEMA_DIR / "stop-report-v1.schema.json")
+    if isinstance(report, dict):
+        version_errors = unknown_version_errors(report.get("schema_version"), STOP_VERSION, "stop")
+        if version_errors:
+            return version_errors
+    schema = load(SCHEMA_DIR / SCHEMA_FILES[STOP_VERSION])
     errors = schema_errors(report, schema, schema, "stop")
     if errors:
         return errors
     errors.extend(_validate_stop_structure(report))
+    return errors
+
+
+def validate_transition(record):
+    """Переход жизненного цикла: допустимая дуга, основание пропуска, условия повтора, независимость ревью."""
+    if isinstance(record, dict):
+        version_errors = unknown_version_errors(record.get("schema_version"), TRANSITION_VERSION, "transition")
+        if version_errors:
+            return version_errors
+    schema = load(SCHEMA_DIR / SCHEMA_FILES[TRANSITION_VERSION])
+    errors = schema_errors(record, schema, schema, "transition")
+    if errors:
+        return errors
+    return transition_errors(record)
+
+
+def transition_errors(record):
+    errors = []
+    kind = record["kind"]
+    source, target = record["from"], record["to"]
+    for where, operation in (("transition.from", source), ("transition.to", target)):
+        if operation not in OPERATIONS:
+            errors.append(f"{where}: неизвестная операция «{operation}»; реестр операций — list-versions")
+    if errors:
+        return errors
+    basis = str(record.get("basis") or "").strip()
+    if kind == "next":
+        if source == "stop" or target == "stop":
+            errors.append("transition: остановка и возобновление записываются kind=stop и kind=resume")
+        elif (source, target) not in TRANSITION_EDGES:
+            errors.append(f"transition: дуга «{source}» → «{target}» не предусмотрена жизненным циклом")
+    elif kind == "skip":
+        if "skip" not in OPERATIONS[source]:
+            errors.append(f"transition: операция «{source}» не имеет основания пропуска и не пропускается")
+        elif NEXT_OPERATION.get(source) != target:
+            errors.append("transition: skip переходит только к следующей операции цепочки")
+        if not basis:
+            errors.append("transition: пропуск без записанного основания считается непройденной проверкой")
+    elif kind == "reuse":
+        if source != target:
+            errors.append("transition: переиспользование записывается самосвязью from == to")
+        elif not OPERATIONS[target].get("reuse"):
+            errors.append(f"transition: результат операции «{target}» не переиспользуется — это непропускаемый шаг")
+        if not basis:
+            errors.append("transition: reuse требует записанное основание — какой результат, где сохранён и что покрывает")
+        if not record.get("inputs"):
+            errors.append("transition: reuse без входов с SHA-256 недействителен — устаревание определяется по хэшам")
+        if not str(record.get("strategy") or "").strip():
+            errors.append("transition: переиспользование разрешено только при неизменной стратегии — запиши strategy")
+    elif kind == "stop":
+        if target != "stop" or source == "stop":
+            errors.append("transition: kind=stop требует to == stop из рабочей операции")
+        if not str(record.get("stop_report") or "").strip():
+            errors.append("transition: остановка без пути отчёта по схеме stop-report-v1")
+    elif kind == "resume":
+        if source != "stop" or target == "stop":
+            errors.append("transition: kind=resume требует from == stop и to, отличное от stop")
+        if not basis:
+            errors.append("transition: возобновление выполняется только по решению человека — запиши его в basis")
+    if target == "independent-review":
+        review = record.get("review")
+        if not isinstance(review, dict):
+            errors.append("transition: переход к независимому ревью требует объект review — доказательство независимости")
+        else:
+            if review.get("executor") == review.get("reviewer"):
+                errors.append("transition.review: рецензент совпадает с исполнителем — независимость не соблюдена")
+            if review.get("narrative_withheld") is not True:
+                errors.append("transition.review: рассказ исполнителя передан рецензенту — независимость не соблюдена")
     return errors
 
 
@@ -380,8 +525,7 @@ def _validate_stop_structure(report):
          "details", "occurred_at"},
         errors,
     )
-    if obj.get("schema_version") != STOP_VERSION:
-        errors.append("stop.schema_version: ожидается agent-sdlc/stop-report/v1")
+    errors.extend(unknown_version_errors(obj.get("schema_version"), STOP_VERSION, "stop"))
     reason = str(obj.get("reason") or "")
     bare_reason = bare_status_text(reason)
     if bare_reason in STATUS_ECHOES:
@@ -564,6 +708,8 @@ def main():
     stop_parser.add_argument("report", type=Path)
     stop_parser.add_argument("--archive", type=Path,
                              help="каталог архива витка: README.md обязан содержать текст причины из reason")
+    sub.add_parser("validate-transition").add_argument("record", type=Path)
+    sub.add_parser("list-versions")
     import_parser = sub.add_parser("import-legacy")
     import_parser.add_argument("root", type=Path)
     import_parser.add_argument("slug")
@@ -589,6 +735,18 @@ def main():
             errors = validate_stop_report(report)
             if not errors and args.archive is not None:
                 errors = stop_archive_errors(report, args.archive)
+        elif args.command == "validate-transition":
+            errors = validate_transition(load(args.record))
+        elif args.command == "list-versions":
+            print(json.dumps({
+                "validator": VALIDATOR_VERSION,
+                "schemas": {version: SCHEMA_FILES[version] for version in sorted(SCHEMA_FILES)},
+                "evidence_schema": EVIDENCE_SCHEMA_FILE,
+                "operations": OPERATIONS,
+                "order": LIFECYCLE_ORDER,
+                "edges": sorted(f"{source} -> {target}" for source, target in TRANSITION_EDGES),
+            }, ensure_ascii=False, indent=2))
+            errors = []
         else:
             state = load(args.state)
             errors = validate_state(state)

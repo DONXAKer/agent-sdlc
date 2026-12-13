@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-sdlc.dev/schemas/transition-v1.schema.json",
+  "title": "Запись перехода жизненного цикла: операция-источник, операция-приёмник, основание",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "slug", "from", "to", "kind", "at"],
+  "properties": {
+    "schema_version": {"const": "agent-sdlc/transition/v1"},
+    "slug": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "from": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Машинный идентификатор операции-источника из реестра жизненного цикла; «stop» — возобновление после остановки."
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Машинный идентификатор операции-приёмника; «stop» — остановка витка."
+    },
+    "kind": {
+      "enum": ["next", "skip", "reuse", "stop", "resume"],
+      "description": "next — штатное продолжение; skip — пропуск операции с записанным основанием; reuse — переиспользование сохранённого результата на неизменных входах и стратегии; stop — остановка с отчётом; resume — возобновление по решению человека."
+    },
+    "at": {"type": "string", "format": "date-time"},
+    "basis": {
+      "type": "string",
+      "description": "Записанное основание: для skip — основание пропуска из матрицы операций; для reuse — какой результат переиспользуется, где сохранён и почему покрывает шаг; для resume — решение человека о возобновлении."
+    },
+    "inputs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/input"},
+      "description": "Входы переиспользуемого результата с SHA-256: актуальность подтверждается совпадением хэшей. Изменение входов делает свидетельство недействительным."
+    },
+    "strategy": {
+      "type": "string",
+      "description": "Способ получения переиспользуемого результата. Переиспользование допустимо только при неизменной стратегии."
+    },
+    "stop_report": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Путь отчёта об остановке по схеме stop-report-v1."
+    },
+    "review": {"$ref": "#/$defs/review_independence"}
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "review_independence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["executor", "reviewer", "narrative_withheld"],
+      "properties": {
+        "executor": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Идентификатор исполнителя работы."
+        },
+        "reviewer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Идентификатор рецензента. Совпадение с исполнителем отклоняется."
+        },
+        "narrative_withheld": {
+          "type": "boolean",
+          "description": "true — рецензент получил задачу, план, diff и результаты гейтов без рассказа исполнителя."
+        }
+      }
+    }
+  }
+}

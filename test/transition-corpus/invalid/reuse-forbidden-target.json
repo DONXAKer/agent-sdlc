@@ -1,0 +1,13 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "human-acceptance",
+  "to": "human-acceptance",
+  "kind": "reuse",
+  "at": "2026-12-01T10:10:00Z",
+  "basis": "приёмка прошлой попытки переиспользуется для новой редакции",
+  "inputs": [
+    {"path": "src/service.py", "sha256": "9f2c1a4b7d8e0f3a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c"}
+  ],
+  "strategy": "прежнее решение человека"
+}

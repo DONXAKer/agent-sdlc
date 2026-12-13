@@ -1,0 +1,12 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "automatic-gates",
+  "to": "automatic-gates",
+  "kind": "reuse",
+  "at": "2026-12-01T09:30:00Z",
+  "basis": "зелёный прогон сохранён; покрывает текущий шаг",
+  "inputs": [
+    {"path": "src/service.py", "sha256": "9f2c1a4b7d8e0f3a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c"}
+  ]
+}

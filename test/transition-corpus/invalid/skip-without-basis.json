@@ -1,0 +1,8 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "context-exploration",
+  "to": "claims-derivation",
+  "kind": "skip",
+  "at": "2026-12-01T09:20:00Z"
+}

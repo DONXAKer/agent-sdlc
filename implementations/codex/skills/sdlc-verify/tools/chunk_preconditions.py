@@ -25,9 +25,18 @@ def text_digest(path):
 
 
 def contour(intent):
+    """Машинное поле «Контур» с формы intent v8: три значения.
+
+    Исторические витки на форме v7 и ниже записывали обычный контур значением «полный»;
+    их квитанции и артефакты дочитываются по прежним правилам, автоматической миграции нет.
+    Неопознанное значение нормализуется в «полный» — прежняя совместимость."""
     match = re.search(r'\*\*Контур:\*\*[^\S\n]*([^\n]*)', intent or '', re.I)
     value = match.group(1).strip().casefold() if match else ''
-    return 'мелкий' if re.fullmatch(r'мелкий(?:\s+—\s+[^/\n]+)?', value) else 'полный'
+    if re.fullmatch(r'мелкий(?:\s+—\s+[^/\n]+)?', value):
+        return 'мелкий'
+    if re.fullmatch(r'обычный(?:\s+—\s+[^/\n]+)?', value):
+        return 'обычный'
+    return 'полный'
 
 
 def artifact(d, name):
@@ -350,7 +359,11 @@ def errors(root, d, n, expected_hash=None, historical=False):
         if version == 1 and 'contour' not in rec:
             return [f'Квитанция prepare v1 без contour несовместима с профилем v{PREPARE_VERSION}; '
                     'проверь архив исходным комплектом, выпустившим квитанцию']
-        if rec.get('contour') not in ('мелкий', 'полный'):
+        # Словарь contour расширен значением «обычный» (форма intent v8) без смены формата квитанции.
+        # Историческая v1 несёт только «мелкий» или «полный»: выпускавший её комплект не знал третьего
+        # значения. Незаполненное поле формы нормализуется в «полный» — отказ в сторону большей глубины.
+        allowed_contours = ('мелкий', 'полный') if version == 1 else ('мелкий', 'обычный', 'полный')
+        if rec.get('contour') not in allowed_contours:
             return [f'Квитанция prepare v{version}: недопустимое поле contour']
         base, _ = snapshot_base.load(root, d)
         if rec.get('artifact_targets', []) != artifact_targets(root, d):

@@ -1,0 +1,8 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "chunk-implementation",
+  "to": "stop",
+  "kind": "stop",
+  "at": "2026-12-01T10:00:00Z"
+}

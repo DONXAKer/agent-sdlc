@@ -1,0 +1,8 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "readiness-check",
+  "to": "code-review",
+  "kind": "next",
+  "at": "2026-12-01T09:00:00Z"
+}

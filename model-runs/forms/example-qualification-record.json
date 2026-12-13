@@ -1,0 +1,59 @@
+{
+  "schema_version": "agent-sdlc/qualification-record/v1",
+  "model": "test-llm-7b",
+  "build": {
+    "weights": "test-llm-7b-q4.gguf",
+    "quantization": "Q4_K_M",
+    "checksum": "sha256:0f3a9c1d5e7b2468013579bdf2468ace0f3a9c1d5e7b2468013579bdf2468ace"
+  },
+  "role": "исполнитель",
+  "operation": "Реализация chunk'а",
+  "params": {
+    "temperature": 0.2,
+    "context": 16384
+  },
+  "environment": "тестовый стенд: две видеокарты 12+8 ГБ, локальный сервер вывода, сборка раннера 1234",
+  "protocol_version": "1.0",
+  "screening": ["task-alpha"],
+  "holdout": ["task-beta"],
+  "runs": [
+    {"id": "r01", "task": "task-alpha", "pair_order": 1, "outcome": "accepted",
+     "time_minutes": {"queue": 1, "load": 2, "generation": 4, "checks": 2, "recovery": 0}},
+    {"id": "r02", "task": "task-alpha", "pair_order": 2, "outcome": "rejected",
+     "time_minutes": {"queue": 1, "load": 1, "generation": 5, "checks": 2, "recovery": 0}},
+    {"id": "r03", "task": "task-alpha", "pair_order": 1, "outcome": "rejected",
+     "time_minutes": {"queue": 1, "load": 1, "generation": 4, "checks": 3, "recovery": 0}},
+    {"id": "r04", "task": "task-alpha", "pair_order": 2, "outcome": "accepted",
+     "time_minutes": {"queue": 1, "load": 2, "generation": 4, "checks": 2, "recovery": 0}},
+    {"id": "r05", "task": "task-alpha", "pair_order": 1, "outcome": "env_error",
+     "time_minutes": {"queue": 1, "load": 2, "generation": 3, "checks": 0, "recovery": 3}},
+    {"id": "r06", "task": "task-beta", "pair_order": 1, "outcome": "rejected",
+     "time_minutes": {"queue": 1, "load": 1, "generation": 5, "checks": 2, "recovery": 0}},
+    {"id": "r07", "task": "task-beta", "pair_order": 2, "outcome": "accepted",
+     "time_minutes": {"queue": 1, "load": 2, "generation": 4, "checks": 2, "recovery": 0}},
+    {"id": "r08", "task": "task-beta", "pair_order": 1, "outcome": "rejected",
+     "time_minutes": {"queue": 0, "load": 1, "generation": 5, "checks": 3, "recovery": 0}},
+    {"id": "r09", "task": "task-beta", "pair_order": 2, "outcome": "rejected",
+     "time_minutes": {"queue": 1, "load": 1, "generation": 4, "checks": 2, "recovery": 1}},
+    {"id": "r10", "task": "task-beta", "pair_order": 1, "outcome": "env_error",
+     "time_minutes": {"queue": 1, "load": 1, "generation": 2, "checks": 0, "recovery": 5}}
+  ],
+  "throughput": {
+    "series_minutes": 90,
+    "accepted_per_hour": 2.0,
+    "acceptance_share": 0.375,
+    "env_error_share": 0.2,
+    "time_incomplete": false
+  },
+  "decision": {
+    "action": "defer",
+    "stability": "не измерено",
+    "false_admissions": 0,
+    "baseline": {
+      "accepted_per_hour": 1.6,
+      "acceptance_share": 0.4,
+      "false_admissions": 1
+    },
+    "notes": "Внедрение заблокировано: доля приёмки 0.375 ниже базовой 0.40, рост производительности это не компенсирует. Измеримых прогонов 8 — меньше порога 20, стабильность не измерена. Требуется добрать серию."
+  }
+}

@@ -1,6 +1,6 @@
 # Agent-SDLC для Kimi Code
 
-Самостоятельный интерактивный флоу из десяти навыков `/skill:sdlc-*` и четырёх ролей.
+Самостоятельный интерактивный флоу из одиннадцати навыков `/skill:sdlc-*` и четырёх ролей.
 Требуются Python 3.11+, Git, авторизованный Kimi Code с поддержкой пользовательских агентов и инструменты проекта.
 Runner и Claude Code не нужны. На Windows общие проверки используют Git Bash при наличии, иначе `cmd.exe`.
 
@@ -75,7 +75,7 @@ python implementations/kimi-code/install-kimi-code.py --project /путь/к/п�
 
 ## Состав и границы
 
-Навыки: `sdlc-run`, `sdlc-intent`, `sdlc-explore`, `sdlc-ask`, `sdlc-plan`, `sdlc-chunk`, `sdlc-verify`, `sdlc-handoff`, `sdlc-seed`, `sdlc-retro`.
+Навыки: `sdlc-run`, `sdlc-context`, `sdlc-intent`, `sdlc-explore`, `sdlc-ask`, `sdlc-plan`, `sdlc-chunk`, `sdlc-verify`, `sdlc-handoff`, `sdlc-seed`, `sdlc-retro`.
 Агенты: `sdlc-claims`, `sdlc-locator`, `sdlc-reviewer`, `sdlc-methodologist`.
 Справочники методологии (`SDLC.md`, `review-workflow.md`, `process-quality.md`,
 `implementation-contract.md`, `runtime-verification.md`, профиль `guided`) устанавливаются в
@@ -103,7 +103,7 @@ Hooks Claude Code и защиты Runner отсутствуют. Пропуск 
 Доступная замена — автоматические проверки поставки и установки:
 
 - `python implementations/kimi-code/test_package.py` — контрольные суммы манифеста, состав из
-  десяти навыков и четырёх ролей, форма frontmatter ролей, установка в каталог с пробелами,
+  одиннадцати навыков и четырёх ролей, форма frontmatter ролей, установка в каталог с пробелами,
   повторная установка, `--check`, резервирование локальных правок, сохранение чужих навыков,
   `flow-verdict.py --metrics`;
 - `python implementations/kimi-code/install-kimi-code.py --doctor` — пригодность среды
@@ -134,3 +134,7 @@ Kimi-специфичные агенты, установщик и этот READM
 Проверь комплект командой `python implementations/kimi-code/test_package.py`.
 Для самостоятельного архива выполни `python implementations/kimi-code/package.py`; результат появится в `implementations/agent-sdlc-kimi-code.zip`.
 Общая воспроизводимая сборка всех ZIP — `python tools/distribution.py package`.
+
+## Карта проекта
+
+В первом новом витке агент создаёт краткий индекс. Для полной карты вызови `/skill:sdlc-context init --full`, для сверки без записи — `/skill:sdlc-context check --full`. После приёмки используй `/skill:sdlc-context update` с именем витка. Укажи корень целевого проекта.

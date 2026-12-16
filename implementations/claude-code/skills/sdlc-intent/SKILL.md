@@ -4,6 +4,8 @@ description: "Этап 1 Agent-SDLC — цель витка. Заводит на
 allowed-tools: Read, Grep, Glob, Write, Edit, AskUserQuestion, Bash(git checkout:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(python:*)
 ---
 
+Для новых витков следуй разделу «Постоянный контекст проекта» SDLC.md. Перед постановкой цели нового витка прочитай .sdlc/project/index.md. Если индекса нет, выполни /sdlc-context init для краткой карты. Определи вероятные домены.
+
 ## Выбор маршрута
 
 Для нового пилота используй раздел «Глубина работы в пилотном витке» в SDLC.md.

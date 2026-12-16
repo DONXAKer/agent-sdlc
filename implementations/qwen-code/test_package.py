@@ -15,7 +15,7 @@ for name, digest in manifest['files'].items():
     assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
 
 skills = list((root / 'skills').glob('*/SKILL.md'))
-assert len(skills) == 10
+assert len(skills) == 11
 for skill in skills:
     text = skill.read_text(encoding='utf-8')
     assert text.startswith('---\n')

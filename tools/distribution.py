@@ -87,6 +87,15 @@ TEMPLATES = {
     'acceptance-checks': ('plan', 'verify'), 'chunk-journal': ('chunk',),
     'verification-report': ('verify',), 'handoff': ('handoff',),
     'retro-a3': ('retro',),
+    'project-api': ('context',),
+    'project-architecture': ('context',),
+    'project-database': ('context',),
+    'project-domain': ('context',),
+    'project-glossary': ('context',),
+    'project-index': ('context',),
+    'project-integrations': ('context',),
+    'project-product': ('context',),
+
 }
 RESOURCE_RECORD = CODEX / 'generated-resources.json'
 GUIDES = ('SDLC.md', 'process-quality.md', 'implementation-contract.md', 'runtime-verification.md',

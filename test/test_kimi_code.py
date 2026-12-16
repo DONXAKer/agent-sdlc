@@ -26,7 +26,7 @@ def install(source, project, *args):
 
 class KimiCodeTests(unittest.TestCase):
     def test_native_layout_and_shared_resources(self):
-        self.assertEqual(len(list((SOURCE / 'skills').glob('*/SKILL.md'))), 10)
+        self.assertEqual(len(list((SOURCE / 'skills').glob('*/SKILL.md'))), 11)
         self.assertEqual(len(list((SOURCE / 'agents').glob('*.md'))), 4)
         for source in CODEX.joinpath('skills').rglob('*'):
             if not source.is_file() or '__pycache__' in source.parts or source.suffix == '.pyc':

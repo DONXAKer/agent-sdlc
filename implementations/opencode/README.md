@@ -1,6 +1,6 @@
 # Agent-SDLC для OpenCode
 
-Комплект содержит десять навыков `sdlc-*` и четыре субагента.
+Комплект содержит одиннадцать навыков `sdlc-*` и четыре субагента.
 Требуются Python 3.11+, Git и OpenCode с поддержкой формата V2.
 Используются каталоги и разрешения из [документации агентов](https://opencode.ai/docs/agents/)
 и [документации навыков](https://opencode.ai/docs/skills/).
@@ -105,3 +105,7 @@ OpenCode не установлен в среде, где подготовлен�
 Для обновления ресурсов выполни `python tools/distribution.py sync` из исходного репозитория.
 Для проверки выполни `python test/test_opencode.py` и `python tools/distribution.py check`.
 Для ZIP выполни `python tools/distribution.py package`. Архив появится в `dist/agent-sdlc-opencode.zip`.
+
+## Карта проекта
+
+В первом новом витке агент создаёт краткий индекс. Для полной карты вызови `/sdlc-context init --full`, для сверки без записи — `/sdlc-context check --full`. После приёмки используй `/sdlc-context update` с именем витка. Укажи корень целевого проекта.

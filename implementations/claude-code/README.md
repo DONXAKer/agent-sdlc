@@ -156,6 +156,7 @@
 | `sdlc-chunk` | 5. Chunk | `chunk-N-journal.md`; `chunk-N-attempt-K-diff.patch`, `chunk-N-attempt-K-tests.txt`, `chunk-N-attempt-K-evidence.json`, `.chunk-N-baseline.json` — их производит `attempt-evidence.py` из `sdlc-verify/tools/`, не агент |
 | `sdlc-verify` | 6. Верификация | `verification-report-N-attempt-K.md`; в `tools/flow-verdict.py` — механическая сверка отчёта с набором, claims-цепочки, заполненности и адресатов исходов осей (гейт «Сверка отчёта с набором»); `tools/` — единый ящик инструментов методологии: `sdlc_common.py` (общий разбор), `attempt-evidence.py` (свидетельства, база, сравнение попыток), `gates-preflight.py` (исполнимость набора до попытки), `gates/*.py` (эталонные гейты по JSON-контракту), `base-check.py` (тесты попытки на базе), `scaffold.py` (бланк с механикой), `intent-sections.py` (законные правки задачи), `review-validate.py` (ответ рецензента по схеме verify-review-v1: claims, находки, полнота `completeness` и серьёзность `severity`), `state_contract.py` (reference-валидаторы `validate-state`, `validate-transition`, `validate-stop-report`, `validate-review`, `render-verification`, `import-legacy` и реестр `list-versions`; схемы `state_contract/schemas/` — `agent-sdlc/{state,verify-review,stop-report,transition}/v1`, схема `review-evidence-v1` версионируется именем файла, канонический источник — `implementations/runner-contract/`) |
 | `sdlc-handoff` | 7. Результат и передача | `handoff.md` с полем «Приёмка» |
+| `sdlc-context` | проект | `.sdlc/project/index.md` и карточки |
 | `sdlc-seed` | вне витка | `seed-log.md` |
 | `sdlc-retro` | вне витка | `retros/<дата>-<scope>.md` в репозитории методологии |
 
@@ -262,6 +263,7 @@ _Что предодобрено каждому скиллу; `tools/check-consi
 | `sdlc-chunk` | Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion, Bash |
 | `sdlc-verify` | Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion, Bash |
 | `sdlc-handoff` | Read, Grep, Glob, Write, Edit, AskUserQuestion, Bash(git:*), Bash(python:*) |
+| `sdlc-context` | Read, Grep, Glob, Write, Edit, Bash(python:*) |
 | `sdlc-seed` | Read, Grep, Glob, Write, Edit, Agent, AskUserQuestion, Bash |
 | `sdlc-retro` | Read, Grep, Glob, Write, Agent, AskUserQuestion, Bash(python:*) |
 
@@ -321,3 +323,7 @@ e2e-раннер `test/run-e2e.sh` (требует бинарь `claude` и bash
 стеке — CI-пайплайн с ручными паузами, другой агентный харнесс, чек-листы в трекере.
 Обязательный минимум гейтов — в [`SDLC.md`](../../SDLC.md) → «Набор гейтов проекта».
 Новые реализации добавляются соседними директориями в `implementations/`.
+
+## Карта проекта
+
+В первом новом витке агент создаёт краткий индекс. Для полной карты вызови `/sdlc-context init --full`, для сверки без записи — `/sdlc-context check --full`. После приёмки используй `/sdlc-context update` с именем витка. Укажи корень целевого проекта.

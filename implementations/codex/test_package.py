@@ -13,7 +13,7 @@ for name,digest in manifest['files'].items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest,name
 for p in (root/'agents').glob('*.toml'):
     assert {'name','description','developer_instructions'} <= tomllib.loads(p.read_text(encoding='utf-8')).keys()
-assert len(list((root/'skills').glob('*/SKILL.md')))==10
+assert len(list((root/'skills').glob('*/SKILL.md')))==11
 with tempfile.TemporaryDirectory(prefix='sdlc-') as temp:
     dest=Path(temp)/'проект с пробелами'
     command=[sys.executable,str(root/'install-codex.py'),'--project',str(dest)]

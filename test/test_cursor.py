@@ -101,7 +101,7 @@ class CursorTests(unittest.TestCase):
         self.assertEqual(set(listing), expected)
 
     def test_native_layout_and_shared_resources(self):
-        self.assertEqual(len(list((SOURCE / 'skills').glob('*/SKILL.md'))), 10)
+        self.assertEqual(len(list((SOURCE / 'skills').glob('*/SKILL.md'))), 11)
         self.assertEqual(len(list((SOURCE / 'agents').glob('*.md'))), 4)
         for source in (ROOT / 'implementations/codex/skills').rglob('*'):
             if not source.is_file() or '__pycache__' in source.parts or source.name == 'SKILL.md' or source.suffix == '.pyc':

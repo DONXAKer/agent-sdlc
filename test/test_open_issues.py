@@ -621,6 +621,11 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
 '''
         for spelling in (source, f'`{source}`', f'`{source}`.'):
             self.assertEqual(flow.defect_record_errors(self.d, block.replace(source, spelling)), [])
+        agent_classification = block.replace('Оператор · явный ответ в текущем витке',
+                                             '**(не утверждено — классификация агента по умолчанию)**')
+        self.assertEqual(flow.defect_record_errors(self.d, agent_classification), [])
+        self.assertTrue(flow.defect_record_errors(self.d, agent_classification.replace(
+            '**Действие:** проверка', '**Действие:** принятие риска')))
         for field in ('Класс', 'Действие', 'Кто утвердил', 'Чем закреплено'):
             bad = '\n'.join(line for line in block.splitlines() if not line.startswith('- **' + field + ':'))
             self.assertTrue(flow.defect_record_errors(self.d, bad))
@@ -1068,7 +1073,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
         shutil.copytree(ROOT / 'test' / 'flow-verdict-corpus', self.root / 'test' / 'flow-verdict-corpus')
         for name in ('SDLC.md', 'README.md', 'CLAUDE.md', 'process-quality.md',
                      'implementation-contract.md', 'sdlc-constants.json', 'check.py',
-                     'test/README.md', 'tools/check-consistency.py'):
+                     'test/README.md', 'test/test_history_compatibility.py', 'tools/check-consistency.py'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)

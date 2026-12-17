@@ -71,6 +71,30 @@ class PreflightTests(unittest.TestCase):
                 {'command': 'git diff --check', 'inputs': {'PATCH': 'chunk_patch'}},
             ]}), encoding='utf-8')
 
+    def test_stage_filter_and_builtin_role(self):
+        self.write_gates('git status')
+        path = self.root / '.sdlc/gates.md'
+        for role in ('sdlc-reviewer', '`sdlc-reviewer`'):
+            path.write_text(GATES.format(tests='git status').replace(
+                'агент sdlc-reviewer', 'Встроенный исполнитель — роль ' + role), encoding='utf-8')
+            cmd = [sys.executable, str(PREFLIGHT), str(self.root), '--json']
+            def probe(*args):
+                run = subprocess.run([*cmd, *args], capture_output=True, encoding='utf-8')
+                return run.returncode, json.loads(run.stdout)['rows']
+            ok = probe('--stage', 'этап 6', '--builtin-review')
+            self.assertEqual(ok[0], 0, ok)
+            self.assertEqual(probe('--stage', '6', '--builtin-review'), ok)
+            code, rows = probe()
+            self.assertEqual(code, 1)
+            self.assertTrue(any(r['status']=='missing' and r.get('token')=='sdlc-reviewer' for r in rows))
+            code, rows = probe('--stage', 'нет')
+            self.assertEqual(code, 1)
+            self.assertIn('нет строк, сопоставленных этапу', rows[-1]['detail'])
+        path.write_text('', encoding='utf-8')
+        code, rows = probe()
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[-1]['detail'], 'нет включённых гейтов')
+
     def test_all_executable(self):
         self.write_gates("git status")
         rows = self.mod.preflight(self.root, "этап 6")

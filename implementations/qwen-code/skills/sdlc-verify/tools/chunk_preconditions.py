@@ -67,8 +67,8 @@ def prepare_editions(d, n):
     editions = [receipt_path(d, n).name, f'.chunk-{n}-plan.md', f'.chunk-{n}-intent.md',
                 f'.chunk-{n}-readiness.md', f'.chunk-{n}-tree.json', f'.chunk-{n}-initial-journal.md',
                 f'.chunk-{n}-baseline.json']
-    attempts = sorted(path.name for path in d.glob(f'chunk-{n}-attempt-*') if path.is_file())
-    return editions + attempts
+    # Завершённые попытки остаются по адресам журнала. Их входы проверяются отдельно.
+    return editions
 
 
 def supersede_prepare(d, n, owner, reason):
@@ -176,6 +176,74 @@ def amend_readiness(root, d, n, replacement, owner, reason):
         (staged / 'readiness.md').replace(current)
 
 
+def prepare_chain(d, n):
+    """От живой квитанции до первого допуска. Произвольные каталоги в архиве не учитывай."""
+    path = receipt_path(d, n)
+    base = None
+    seen = set()
+    while True:
+        raw = path.read_bytes()
+        sha = snapshot_base.digest(raw)
+        rec = json.loads(raw)
+        if (sha in seen or not isinstance(rec, dict) or rec.get('slug') != d.name
+                or rec.get('chunk') != int(n) or rec.get('tool') != 'attempt-evidence.py prepare'
+                or rec.get('status') != 'ready' or (base is not None and rec.get('base') != base)):
+            raise ValueError('Недопустимая цепочка supersedes')
+        seen.add(sha)
+        base = rec['base']
+        yield sha, path.parent, rec
+        link = rec.get('supersedes')
+        if link is None:
+            break
+        if not isinstance(link, dict) or not re.fullmatch('[a-f0-9]{64}', str(link.get('sha256'))):
+            raise ValueError('Недопустимая ссылка supersedes')
+        name = f"{SUPERSEDED_DIR}/chunk-{n}-{link['sha256']}/{path.name}"
+        if link.get('path') != name:
+            raise ValueError('Неверный путь supersedes')
+        path = artifact(d, name)
+        if snapshot_base.digest(path.read_bytes()) != link['sha256']:
+            raise ValueError('Замещённая квитанция изменена: цепочка supersedes нарушена')
+
+
+def history_files(d, n):
+    """Старые версии переносили попытки вместе с квитанцией. Проверяй их по всей цепочке."""
+    chain = list(prepare_chain(d, n))
+    if len(chain) == 1:
+        return {}, set()
+    files, pinned = {}, {}
+    for sha, folder, rec in chain:
+        pinned.update(rec.get('attempt_hashes', {}))
+        for path in folder.glob(f'chunk-{n}-attempt-*-*'):
+            if not re.fullmatch(rf'chunk-{n}-attempt-\d+-(?:diff\.patch|chunk\.patch|tests\.txt|evidence\.json)', path.name):
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f'Некорректный файл попытки {path.name}')
+            if path.name in files and files[path.name].read_bytes() != path.read_bytes():
+                raise ValueError(f'Конфликт копий {path.name}')
+            files.setdefault(path.name, path)
+    for name, digest in pinned.items():
+        if name not in files or snapshot_base.digest(files[name].read_bytes()) != digest:
+            raise ValueError(f'Свидетельство изменено после amend: {name}')
+    hashes = {sha for sha, _, _ in chain}
+    for name, path in files.items():
+        if not name.endswith('-evidence.json'):
+            continue
+        ev = json.loads(path.read_bytes())
+        key = name.removesuffix('evidence.json')
+        receipt = ev['preconditions']['receipt_sha256']
+        if (not isinstance(receipt, str) or receipt not in hashes or ev.get('slug') != d.name
+                or key != f"chunk-{ev['chunk']}-attempt-{ev['attempt']}-"
+                or path.parent != d and path.parent.name != f'chunk-{n}-{receipt}'):
+            raise ValueError(f'Неверная связь с квитанцией {name}')
+        for suffix, attr in [('diff.patch', 'diff_sha256'), ('tests.txt', 'tests_sha256')]:
+            if key + suffix not in files or snapshot_base.digest(files[key + suffix].read_bytes()) != ev[attr]:
+                raise ValueError(f'Свидетельство отсутствует или изменено: {key + suffix}')
+    for name, path in files.items():
+        if path.parent != d and name.rsplit('-', 1)[0] + '-evidence.json' not in files:
+            raise ValueError(f'Архив без квитанции попытки: {name}')
+    return files, hashes
+
+
 def create(root, d, n, locator, current_diff, capture_baseline, profile=None, amend=False, owner=None, reason=None):
     target = receipt_path(d, n)
     if amend:
@@ -274,16 +342,37 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
                 raise ValueError(f'Конфликт строк плана для {name}: путь отсутствует, указаны [new] и {operation}. '
                                  'Укажи [new] для создания, а последовательность правок опиши в chunk.')
             raise ValueError(f'Путь плана не существует: {name}. Для создания укажи [new].')
-    # Проверки новой подготовки пройдены — теперь безопасно архивировать прежнюю редакцию.
-    supersedes = supersede_prepare(d, n, owner, reason) if amend else None
     baseline = d / f'.chunk-{n}-baseline.json'
-    if not baseline.exists():
-        capture_baseline()
-    original = json.loads(baseline.read_text(encoding='utf-8'))
-    for name, digest in original.items():
-        path = snapshot_base.safe_path(root, name)
-        if not path.is_file() or snapshot_base.digest(path.read_bytes()) != digest:
-            raise ValueError('Dirty-база изменилась после baseline; предусловия не доказаны')
+    if amend:
+        # При изменении плана нельзя объявлять уже написанный код исходной базой.
+        try:
+            chain = list(prepare_chain(d, n))
+            initial_sha, folder, first = chain[-1]
+            old_baseline = artifact(folder, baseline.name)
+            if first['base'] != base or text_digest(old_baseline) != first['baseline_sha256']:
+                raise ValueError('Исходная база не совпадает с квитанцией')
+            load_tree(root, d, n, first, folder)
+            initial_tree = artifact(folder, first['tree']['path']).read_bytes()
+            if not first.get('initial_diff_sha256'):
+                raise ValueError('Нет хэша исходной редакции')
+            history_files(d, n)
+            original_bytes = old_baseline.read_bytes()
+            pins = {item.name: snapshot_base.digest(item.read_bytes())
+                    for item in d.glob(f'chunk-{n}-attempt-*-evidence.json')
+                    if re.fullmatch(rf'chunk-{n}-attempt-\d+-evidence\.json', item.name)}
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f'Не удалось подтвердить исходную базу: {error}. Восстановите архив '
+                             'или сохраните изменения, сбросьте пути плана к HEAD и начните новый виток') from error
+        supersedes = supersede_prepare(d, n, owner, reason)
+        publish(baseline, original_bytes)
+    else:
+        if not baseline.exists():
+            capture_baseline()
+        original = json.loads(baseline.read_text(encoding='utf-8'))
+        for name, digest in original.items():
+            path = snapshot_base.safe_path(root, name)
+            if not path.is_file() or snapshot_base.digest(path.read_bytes()) != digest:
+                raise ValueError('Dirty-база изменилась после baseline; предусловия не доказаны')
     record = {'version': PREPARE_VERSION, 'tool': 'attempt-evidence.py prepare', 'status': 'ready', 'artifact_targets': targets,
               'profile': profile,
               'task_profile': task_profile(intent),
@@ -294,8 +383,9 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
               'initial_diff_sha256': snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')),
               'contour': contour(read(d / 'intent.md', '')),
               'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
-    if supersedes is not None:
-        record['supersedes'] = supersedes
+    if amend:
+        record.update(supersedes=supersedes, initial_receipt_sha256=initial_sha,
+                      initial_diff_sha256=first['initial_diff_sha256'], attempt_hashes=pins)
     plan_archive = d / f'.chunk-{n}-plan.md'
     if plan_archive.exists() and text_digest(plan_archive) != record['plan_sha256']:
         raise ValueError('Историческая редакция плана уже существует и отличается')
@@ -311,25 +401,29 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
         if not archive.exists():
             publish(archive, raw)
         record['documents'][name] = {'path': archive.name, 'sha256': snapshot_base.digest(raw)}
-    tree = {}
-    blobs = project_blob_store(root)
-    blobs.mkdir(exist_ok=True)
-    for name, (data, mode) in snapshot_base.project_files(root, git_special=base['kind'] == 'git', d=d).items():
-        digest = snapshot_base.digest(data)
-        blob = blobs / digest
-        if blob.exists() or blob.is_symlink():
-            if artifact(blobs, digest).read_bytes() != data:
-                raise ValueError('Байты базы chunk изменены')
-        else:
-            publish(blob, data, digest)
-        tree[name] = {'sha256': digest, 'mode': mode}
-    tree_path = d / f'.chunk-{n}-tree.json'
-    raw = (json.dumps(tree, sort_keys=True) + '\n').encode('utf-8')
-    if tree_path.exists() and tree_path.read_bytes() != raw:
-        raise ValueError('Историческая база chunk уже существует и отличается')
-    if not tree_path.exists():
-        publish(tree_path, raw)
-    record['tree'] = {'path': tree_path.name, 'sha256': snapshot_base.digest(raw), 'storage': 'project'}
+    if amend:
+        publish(d / f'.chunk-{n}-tree.json', initial_tree)
+        record['tree'] = first['tree']
+    else:
+        tree = {}
+        blobs = project_blob_store(root)
+        blobs.mkdir(exist_ok=True)
+        for name, (data, mode) in snapshot_base.project_files(root, git_special=base['kind'] == 'git', d=d).items():
+            digest = snapshot_base.digest(data)
+            blob = blobs / digest
+            if blob.exists() or blob.is_symlink():
+                if artifact(blobs, digest).read_bytes() != data:
+                    raise ValueError('Байты базы chunk изменены')
+            else:
+                publish(blob, data, digest)
+            tree[name] = {'sha256': digest, 'mode': mode}
+        tree_path = d / f'.chunk-{n}-tree.json'
+        raw = (json.dumps(tree, sort_keys=True) + '\n').encode('utf-8')
+        if tree_path.exists() and tree_path.read_bytes() != raw:
+            raise ValueError('Историческая база chunk уже существует и отличается')
+        if not tree_path.exists():
+            publish(tree_path, raw)
+        record['tree'] = {'path': tree_path.name, 'sha256': snapshot_base.digest(raw), 'storage': 'project'}
     journal_archive = d / f'.chunk-{n}-initial-journal.md'
     if journal_archive.exists() and text_digest(journal_archive) != text_digest(journal):
         raise ValueError('Начальная редакция журнала уже существует и отличается')
@@ -417,15 +511,18 @@ def errors(root, d, n, expected_hash=None, historical=False):
     return []
 
 
-def load_tree(root, d, n):
+def load_tree(root, d, n, rec=None, folder=None):
     """Прочитай исходные байты chunk по закреплённому manifest."""
-    rec = json.loads(receipt_path(d, n).read_bytes())
+    if rec is None:
+        rec = json.loads(receipt_path(d, n).read_bytes())
     tree = rec['tree']
+    if tree['path'] != f'.chunk-{n}-tree.json':
+        raise ValueError('Неверный путь дерева chunk')
     storage = tree.get('storage', 'cycle')
     if storage not in ('cycle', 'project'):
         raise ValueError('Недопустимое хранилище базы chunk')
     blobs = project_blob_store(root) if storage == 'project' else d
-    raw = artifact(d, tree['path']).read_bytes()
+    raw = artifact(folder or d, tree['path']).read_bytes()
     if snapshot_base.digest(raw) != tree['sha256']:
         raise ValueError('Manifest базы chunk изменён')
     result = {}

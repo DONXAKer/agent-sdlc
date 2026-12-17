@@ -24,6 +24,7 @@ STATE_VERSION = "agent-sdlc/state/v1"
 REVIEW_VERSION = "agent-sdlc/verify-review/v1"
 STOP_VERSION = "agent-sdlc/stop-report/v1"
 TRANSITION_VERSION = "agent-sdlc/transition/v1"
+HISTORY_VERSION = "agent-sdlc/transition-history-compatibility/v1"
 VALIDATOR_VERSION = "agent-sdlc/state-contract-validator/v2"
 # Явный реестр версий схем: неизвестная версия отклоняется, а не угадывается.
 SCHEMA_FILES = {
@@ -31,6 +32,7 @@ SCHEMA_FILES = {
     REVIEW_VERSION: "verify-review-v1.schema.json",
     STOP_VERSION: "stop-report-v1.schema.json",
     TRANSITION_VERSION: "transition-v1.schema.json",
+    HISTORY_VERSION: "transition-history-compatibility-v1.schema.json",
 }
 # review-evidence-v1 версионируется именем файла; запись пакета не несёт schema_version.
 EVIDENCE_SCHEMA_FILE = "review-evidence-v1.schema.json"
@@ -449,6 +451,35 @@ def validate_stop_report(report):
         return errors
     errors.extend(_validate_stop_structure(report))
     return errors
+
+
+def history_marker(snapshot, at):
+    """Фиксирует только отсутствие истории. snapshot — неизменённые байты старого state.json."""
+    state = json.loads(snapshot)
+    errors = validate_state(state)
+    if errors:
+        raise ValueError("; ".join(errors))
+    marker = {"schema_version": HISTORY_VERSION, "mode": "history-unavailable",
+              "slug": state["slug"], "current_stage": state["stage"],
+              "state_sha256": hashlib.sha256(snapshot).hexdigest(), "at": at}
+    schema = load(SCHEMA_DIR / SCHEMA_FILES[HISTORY_VERSION])
+    errors = schema_errors(marker, schema, schema, "history")
+    if errors:
+        raise ValueError("; ".join(errors))
+    return marker
+
+
+def resume_historical_state(snapshot, marker, current, *, journal=None):
+    """Сверяет маркер со снимком и возвращает актуальное состояние без реконструкции переходов."""
+    if journal is not None:
+        raise ValueError("Маркер и журнал переходов несовместимы")
+    if not isinstance(marker, dict) or marker != history_marker(snapshot, marker.get("at")):
+        raise ValueError("Маркер не соответствует снимку")
+    state = json.loads(current)
+    errors = validate_state(state)
+    if errors or state["slug"] != marker["slug"]:
+        raise ValueError("; ".join(errors) or "Изменился slug")
+    return state
 
 
 def validate_transition(record):

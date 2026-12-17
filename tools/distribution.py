@@ -171,7 +171,8 @@ def generated(root):
     contract = Path('implementations/runner-contract')
     desired[tools / 'state_contract.py'] = canonical_bytes(root / contract / 'tools/state_contract.py')
     for name in ('agent-sdlc-state-v1.schema.json', 'verify-review-v1.schema.json', 'review-evidence-v1.schema.json',
-                 'stop-report-v1.schema.json', 'transition-v1.schema.json'):
+                 'stop-report-v1.schema.json', 'transition-v1.schema.json',
+                 'transition-history-compatibility-v1.schema.json'):
         desired[tools / 'state_contract/schemas' / name] = canonical_bytes(root / contract / 'schemas' / name)
     # Инструменты Claude Code остаются первоисточником общей реализации.
     tool_files = selected_files(root, inventory(root)['shared_tools'], desired)

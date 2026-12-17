@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent-SDLC · Профиль выполнения</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f8;color:#182b32;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:32px}header,.row,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #ccd4d6;padding-bottom:16px}
+h1{font-size:26px;letter-spacing:-.7px;margin:0}h2{font-size:18px;margin:28px 0 12px}
+small,p,footer{color:#4b6067;font-size:13px}p{margin:4px 0 16px}
+button,input,select,label{font:inherit;color:inherit;background:white;border:1px solid #b9c8ca;border-radius:4px;padding:6px 12px;max-width:100%}
+button,label,select{cursor:pointer}button:hover,label:hover{border-color:#087764}button:disabled{opacity:.5}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:16px;margin:24px 0}
+strong{font-size:23px;display:block;font-weight:600}
+canvas{display:block;width:100%;cursor:crosshair}
+table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:8px 12px;text-align:left;border-bottom:1px solid #dce2e3}
+th{font-size:13px;color:#4b6067}td:last-child,th:last-child{text-align:right}
+tr[data-id]{cursor:pointer}tr:hover td,tr:focus td{background:#e2eeed}.failed{color:#ad352c}
+#detail{border-left:3px solid #087764;padding:12px 16px;background:#fff;margin:16px 0;overflow-wrap:anywhere}
+.scroll{overflow:auto}.filters{margin:12px 0}#page{margin-left:auto}footer{margin-top:24px}
+@media(max-width:600px){main{padding:16px}h1{font-size:22px}#stats{grid-template-columns:1fr 1fr}td,th{padding:8px}body{font-size:14px}}
+</style>
+<main>
+<header><div><h1>Профиль выполнения</h1><small id="stamp"></small></div>
+<label>Открыть trace.jsonl<input type="file" id="file" hidden></label></header>
+<section id="stats"></section>
+<h2>Хронология · UTC</h2><canvas id="chart" aria-label="Интервалы по категориям"></canvas>
+<p>Выберите интервал для просмотра. Внутри строки пересечения учтены один раз. Время без событий не приписано ожиданию.</p>
+<h2>Операции</h2>
+<div class="filters"><select id="group" aria-label="Категория"></select><input placeholder="Операция, ID, задача" id="search">
+<select id="order" aria-label="Порядок"><option>Сначала долгие</option><option>По времени</option><option>Ошибки</option></select></div>
+<div id="detail">Выберите строку, чтобы увидеть измерения и связанные операции.</div>
+<div class="scroll"><table><thead><tr><th>Начало</th><th>Операция</th><th>Категория</th><th>Статус</th><th>Длительность</th></tr></thead><tbody id="list"></tbody></table></div>
+<div class="row"><small id="page"></small><button id="prev">Назад</button><button id="next">Далее</button></div>
+<footer>Agent-SDLC · Данные локальны. Время субагента измерено от первой до последней записи. Классификация shell-команд приблизительная.</footer>
+</main>
+<script>
+let data=/*DATA*/,offset=0,tracks=[],start,end
+const $=id=>document.getElementById(id), names={human:'Ответ человека',agent:'Субагенты',model:'Модели',wait:'Ожидание',tool:'Инструменты',build:'Сборка и тесты',batch:'Пакеты',step:'Шаги',context:'Контекст',budget:'Бюджет'}
+const fmt=n=>n>=3600000?Math.floor(n/3600000)+' ч '+Math.floor(n/60000%60)+' мин':n<1000?n+' мс':n<60000?(n/1000).toFixed(1)+' с':Math.floor(n/60000)+' мин '+Math.floor(n/1000%60)+' с'
+const measured=r=>r.duration_ms??r.lower_bound_ms??0
+const elapsed=r=>r.duration_ms!=null?fmt(r.duration_ms):r.lower_bound_ms?'≥ '+fmt(r.lower_bound_ms):'неизвестно'
+const totalTime=(rows,n)=>rows.every(r=>r.duration_ms!=null)?fmt(n):n?'≥ '+fmt(n):'неизвестно'
+const clock=t=>new Date(t).toISOString().slice(11,19),finish=r=>r.start_ms+measured(r)
+function union(rows){let right=0,total=0;for(let r of rows){total+=Math.max(0,finish(r)-Math.max(right,r.start_ms));right=Math.max(right,finish(r))}return total}
+function add(parent,tag,text){let e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function load(){
+ data.sort((a,b)=>a.start_ms-b.start_ms);start=data[0]?.start_ms??0;end=data.reduce((v,r)=>Math.max(v,finish(r)),start)
+ $('stamp').textContent=(data[0]?.trace_id??'Нет данных')+' · '+new Date(start).toISOString().slice(0,10)+' · '+clock(start)+' — '+clock(end)+' UTC'
+ tracks=[...new Set(data.map(r=>r.category))].map(k=>data.filter(r=>r.category===k))
+ $('stats').replaceChildren();$('group').replaceChildren(new Option('Все категории',''))
+ for(let t of tracks)$('group').add(new Option(names[t[0].category]||t[0].category,t[0].category))
+ for(let [k,v] of [['Весь период',totalTime(data,end-start)],['Без событий',data.some(r=>r.duration_ms==null)?'неизвестно':fmt(end-start-union(data))],['Запросы модели',data.filter(r=>r.category==='model').length],['События',data.length],['Ошибки',data.filter(r=>r.status==='failed').length]]){
+ let e=add($('stats'),'div','');add(e,'small',k);add(e,'strong',v)}
+ offset=0;render();draw()
+}
+function draw(){
+ let c=$('chart'),w=c.clientWidth,h=tracks.length*32+28,s=devicePixelRatio
+ c.width=w*s;c.height=h*s;c.style.height=h+'px';let g=c.getContext('2d');g.scale(s,s);g.font='12px system-ui'
+ let width=w-124,n=Math.max(1,Math.floor(width/115))
+ for(let i=0;i<=n;i++){let x=120+width*i/n;g.fillStyle='#455a61';g.textAlign=i===n?'right':'left';g.fillText(clock(start+(end-start)*i/n),x,14)}
+ g.textAlign='left';tracks.forEach((rows,i)=>{let y=28+i*32,k=rows[0].category;g.fillStyle='#193842';g.fillText(names[k]||k,0,y+10);g.fillStyle='#52656b';g.fillText(totalTime(rows,union(rows)),0,y+24)
+ g.fillStyle='#e3e8ea';g.fillRect(120,y+3,width,20)
+ for(let r of rows){g.fillStyle=r.status==='failed'?'#bf4135':({human:'#b57624',model:'#097966',agent:'#45628f',wait:'#a58a52'}[k]||'#587881')
+ g.fillRect(120+(r.start_ms-start)*width/(end-start||1),y+3,Math.max(1,measured(r)*width/(end-start||1)),20)}})
+}
+function detail(r){
+ let e=$('detail');e.replaceChildren();add(e,'b',r.operation+' · '+clock(r.start_ms)+' · '+elapsed(r))
+ add(e,'div',Object.entries(r).filter(([k,v])=>v!=null&&!['operation','duration_ms','start_ms'].includes(k)).map(([k,v])=>k+' = '+v).join('  ·  '))
+ for(let a of data.filter(a=>a.span_id===r.parent_span_id||a.parent_span_id===r.span_id))add(e,'button',(a.span_id===r.parent_span_id?'↑ ':'↓ ')+a.operation).onclick=()=>detail(a)
+}
+$('chart').onclick=e=>{let rows=tracks[Math.floor((e.offsetY-28)/32)];if(!rows)return
+ let time=start+(end-start)*(e.offsetX-120)/($('chart').clientWidth-124)
+ let dist=r=>Math.max(0,r.start_ms-time,time-finish(r));detail(rows.reduce((a,b)=>dist(a)<dist(b)?a:b))}
+function render(){
+ let rows=data.filter(r=>(!$('group').value||r.category===$('group').value)&&[r.operation,r.span_id,r.role,r.stage,r.issue,r.issues].join(' ').toLowerCase().includes($('search').value.toLowerCase()))
+ if(!$('order').selectedIndex)rows.sort((a,b)=>measured(b)-measured(a))
+ if($('order').selectedIndex===2)rows=rows.filter(r=>['failed','interrupted','blocked'].includes(r.status))
+ $('list').replaceChildren()
+ for(let r of rows.slice(offset,offset+30)){let tr=add($('list'),'tr','');tr.dataset.id=r.span_id;tr.tabIndex=0;tr.onclick=()=>detail(r);tr.onkeydown=e=>{if(e.key==='Enter')detail(r)}
+ for(let v of [clock(r.start_ms),r.operation,names[r.category]||r.category,r.status,elapsed(r)])add(tr,'td',v)
+ if(r.status==='failed')tr.className='failed'}
+ $('page').textContent=(rows.length?offset+1:0)+'–'+Math.min(offset+30,rows.length)+' из '+rows.length;$('prev').disabled=!offset;$('next').disabled=offset+30>=rows.length
+}
+for(let id of ['search','group','order'])$(id).oninput=()=>{offset=0;render()}
+$('prev').onclick=()=>{offset-=30;render()};$('next').onclick=()=>{offset+=30;render()}
+$('file').onchange=async e=>{try{let rows=(await e.target.files[0].text()).trim().split(/\r?\n/).map(x=>JSON.parse(x));data=[...new Map(rows.map(r=>[r.span_id,r])).values()];$('detail').textContent='Журнал загружен';load()}catch{$('detail').textContent='Не удалось прочитать журнал'}}
+window.onresize=draw;load()
+</script></html>

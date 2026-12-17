@@ -10,6 +10,8 @@ SDLC.md → этап 1: внутри витка intent.md не переписы�
 Служебный блок `sdlc-acceptance-procedures/v1` (контракт независимой приёмки) вырезается до
 разбора секций и правкой задачи не считается — симметрично отпечатку плана (#214).
 
+  python intent-sections.py --check-coverage <корень> <slug>  # перед одобрением Intent
+  python intent-sections.py --check-db-contracts <корень> <slug>  # план с SQL или миграцией
   python intent-sections.py --snapshot <корень> <slug>   # этап 1 (прогон 1) и этап 4 после одобрения плана
   python intent-sections.py --check    <корень> <slug>   # этап 4 (прогон 2) и этап 6
 
@@ -134,13 +136,98 @@ def legacy_questions_preserved(old_hash, current):
     return any(matches(parts) for parts in islice(product(*fragments), 4096))
 
 
+def check_coverage(intent):
+    """Проверка ссылок. Смысл и полноту перечня сверяет человек с запросом."""
+    bodies = sections(strip_acceptance_procedure_blocks(intent))
+    claims = {m[1] for m in CLAIM_ROW.finditer(bodies.get(CLAIMS_SECTION, ""))}
+    scope = bodies.get("Что делаем", "")
+    rows = bodies.get("Источники и утверждение критериев", "")
+    results = re.findall(r"^- (?:Результат|Веха): (.+)$", scope, re.M)
+    if not results:
+        return ["Нет перечня результатов и вех"]
+    errors = []
+    for result in results:
+        refs = re.findall(r"^- Покрытие: " + re.escape(result) + r" → (.+)$", rows, re.M)
+        if len(refs) != 1:
+            errors.append(f"Нет однозначного покрытия: {result}")
+            continue
+        target = refs[0]
+        if target in claims:
+            continue
+        if re.fullmatch(r"исключено — \S.*", target) and PLACEHOLDER not in target:
+            continue
+        errors.append(f"Не сопоставлено: {result} → {target}")
+    return errors
+
+
+def check_db_contracts(root, evidence, plan):
+    """Проверь ссылки на миграции и порядок создания по явному перечню зависимостей."""
+    facts = set()
+    errors = []
+    sources = {}
+    for line in evidence.splitlines():
+        if not line.startswith("- БД подтверждено:"):
+            continue
+        match = re.fullmatch(r"- БД подтверждено: (.+?) ← (.+?):([1-9]\d*) → (.+)", line)
+        if not match:
+            errors.append(f"Некорректное свидетельство: {line}")
+            continue
+        fact, path, number, quote = match.groups()
+        source = (root / path).resolve()
+        if Path(path).is_absolute() or not source.is_relative_to(root) or not source.is_file():
+            errors.append(f"Недоступный источник: {path}")
+            continue
+        if source not in sources:
+            sources[source] = source.read_text(encoding="utf-8").splitlines()
+        lines = sources[source]
+        identifier = fact.rsplit(".", 1)[-1]
+        if (int(number) > len(lines) or quote not in lines[int(number)-1]
+                or not re.search(r"(?<!\w)" + re.escape(identifier) + r"(?!\w)", quote)):
+            errors.append(f"Не подтверждено: {fact} ← {path}:{number}")
+            continue
+        facts.add(fact)
+
+    uses = 0
+    created = set()
+    for line in sections(plan).get("Шаги", "").splitlines():
+        if line.startswith(("- БД создаю:", "- БД использую:")) and not re.fullmatch(
+                r"- БД (?:создаю|использую): [^\s.]+(?:\.[^\s.]+)*", line):
+            errors.append(f"Некорректная ссылка на контракт: {line}")
+            continue
+        if line.startswith("- БД создаю: "):
+            created.add(line.removeprefix("- БД создаю: "))
+        if line.startswith("- БД использую: "):
+            uses += 1
+            fact = line.removeprefix("- БД использую: ")
+            if fact not in facts and fact not in created:
+                errors.append(f"Нет подтверждения или предшествующего создания: {fact}")
+    if not uses:
+        errors.append("Не перечислены зависимости SQL-плана")
+    return errors
+
+
 def main() -> int:
     args = sys.argv[1:]
-    if len(args) != 3 or args[0] not in ("--snapshot", "--check"):
+    if len(args) != 3 or args[0] not in ("--snapshot", "--check", "--check-coverage", "--check-db-contracts"):
         print(__doc__)
         return 2
     mode, root, slug = args[0], Path(args[1]).resolve(), args[2]
     d = root / ARTIFACTS_DIR / slug
+    if mode in ("--check-coverage", "--check-db-contracts"):
+        try:
+            if d.resolve().parent != root / ARTIFACTS_DIR:
+                raise ValueError("Недопустимый адрес витка")
+            if mode == "--check-coverage":
+                errors = check_coverage((d / "intent.md").read_text(encoding="utf-8"))
+            else:
+                plan = (d / "plan.md").read_text(encoding="utf-8")
+                report = d / "exploration-report.md"
+                evidence = report.read_text(encoding="utf-8") if report.exists() else sections(plan).get("Подход", "")
+                errors = check_db_contracts(root, evidence, plan)
+        except (ValueError, OSError) as exc:
+            errors = [str(exc)]
+        print(json.dumps({"errors": errors}, ensure_ascii=False))
+        return int(bool(errors))
     # Служебный блок процедур приёмки вырезается до разбора секций: он не содержание задачи
     # для сверки снимка (agent-sdlc #214), симметрично отпечатку плана в раннере.
     intent = strip_acceptance_procedure_blocks((d / "intent.md").read_text(encoding="utf-8"))

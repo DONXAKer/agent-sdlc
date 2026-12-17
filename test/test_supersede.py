@@ -91,6 +91,54 @@ class PrepareAmendTests(unittest.TestCase):
         archived.write_bytes(before)
         self.assertEqual(chunk_preconditions.errors(self.root, self.d, 1), [])
 
+    def test_amend_preserves_initial_tree_and_history(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        receipt = chunk_preconditions.receipt_path(self.d, 1)
+        initial = snapshot_base.digest(receipt.read_bytes())
+        amend = ('--amend', '--owner', 'Оператор', '--reason', 'уточнение')
+        (self.root / 'app.py').write_bytes(b'answer = 2\r\n')
+        self.write(1)
+        for k in (2, 3):
+            result = self.prepare(extra=amend)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(json.loads(receipt.read_bytes())['initial_receipt_sha256'], initial)
+            self.write(k)
+            self.assertIn(b'answer = 2', (self.d / f'chunk-1-attempt-{k}-chunk.patch').read_bytes())
+        files, hashes = chunk_preconditions.history_files(self.d, 1)
+        self.assertEqual(len(hashes), 3)
+        self.assertIn(initial, hashes)
+        self.assertEqual(files['chunk-1-attempt-1-tests.txt'].parent, self.d)
+        # Архивная раскладка старой поставки.
+        archive = self.d / 'superseded' / ('chunk-1-' + initial)
+        for path in self.d.glob('chunk-1-attempt-1-*'):
+            path.rename(archive / path.name)
+        files, _ = chunk_preconditions.history_files(self.d, 1)
+        self.assertEqual(files['chunk-1-attempt-1-tests.txt'].parent, archive)
+        for stage in ('verify', 'handoff'):
+            result = self.tool('flow-verdict.py', self.root, 'T-1', '--at', stage)
+            out = result.stdout + result.stderr
+            self.assertNotIn('Traceback', out)
+            self.assertNotIn('Квитанция изменена после записи evidence', out)
+            self.assertIn('квитанция chunk-1-attempt-1-evidence.json сохранена до попытки', out)
+        ev = files['chunk-1-attempt-1-evidence.json']
+        data = json.loads(ev.read_bytes())
+        data['preconditions']['receipt_sha256'] = '0' * 64
+        ev.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            chunk_preconditions.history_files(self.d, 1)
+
+    def test_amend_checks_tree_before_moving_live_receipt(self):
+        self.snapshot()
+        self.assertEqual(self.prepare().returncode, 0)
+        receipt = chunk_preconditions.receipt_path(self.d, 1)
+        before = receipt.read_bytes()
+        (self.d / '.chunk-1-tree.json').write_bytes(b'{}')
+        result = self.prepare(extra=('--amend', '--owner', 'Оператор', '--reason', 'уточнение'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('сбросьте пути плана к HEAD', result.stdout + result.stderr)
+        self.assertEqual(receipt.read_bytes(), before)
+
     def test_amend_requires_existing_receipt(self):
         """--amend без прежней квитанции — ошибка, а не обычная первая подготовка."""
         self.snapshot()

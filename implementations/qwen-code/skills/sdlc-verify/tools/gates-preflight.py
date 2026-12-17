@@ -242,7 +242,16 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
     problems.extend(("Предпосылки среды", error) for error in prereq_errors)
     rows = [{"gate": name, "command": None, "status": "invalid-command", "detail": detail}
             for name, detail in problems]
-    for name, _, how in enabled_gates(text, stage):
+    stage = stage.strip()
+    if stage.isdecimal():
+        stage = 'этап ' + stage
+    selected = enabled_gates(text, stage)
+    if not selected:
+        known = sorted({item[1] for item in enabled_gates(text)})
+        detail = (f"нет строк, сопоставленных этапу «{stage}». Известные значения — {', '.join(known)}"
+                  if known else 'нет включённых гейтов')
+        rows.append({'gate': 'Набор', 'command': None, 'status': 'invalid-command', 'detail': detail})
+    for name, _, how in selected:
         for prereq in prerequisites.get(name, []):
             check = PREREQUISITE_CHECKS.get(prereq)
             if check is None:
@@ -252,6 +261,13 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
                 rows.append({"gate": name, "command": None, "token": prereq, "status": "missing",
                              "detail": f"предпосылка «{prereq}» не подтверждена: {detail_pr}"})
         cmd = command_of(how)
+        if (name == 'Ревью независимым агентом' and how.startswith('Встроенный исполнитель')
+                and cmd in (None, 'sdlc-reviewer')):
+            rows.append({'gate': name, 'command': None, 'token': 'sdlc-reviewer',
+                         'status': 'ok' if builtin_review else 'missing',
+                         'detail': 'Встроенное ревью зарегистрировано' if builtin_review
+                         else 'Требуется подтверждение роли через --builtin-review'})
+            continue
         if cmd is None:
             if name == "Ревью независимым агентом" and builtin_review:
                 rows.append({"gate": name, "command": None, "status": "ok",
@@ -334,6 +350,8 @@ def main() -> int:
     except SystemExit:
         return 2
     root = Path(a.root).resolve()
+    if a.stage.strip().isdecimal():
+        a.stage = 'этап ' + a.stage.strip()
     rows = preflight(root, a.stage, a.builtin_review, a.slug, a.available_skill, a.gate_source)
     if rows is None:
         print(f"нет {root / ARTIFACTS_DIR / 'gates.md'} — набор не собран, виток не стартует")

@@ -107,7 +107,7 @@ def journal_chunk_num(p: Path):
     return m.group(1) if m else None
 
 
-def small_scope_errors(d, intent):
+def small_scope_errors(d, intent, patches=None):
     """Проверь область всего витка. Смена подписи не отменяет историческое отклонение."""
     paths, problems = set(), []
     documentation_config = {'.md', '.rst', '.txt', '.json', '.yaml', '.yml', '.toml', '.ini', '.cfg',
@@ -117,7 +117,7 @@ def small_scope_errors(d, intent):
                   '.cs', '.php', '.rb', '.lua', '.luau', '.sh', '.bash', '.ps1', '.bat', '.cmd', '.sql',
                   '.swift', '.kt', '.kts', '.scala', '.r', '.m', '.mm', '.v', '.vb', '.ipynb', '.vue',
                   '.svelte', '.css', '.scss', '.sass', '.wasm'}
-    for patch in natsorted(d.glob('chunk-*-attempt-*-diff.patch')):
+    for patch in patches if patches is not None else natsorted(d.glob('chunk-*-attempt-*-diff.patch')):
         match = re.fullmatch(r'chunk-(\d+)-attempt-\d+-diff.patch', patch.name)
         selected = chunk_preconditions.contour(intent)
         profile = None
@@ -850,6 +850,9 @@ def defect_record_errors(d, handoff):
         if class_name is None:
             errors.append('Для реального дефекта требуется класс из канонического или проектного словаря')
         for name, value in values.items():
+            if (name == 'Кто утвердил' and values['Действие'] != 'принятие риска'
+                    and value.strip('*') == '(не утверждено — классификация агента по умолчанию)'):
+                continue
             if (not value or '‹' in value or 'не утверждено' in value
                     or value == 'н/п' and name != 'Повтор'):
                 errors.append(f'Запись «{values["Имя"]}»: не заполнено поле «{name}»')
@@ -975,8 +978,19 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
     journals = natsorted(d.glob("chunk-*-journal.md"))
     reports = report_paths(d)
     last_report = texts.get(reports[-1].name) if reports else None
-    diffs = natsorted(d.glob("chunk-*-attempt-*-diff.patch"))
-    tests_out = natsorted(d.glob("chunk-*-attempt-*-tests.txt"))
+    attempts_by_name = {path.name: path for path in d.glob('chunk-*-attempt-*-*')}
+    history = {}
+    for journal in journals:
+        number = journal_chunk_num(journal)
+        if number is None or not chunk_preconditions.receipt_path(d, number).is_file():
+            continue
+        try:
+            previous, history[int(number)] = chunk_preconditions.history_files(d, number)
+            attempts_by_name.update(previous)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            v.fail(f'история chunk-{number} подтверждена', str(error), 'восстанови исходные байты истории')
+    diffs = natsorted(p for p in attempts_by_name.values() if p.name.endswith('-diff.patch'))
+    tests_out = natsorted(p for p in attempts_by_name.values() if p.name.endswith('-tests.txt'))
     current_chunk = max((int(journal_chunk_num(path) or 0) for path in journals), default=0)
     if at == 'verify' and current_chunk:
         journal = next(path for path in journals if int(journal_chunk_num(path) or 0) == current_chunk)
@@ -992,7 +1006,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                     f'Устаревшее, отсутствующее или повреждённое evidence chunk-{current_chunk}, попытка {latest}',
                     'сохрани новую попытку с актуальным патчем и квитанцией тестов')
     if diffs:
-        scope_problems = small_scope_errors(d, intent)
+        scope_problems = small_scope_errors(d, intent, diffs)
         v.check(not scope_problems, 'контур допустим по фактическому diff', '; '.join(scope_problems),
                 'подпись в плане не заменяет проверку области; позднее изменение контура не исправляет историю')
 
@@ -1083,10 +1097,10 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                 f"нумерация попыток chunk-{n} непрерывна", f"номера: {nums}",
                 "дыра в номерах или номер не по порядку: затёртая попытка — или строка с ‹…› в ячейке даты")
         for k in nums:  # по фактическим номерам из таблицы, не по range
-            v.check((d / f"chunk-{n}-attempt-{k}-diff.patch").exists(),
+            v.check(f"chunk-{n}-attempt-{k}-diff.patch" in attempts_by_name,
                     f"diff chunk-{n} попытки {k} сохранён", "файла нет",
                     "попытки перезаписывают друг друга — детект прогресса слеп")
-            v.check((d / f"chunk-{n}-attempt-{k}-tests.txt").exists(),
+            v.check(f"chunk-{n}-attempt-{k}-tests.txt" in attempts_by_name,
                     f"вывод тестов chunk-{n} попытки {k} сохранён", "файла нет",
                     "вывод тестов попытки потерян — сверка итогов этапа 6 слепа")
             if full:
@@ -1325,7 +1339,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             v.check(True, 'снимок базы сохранён и цел', '', '')
     except ValueError as error:
         v.fail('снимок базы сохранён и цел', str(error), 'восстанови исходный снимок; не подменяй базу')
-    for ev in natsorted(d.glob("chunk-*-attempt-*-evidence.json")):
+    for ev in natsorted(p for p in attempts_by_name.values() if p.name.endswith('-evidence.json')):
         m = re.fullmatch(r"chunk-(\d+)-attempt-(\d+)-evidence\.json", ev.name)
         if not m:
             continue
@@ -1353,7 +1367,10 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
         if m:
             readiness = rec.get('preconditions') or {}
             receipt_hash = readiness.get('receipt_sha256')
-            problems = chunk_preconditions.errors(root, d, m.group(1), expected_hash=receipt_hash,
+            # Только историческая сверка принимает архивные квитанции. Проверка текущей
+            # попытки инструментом verify по-прежнему требует живой квитанции.
+            expected = None if isinstance(receipt_hash, str) and receipt_hash in history.get(int(m.group(1)), set()) else receipt_hash
+            problems = chunk_preconditions.errors(root, d, m.group(1), expected_hash=expected,
                                                  historical=int(m.group(1)) < current_chunk)
             v.check(bool(receipt_hash) and not readiness.get('errors') and not problems,
                     f'квитанция {ev.name} сохранена до попытки', '; '.join(problems) or 'квитанция не закреплена в evidence',
@@ -1363,7 +1380,8 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             chunk_diff = rec.get('chunk_diff')
             if chunk_diff:
                 try:
-                    raw = chunk_preconditions.artifact(d, chunk_diff['path']).read_bytes()
+                    selected_patch = attempts_by_name[chunk_diff['path']]
+                    raw = chunk_preconditions.artifact(d, selected_patch.relative_to(d)).read_bytes()
                     if (chunk_diff['path'] != f'chunk-{m.group(1)}-attempt-{m.group(2)}-chunk.patch'
                             or snapshot_base.digest(raw) != chunk_diff['sha256']):
                         raise ValueError('Патч chunk изменён')

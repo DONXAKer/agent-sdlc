@@ -67,10 +67,26 @@ class DistributionTests(unittest.TestCase):
         for name in ('templates', 'implementations'):
             shutil.copytree(ROOT / name, self.root / name,
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.zip'))
-        for name in (*distribution.GUIDES, 'sdlc-constants.json', 'install.sh', 'junk-names.sh', 'distribution-files.json'):
+        for name in (*distribution.GUIDES, 'stage-roles.json', 'sdlc-constants.json', 'install.sh', 'junk-names.sh', 'distribution-files.json'):
             (self.root / name).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(ROOT / name, self.root / name)
         distribution.sync(self.root)
+
+    def test_only_active_role_is_injected(self):
+        source = self.root / 'stage-roles.json'
+        roles = json.loads(source.read_text(encoding='utf-8'))
+        roles['ask'] += ' Контроль обновления.'
+        source.write_text(json.dumps(roles), encoding='utf-8')
+        distribution.sync(self.root)
+        for client in ('claude-code', 'codex', 'cursor', 'kimi-code', 'opencode', 'qwen-code'):
+            for stage, role in roles.items():
+                skill = self.root / 'implementations' / client / f'skills/sdlc-{stage}/SKILL.md'
+                text = skill.read_text(encoding='utf-8')
+                self.assertEqual(text.count('<!-- stage-role:start -->'), 1)
+                self.assertEqual([r for r in roles.values() if r in text], [role])
+                if stage == 'ask':
+                    for rule in ('ask_round.py', 'молчание', 'зависимые ветви', 'дословно'):
+                        self.assertIn(rule, text)
 
     def snapshot(self):
         return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}

@@ -52,8 +52,10 @@ jobs:
           branch: automation/sdlc-resources
           title: 'Обновить установочные ресурсы SDLC'
           commit-message: 'Обновить установочные ресурсы SDLC'
-          body: 'Синхронизация канонических ресурсов и контрольных сумм. Тексты навыков не изменяются.'
+          body: 'Синхронизация канонических ресурсов и контрольных сумм. Блоки ролей в навыках обновляются из stage-roles.json.'
           add-paths: |
+            implementations/claude-code/skills/*/SKILL.md
+            implementations/codex/skills/*/SKILL.md
             implementations/claude-code/skills/**/templates/**
             implementations/claude-code/skills/sdlc-verify/references/**
             implementations/claude-code/skills/sdlc-verify/tools/**

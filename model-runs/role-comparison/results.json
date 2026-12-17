@@ -1,0 +1,159 @@
+{
+  "model": "qwen2.5-coder:7b",
+  "results": [
+    {
+      "stage": "intent",
+      "role": false,
+      "inputTokens": 88,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1294,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "intent",
+      "role": true,
+      "inputTokens": 134,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1186,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "explore",
+      "role": true,
+      "inputTokens": 138,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1083,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "explore",
+      "role": false,
+      "inputTokens": 86,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1221,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "ask",
+      "role": false,
+      "inputTokens": 102,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 734,
+      "missed": 2,
+      "extra": 1,
+      "duplicates": 0
+    },
+    {
+      "stage": "ask",
+      "role": true,
+      "inputTokens": 159,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1046,
+      "missed": 2,
+      "extra": 1,
+      "duplicates": 0
+    },
+    {
+      "stage": "plan",
+      "role": true,
+      "inputTokens": 151,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1052,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "plan",
+      "role": false,
+      "inputTokens": 98,
+      "outputTokens": 10,
+      "retries": 0,
+      "ms": 982,
+      "missed": 2,
+      "extra": 1,
+      "duplicates": 0
+    },
+    {
+      "stage": "chunk",
+      "role": false,
+      "inputTokens": 92,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 754,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "chunk",
+      "role": true,
+      "inputTokens": 137,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1121,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "verify",
+      "role": true,
+      "inputTokens": 166,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1142,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "verify",
+      "role": false,
+      "inputTokens": 95,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 960,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "handoff",
+      "role": false,
+      "inputTokens": 101,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 743,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    },
+    {
+      "stage": "handoff",
+      "role": true,
+      "inputTokens": 158,
+      "outputTokens": 6,
+      "retries": 0,
+      "ms": 1105,
+      "missed": 1,
+      "extra": 0,
+      "duplicates": 0
+    }
+  ]
+}

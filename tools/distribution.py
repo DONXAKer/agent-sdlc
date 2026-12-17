@@ -156,8 +156,37 @@ def guide_bytes(root, name, destination, skills, claude=False):
     return re.sub(r'\]\(([^()\s]+)\)', link, content).encode('utf-8')
 
 
+def stage_skills(root):
+    """Подставь только роль текущего этапа, сохрани ручную часть навыка."""
+    roles = json.loads((root / 'stage-roles.json').read_text(encoding='utf-8'))
+    if set(roles) != {'intent', 'explore', 'ask', 'plan', 'chunk', 'verify', 'handoff'}:
+        raise ValueError('Ожидаются роли семи этапов SDLC')
+    start, end = '<!-- stage-role:start -->', '<!-- stage-role:end -->'
+    for stage, role in roles.items():
+        if not isinstance(role, str) or not role.strip() or len(role.splitlines()) != 1 or '<!--' in role:
+            raise ValueError(f'Некорректная роль этапа {stage}')
+        for variant in (CLAUDE, CODEX):
+            path = variant / f'skills/sdlc-{stage}/SKILL.md'
+            text = canonical_bytes(root / path).decode('utf-8')
+            header, separator, body = text.partition('\n---\n')
+            if not separator:
+                raise ValueError(f'Нет заголовка навыка {path}')
+            block = f'{start}\n{role}\n{end}'
+            if start in body or end in body:
+                if body.count(start) != 1 or body.count(end) != 1:
+                    raise ValueError(f'Повреждены границы роли {path}')
+                prefix, _, tail = body.partition(start)
+                previous, marker, suffix = tail.partition(end)
+                if not marker or len(previous.strip().splitlines()) > 1:
+                    raise ValueError(f'Повреждён текст роли {path}')
+                body = prefix + block + suffix
+            else:
+                body = '\n' + block + '\n' + body
+            yield path, (header + separator + body).encode('utf-8')
+
+
 def generated(root):
-    desired = {}
+    desired = dict(stage_skills(root))
     for variant, stage in ((CLAUDE, 'verify'), (CODEX, 'run')):
         for name in GUIDES:
             dest = f'skills/sdlc-{stage}/references/{name}'

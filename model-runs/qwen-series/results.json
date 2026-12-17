@@ -1,0 +1,307 @@
+{
+  "comparable": false,
+  "groups": [
+    {
+      "risk": "low",
+      "arm": "flash",
+      "attempted": 3,
+      "passed": 2,
+      "comparable": false,
+      "accepted": 3,
+      "defects": 0,
+      "approved": 2,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 0,
+      "invalid_reviews": 1,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 11,
+        "fresh": 16832,
+        "cached": 9984,
+        "output": 1460,
+        "generation_ms": 12228,
+        "active_ms": 18892,
+        "wait_ms": 0,
+        "wall_ms": 19889
+      }
+    },
+    {
+      "risk": "low",
+      "arm": "batch",
+      "attempted": 3,
+      "passed": 2,
+      "comparable": false,
+      "accepted": 3,
+      "defects": 0,
+      "approved": 2,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 0,
+      "invalid_reviews": 1,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 3,
+        "fresh": 16266,
+        "cached": 9984,
+        "output": 1294,
+        "generation_ms": 11123,
+        "active_ms": 26596,
+        "wait_ms": 0,
+        "wall_ms": 30970
+      }
+    },
+    {
+      "risk": "low",
+      "arm": "hybrid",
+      "attempted": 3,
+      "passed": 3,
+      "comparable": true,
+      "accepted": 3,
+      "defects": 0,
+      "approved": 3,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 0,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 3,
+        "fresh": 12591,
+        "cached": 13952,
+        "output": 1424,
+        "generation_ms": 15178,
+        "active_ms": 21863,
+        "wait_ms": 0,
+        "wall_ms": 22767
+      }
+    },
+    {
+      "risk": "normal",
+      "arm": "flash",
+      "attempted": 3,
+      "passed": 0,
+      "comparable": false,
+      "accepted": 0,
+      "defects": 1,
+      "approved": 0,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 2,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 2,
+        "tools": 3,
+        "fresh": 5547,
+        "cached": 3328,
+        "output": 1435,
+        "generation_ms": 13365,
+        "active_ms": 15449,
+        "wait_ms": 0,
+        "wall_ms": 15462
+      }
+    },
+    {
+      "risk": "normal",
+      "arm": "batch",
+      "attempted": 3,
+      "passed": 1,
+      "comparable": false,
+      "accepted": 1,
+      "defects": 1,
+      "approved": 1,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 1,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 3,
+        "fresh": 16365,
+        "cached": 9984,
+        "output": 1922,
+        "generation_ms": 16534,
+        "active_ms": 26098,
+        "wait_ms": 0,
+        "wall_ms": 27193
+      }
+    },
+    {
+      "risk": "normal",
+      "arm": "hybrid",
+      "attempted": 3,
+      "passed": 3,
+      "comparable": true,
+      "accepted": 3,
+      "defects": 0,
+      "approved": 3,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 0,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 3,
+        "fresh": 12403,
+        "cached": 13952,
+        "output": 2545,
+        "generation_ms": 25591,
+        "active_ms": 33170,
+        "wait_ms": 0,
+        "wall_ms": 34235
+      }
+    },
+    {
+      "risk": "high",
+      "arm": "flash",
+      "attempted": 3,
+      "passed": 2,
+      "comparable": false,
+      "accepted": 3,
+      "defects": 0,
+      "approved": 2,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 0,
+      "invalid_reviews": 1,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 11,
+        "fresh": 17177,
+        "cached": 9984,
+        "output": 3338,
+        "generation_ms": 29332,
+        "active_ms": 38010,
+        "wait_ms": 0,
+        "wall_ms": 38984
+      }
+    },
+    {
+      "risk": "high",
+      "arm": "batch",
+      "attempted": 3,
+      "passed": 1,
+      "comparable": false,
+      "accepted": 1,
+      "defects": 0,
+      "approved": 1,
+      "false_accepts": 0,
+      "false_rejects": 0,
+      "missed_reviews": 2,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 2,
+        "tools": 1,
+        "fresh": 5363,
+        "cached": 3328,
+        "output": 1038,
+        "generation_ms": 7597,
+        "active_ms": 9737,
+        "wait_ms": 0,
+        "wall_ms": 9749
+      }
+    },
+    {
+      "risk": "high",
+      "arm": "hybrid",
+      "attempted": 3,
+      "passed": 1,
+      "comparable": false,
+      "accepted": 2,
+      "defects": 1,
+      "approved": 1,
+      "false_accepts": 0,
+      "false_rejects": 1,
+      "missed_reviews": 0,
+      "invalid_reviews": 0,
+      "incomplete": 0,
+      "medians": {
+        "requests": 6,
+        "tools": 3,
+        "fresh": 8730,
+        "cached": 17792,
+        "output": 2749,
+        "generation_ms": 38321,
+        "active_ms": 46134,
+        "wait_ms": 0,
+        "wall_ms": 47056
+      }
+    }
+  ],
+  "spent": 775859,
+  "initial": 91750,
+  "budget": 3000000,
+  "stages": {
+    "chunk": {
+      "sessions": 22,
+      "fresh": 125793,
+      "cached": 73216,
+      "output": 8944,
+      "requests": 44,
+      "failed_operations": 0
+    },
+    "plan": {
+      "sessions": 27,
+      "fresh": 134473,
+      "cached": 101376,
+      "output": 23462,
+      "requests": 54,
+      "failed_operations": 0
+    },
+    "verify": {
+      "sessions": 22,
+      "fresh": 88324,
+      "cached": 105856,
+      "output": 22665,
+      "requests": 44,
+      "failed_operations": 3
+    }
+  },
+  "diagnostics": {
+    "requests": 16,
+    "fresh": 60279,
+    "cached": 26624,
+    "output": 4847
+  },
+  "run_protocols": {
+    "low": {
+      "revision": "8995ee1255311f1926b6d559d012e7e7859d87e369669ed21ed6fb820d018568",
+      "sessions_through": 27
+    },
+    "normal_high": {
+      "revision": "6abb9b52e920386d20bac327a8bde966bf0165849a6e7964131d5bb632923571",
+      "sessions_through": 50
+    },
+    "max_recovery": {
+      "revision": "5883e6d45798f979e679ec14561ac132991cbd18aa2a0e6a367d4a0346f3ea0d",
+      "sessions_through": 68
+    },
+    "window": {
+      "revision": "ae4d7fe0953ecd3e3c78c347f9c84c210cb4a3a68305a375755a59cbf3166c51",
+      "sessions_through": 71
+    }
+  },
+  "analysis_revision": "ae4d7fe0953ecd3e3c78c347f9c84c210cb4a3a68305a375755a59cbf3166c51",
+  "trees": {
+    "low": {
+      "source": "09b4a6dbb47970535c349e3bc6c2b04cb067dca214b0290cb3eda6b7c5f66177",
+      "acceptance": "7bc85a92a125ab40d30f56869ebc784b05e983c3903386f0f1ab4158aa77014c"
+    },
+    "normal": {
+      "source": "b255f4d4c14d753ec885e8b4c5f36e31f2b4fb966a59537aa84952f9c7b23e33",
+      "acceptance": "c8e398666dd4b78315c4fd7e356eb815fb77934547f7a7af53c4b64722932fae"
+    },
+    "high": {
+      "source": "58b5545e11df399ef0b3b33fed38c80952b3c2a4ce269041c37babec1c71a6d0",
+      "acceptance": "6a12800b352e11bddabaa99e6df8915615c87e48d85a00604349b4eba139b6d3"
+    }
+  }
+}

@@ -36,6 +36,7 @@ from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, git_run, is_test_path, missing_tool, read, require_base_sha, require_tests_cmd, run_shell, gate_context,
 )
 import snapshot_base
+from sdlc_common import tests_match_patch
 
 GATE = "Тесты красные на базе"
 FAIL_LINE = re.compile(
@@ -52,6 +53,23 @@ def failures_of(output: str):
         ident = next(g for g in m.groups() if g).strip()
         ids.add(ident)
     return ids
+
+
+def compare_runs(candidate, baseline, candidate_exit, base_exit):
+    """Диагностика по идентификаторам. Совпадение имени не подтверждает одинаковую причину."""
+    current, previous = failures_of(candidate), failures_of(baseline)
+    def recognized(output, status, failures):
+        counts = re.findall(r'(?m)^([0-9]+) tests? completed, ([0-9]+) failed', output)
+        if counts and (len(counts) != 1 or int(counts[0][1]) != len(failures)):
+            return False
+        return (status == 0 and not failures) or (status == 1 and bool(failures))
+
+    comparable = recognized(candidate, candidate_exit, current) and recognized(baseline, base_exit, previous)
+    return dict(candidate_exit=candidate_exit, base_exit=base_exit,
+                comparison='by_test_id' if comparable else 'inconclusive',
+                observed_on_both=sorted(current & previous),
+                candidate_only=sorted(current - previous) if comparable else None,
+                baseline_only=sorted(previous - current) if comparable else None)
 
 
 def test_only_patch(patch: str) -> str:
@@ -71,6 +89,8 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root"); ap.add_argument("slug"); ap.add_argument("n"); ap.add_argument("k")
     ap.add_argument("--tests-cmd")
+    ap.add_argument('--compare-attempt', action='store_true',
+                    help='Сравнить записанный прогон с чистой базой без применения тестового патча и выдачи вердикта')
     ap.add_argument('--layer')
     try:
         a = ap.parse_args()
@@ -103,6 +123,19 @@ def main() -> int:
         return emit(GATE, 'fail', [str(error)], 'Входы команды не подтверждены')
     if snapshot is not None and evidence.get('diff_sha256') != hashlib.sha256(patch_bytes).hexdigest():
         return emit(GATE, 'fail', [], 'Патч изменён после записи evidence')
+    if a.compare_attempt:
+        output = d / f'chunk-{n}-attempt-{k}-tests.txt'
+        if not output.is_file() or output.is_symlink():
+            print(json.dumps(dict(comparison='inconclusive', error='Нет вывода тестов попытки'), ensure_ascii=False))
+            return 2
+        candidate = output.read_bytes()
+        if (a.tests_cmd or evidence.get('base') != selected_base or evidence.get('tests_cmd') != tests_cmd
+                or evidence.get('layer') != a.layer or evidence.get('gate_context') != context
+                or evidence.get('diff_sha256') != snapshot_base.digest(patch_bytes)
+                or evidence.get('tests_sha256') != snapshot_base.digest(candidate)
+                or not tests_match_patch(evidence) or not isinstance(evidence.get('tests_exit'), int)):
+            print(json.dumps(dict(comparison='inconclusive', error='Входы сравнения отличаются от свидетельства попытки'), ensure_ascii=False))
+            return 2
     tests_patch = test_only_patch(patch_text)
     if shutil.which("git") is None:
         return emit(GATE, "skip", [], "git недоступен — исполнить нечем", missing_tool="git")
@@ -122,6 +155,12 @@ def main() -> int:
             test_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **context}
             rc_clean, out_clean = run_shell(tests_cmd, wt, env=test_env)
             tool_missing = missing_tool(out_clean, tests_cmd, rc_clean)
+            if a.compare_attempt:
+                comparison = compare_runs(candidate.decode('utf-8', 'replace'), out_clean,
+                                          evidence['tests_exit'], rc_clean)
+                comparison['base'] = selected_base
+                print(json.dumps(comparison, ensure_ascii=False))
+                return 0 if comparison['comparison'] == 'by_test_id' else 2
             fails_clean = failures_of(out_clean)
             info = {"base_exit": rc_clean, "base_failures": sorted(fails_clean)[:50],
                     "tests_on_base": None, "new_failures": []}

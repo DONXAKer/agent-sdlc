@@ -45,6 +45,11 @@ def check_attempt(root, d, args, attempt, record, tool, run):
     else:
         run(tool, 'write', *attempt, '--resume', '--executor-model', args.executor_model, *layer)
     run(tool, 'verify', *attempt)
+    if not existing:
+        evidence = json.loads(record.read_bytes())
+        if evidence.get('tests_exit') and not evidence.get('missing_tool'):
+            # Сверка не меняет исход тестов и не создаёт квитанцию гейта.
+            run('base-check.py', *attempt, '--compare-attempt', *layer)
     for name, _, how in enabled_gates(read(d.parent / 'gates.md', ''), 'этап 6'):
         if name not in ('Сборка', 'Тесты') and not gate_evidence.needs_receipt(name, command_of(how)):
             continue

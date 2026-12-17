@@ -18,6 +18,7 @@ th{font-size:13px;color:#4b6067}td:last-child,th:last-child{text-align:right}
 tr[data-id]{cursor:pointer}tr:hover td,tr:focus td{background:#e2eeed}.failed{color:#ad352c}
 #detail{border-left:3px solid #087764;padding:12px 16px;background:#fff;margin:16px 0;overflow-wrap:anywhere}
 .scroll{overflow:auto}.filters{margin:12px 0}#page{margin-left:auto}footer{margin-top:24px}
+#critical a{color:#086556;text-underline-offset:3px;overflow-wrap:anywhere}#critical a:hover{color:#0b443d}
 @media(max-width:600px){main{padding:16px}h1{font-size:22px}#stats{grid-template-columns:1fr 1fr}td,th{padding:8px}body{font-size:14px}}
 </style>
 <main>
@@ -26,6 +27,7 @@ tr[data-id]{cursor:pointer}tr:hover td,tr:focus td{background:#e2eeed}.failed{co
 <section id="stats"></section>
 <h2>Хронология · UTC</h2><canvas id="chart" aria-label="Интервалы по категориям"></canvas>
 <p>Выберите интервал для просмотра. Внутри строки пересечения учтены один раз. Время без событий не приписано ожиданию.</p>
+<section id="critical"></section>
 <h2>Операции</h2>
 <div class="filters"><select id="group" aria-label="Категория"></select><input placeholder="Операция, ID, задача" id="search">
 <select id="order" aria-label="Порядок"><option>Сначала долгие</option><option>По времени</option><option>Ошибки</option></select></div>
@@ -35,7 +37,7 @@ tr[data-id]{cursor:pointer}tr:hover td,tr:focus td{background:#e2eeed}.failed{co
 <footer>Agent-SDLC · Данные локальны. Время субагента измерено от первой до последней записи. Классификация shell-команд приблизительная.</footer>
 </main>
 <script>
-let data=/*DATA*/,offset=0,tracks=[],start,end
+let paths=/*PATHS*/,data=/*DATA*/,offset=0,tracks=[],start,end
 const $=id=>document.getElementById(id), names={human:'Ответ человека',agent:'Субагенты',model:'Модели',wait:'Ожидание',tool:'Инструменты',build:'Сборка и тесты',batch:'Пакеты',step:'Шаги',context:'Контекст',budget:'Бюджет'}
 const fmt=n=>n>=3600000?Math.floor(n/3600000)+' ч '+Math.floor(n/60000%60)+' мин':n<1000?n+' мс':n<60000?(n/1000).toFixed(1)+' с':Math.floor(n/60000)+' мин '+Math.floor(n/1000%60)+' с'
 const measured=r=>r.duration_ms??r.lower_bound_ms??0
@@ -44,6 +46,36 @@ const totalTime=(rows,n)=>rows.every(r=>r.duration_ms!=null)?fmt(n):n?'≥ '+fmt
 const clock=t=>new Date(t).toISOString().slice(11,19),finish=r=>r.start_ms+measured(r)
 function union(rows){let right=0,total=0;for(let r of rows){total+=Math.max(0,finish(r)-Math.max(right,r.start_ms));right=Math.max(right,finish(r))}return total}
 function add(parent,tag,text){let e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function causal(){
+ const section=$('critical')
+ section.replaceChildren()
+ add(section,'h2','Критический путь')
+ const byId=new Map(data.map(r=>[r.span_id,r]))
+ const labels={unknown:'Не хватает зависимостей или замеров',cycle:'Цикл зависимостей',missing_dependency:'Нет предшественника в попытке',overlap:'Нарушена последовательность интервалов'}
+ if(paths===null)add(section,'p','Для нового журнала пересоберите отчёт командой sdlc-ops.py profile.')
+ else if(!paths.length)add(section,'p','Нет операций для расчёта.')
+ for(const path of paths??[]){
+   const line=add(section,'p','')
+   const title=[path.task_id,path.chunk!=null?'Шаг '+path.chunk:null,path.attempt!=null?'Попытка '+path.attempt:null].filter(Boolean)
+   add(line,'b',[...title,labels[path.status]??fmt(path.duration_ms)].join(' · '))
+   if(path.wait_ms)line.append(' · Из них ожидание '+fmt(path.wait_ms))
+   path.span_ids.forEach((id,i)=>{
+     const r=byId.get(id)
+     if(!r)return
+     if(!i)add(line,'br','')
+     else line.append(' → ')
+     const a=add(line,'a',r.operation+' · '+elapsed(r))
+     a.href='#detail'
+     a.title=id
+     a.onclick=()=>detail(r)
+   })
+ }
+ const approvals=data.filter(r=>'approval_wait_ms' in r)
+ if(approvals.length){
+   const value=approvals.every(r=>r.approval_wait_ms!=null)?fmt(approvals.reduce((s,r)=>s+r.approval_wait_ms,0)):'неизвестно'
+   add(section,'p','Суммарное ожидание согласований внутри операций — '+value)
+ }
+}
 function load(){
  data.sort((a,b)=>a.start_ms-b.start_ms);start=data[0]?.start_ms??0;end=data.reduce((v,r)=>Math.max(v,finish(r)),start)
  $('stamp').textContent=(data[0]?.trace_id??'Нет данных')+' · '+new Date(start).toISOString().slice(0,10)+' · '+clock(start)+' — '+clock(end)+' UTC'
@@ -52,13 +84,13 @@ function load(){
  for(let t of tracks)$('group').add(new Option(names[t[0].category]||t[0].category,t[0].category))
  for(let [k,v] of [['Весь период',totalTime(data,end-start)],['Без событий',data.some(r=>r.duration_ms==null)?'неизвестно':fmt(end-start-union(data))],['Запросы модели',data.filter(r=>r.category==='model').length],['События',data.length],['Ошибки',data.filter(r=>r.status==='failed').length]]){
  let e=add($('stats'),'div','');add(e,'small',k);add(e,'strong',v)}
- offset=0;render();draw()
+ causal();offset=0;render();draw()
 }
 function draw(){
  let c=$('chart'),w=c.clientWidth,h=tracks.length*32+28,s=devicePixelRatio
  c.width=w*s;c.height=h*s;c.style.height=h+'px';let g=c.getContext('2d');g.scale(s,s);g.font='12px system-ui'
  let width=w-124,n=Math.max(1,Math.floor(width/115))
- for(let i=0;i<=n;i++){let x=120+width*i/n;g.fillStyle='#455a61';g.textAlign=i===n?'right':'left';g.fillText(clock(start+(end-start)*i/n),x,14)}
+ for(let i=0;i<=n;i++){let x=120+width*i/n;g.fillStyle='#455a61';g.textAlign=i===n?'right':'left';g.fillText(end-start<1000?'+'+Math.round((end-start)*i/n)+' мс':clock(start+(end-start)*i/n),x,14)}
  g.textAlign='left';tracks.forEach((rows,i)=>{let y=28+i*32,k=rows[0].category;g.fillStyle='#193842';g.fillText(names[k]||k,0,y+10);g.fillStyle='#52656b';g.fillText(totalTime(rows,union(rows)),0,y+24)
  g.fillStyle='#e3e8ea';g.fillRect(120,y+3,width,20)
  for(let r of rows){g.fillStyle=r.status==='failed'?'#bf4135':({human:'#b57624',model:'#097966',agent:'#45628f',wait:'#a58a52'}[k]||'#587881')
@@ -84,6 +116,6 @@ function render(){
 }
 for(let id of ['search','group','order'])$(id).oninput=()=>{offset=0;render()}
 $('prev').onclick=()=>{offset-=30;render()};$('next').onclick=()=>{offset+=30;render()}
-$('file').onchange=async e=>{try{let rows=(await e.target.files[0].text()).trim().split(/\r?\n/).map(x=>JSON.parse(x));data=[...new Map(rows.map(r=>[r.span_id,r])).values()];$('detail').textContent='Журнал загружен';load()}catch{$('detail').textContent='Не удалось прочитать журнал'}}
+$('file').onchange=async e=>{try{let rows=(await e.target.files[0].text()).trim().split(/\r?\n/).map(x=>JSON.parse(x));paths=null;data=[...new Map(rows.map(r=>[r.span_id,r])).values()];$('detail').textContent='Журнал загружен';load()}catch{$('detail').textContent='Не удалось прочитать журнал'}}
 window.onresize=draw;load()
 </script></html>

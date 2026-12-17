@@ -84,6 +84,31 @@ class BaseCheckTests(unittest.TestCase):
     def fix_code(self):
         (self.root / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
 
+    def test_compare_attempt_without_rerunning_candidate(self):
+        (self.root / 'tests/test_app.py').write_text(tests_file(
+            ('test_claim_2_sum', 'self.assertEqual(add(2, 3), 5)')), encoding='utf-8')
+        self.snapshot()
+        rc, result, _, output = self.run_tool('--compare-attempt')
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(result['comparison'], 'by_test_id')
+        self.assertEqual(len(result['candidate_only']), 1)
+        self.assertNotIn('status', result)
+        (self.d / 'chunk-1-attempt-1-tests.txt').write_text('замена')
+        self.assertEqual(self.run_tool('--compare-attempt')[0], 2)
+
+    def test_compare_attempt_on_already_failing_base(self):
+        (self.root / 'tests/test_app.py').write_text(tests_file(
+            ('test_claim_2_sum', 'self.assertEqual(add(2, 3), 5)')), encoding='utf-8')
+        git(['add', 'tests'], self.root)
+        git(['commit', '-qm', 'red'], self.root)
+        self.set_base()
+        (self.root / 'app.py').write_text('def add(a,b): return b - a')
+        self.snapshot()
+        rc, result, _, output = self.run_tool('--compare-attempt')
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(len(result['observed_on_both']), 1)
+        self.assertEqual(result['candidate_only'], [])
+
     def test_real_test_is_red_on_base(self):
         self.fix_code()
         (self.root / "tests" / "test_app.py").write_text(tests_file(

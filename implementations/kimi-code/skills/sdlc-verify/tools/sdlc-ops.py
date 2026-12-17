@@ -11,6 +11,7 @@ import sys
 import time
 
 import batch_ops
+import ops_budget
 import ops_trace as trace
 
 OPS = 'doctor context inspect prepare check review-pack review-validate retry-context verdict handoff status profile import-qwen'.split()
@@ -30,6 +31,9 @@ def options():
     p.add_argument('--source', type=Path, help='Журнал Qwen, манифест пакета или ответ ревьюера')
     p.add_argument('--chunk', type=int, default=1)
     p.add_argument('--attempt', type=int, default=1)
+    p.add_argument('--after', action='append', default=[], metavar='SPAN_ID',
+                   help='Завершённый предшественник в той же попытке. Повторите для каждой ветви.')
+    p.add_argument('--request-id', help='ID запроса модели. В журнале сохраняется только хеш.')
     p.add_argument('--available-role', action='append', default=[])
     p.add_argument('--require-tool', action='append', default=[], metavar='NAME',
                    help='Дополнительная обязательная программа из PATH')
@@ -40,7 +44,12 @@ def options():
     p.add_argument('--resume-gates', action='store_true')
     p.add_argument('--builtin-review', action='store_true')
     p.add_argument('--json', action='store_true', help='Все операции уже возвращают JSON')
+    p.add_argument('--qwen-session', type=Path, default=os.getenv('SDLC_QWEN_SESSION'))
+    p.add_argument('--context-limit', type=int, default=os.getenv('SDLC_CONTEXT_LIMIT'))
+    p.add_argument('--resume-context', help='Код передачи из предыдущего ответа')
     a = p.parse_args()
+    if a.context_limit is not None and a.context_limit < 1:
+        p.error('Нужен положительный размер окна контекста')
     a.root = a.root.resolve()
     if not re.fullmatch(r'[\w-][\w.-]*',a.slug) or min(a.chunk,a.attempt)<1:
         p.error('Недопустимый адрес попытки')
@@ -132,21 +141,26 @@ def execute(a, d, path, parent, meta):
     cycle = [str(a.root),a.slug]
     attempt = [*cycle,str(a.chunk),str(a.attempt)]
     steps = []
+    previous = []
     def run(script,*args):
+        nonlocal previous
         name = script.removesuffix('.py')
         if script=='attempt-evidence.py':
             name = args[0]
             if '--gate' in args:
                 gate = args[args.index('--gate')+1]
                 name += '.' + (gate if gate in ('Сборка','Тесты') else trace.digest(gate))
-        with trace.span(path,name,'step',parent_span_id=parent,**meta) as step:
+        with trace.span(path,name,'step',parent_span_id=parent,depends_on=previous,**meta) as step:
             log = a.output/(step['span_id']+'.log')
-            steps.append({'operation':name,'log':str(log)})
+            steps.append({'operation':name,'log':str(log),'span_id':step['span_id']})
             try:
                 with capture(log):
                     batch_ops.run(script,*args,cwd=a.root)
             except subprocess.CalledProcessError as exc:
-                raise ValueError(f'Ошибка шага {name}, код {exc.returncode}, журнал {log}') from exc
+                comparison = next((s['log'] for s in steps if s['operation'] == 'base-check'), None)
+                hint = f', сравнение с базой {comparison}' if comparison and comparison != str(log) else ''
+                raise ValueError(f'Ошибка шага {name}, код {exc.returncode}, журнал {log}{hint}') from exc
+        previous = [step['span_id']]
     if op=='doctor':
         return doctor(a)
     if op in ('inspect','context','retry-context','handoff'):
@@ -215,13 +229,25 @@ def main():
         meta['stage'] = {'inspect':'explore','context':'explore','retry-context':'chunk','handoff':'handoff'}[a.op]
     if a.op=='doctor':
         meta['stage']='preflight'
-    with trace.span(path,a.op,'batch',**meta) as parent:
-        result = execute(a,d,path,parent['span_id'],meta)
-        if result.get('ready') is False:
-            parent.update(status='blocked', exit_code=2)
-    if a.op=='handoff':
-        result['profile'] = trace.report(trace.events(path),a.output)
-    return dict(status=parent['status'],duration_ms=parent['duration_ms'],trace=str(path),**result)
+    if a.request_id:
+        meta['request_id'] = trace.digest(a.request_id)
+    if a.after:
+        completed = {r['span_id'] for r in trace.events(path)
+                     if trace.scope(r) == trace.scope(meta) and r['category'] != 'step'
+                     and r['status'] == 'passed' and r.get('duration_ms') is not None}
+        if set(a.after) - completed:
+            raise ValueError('Зависимость не завершилась успешно или не принадлежит попытке')
+    with ops_budget.before_batch(a, path) as guard:
+        if guard.get('ready') is False:
+            return dict(status='blocked', **guard)
+        with trace.span(path,a.op,'batch',depends_on=a.after,**meta) as parent:
+            result = execute(a,d,path,parent['span_id'],meta)
+            if result.get('ready') is False:
+                parent.update(status='blocked', exit_code=2)
+        if a.op=='handoff':
+            result['profile'] = trace.report(trace.events(path),a.output)
+    result.update(guard)
+    return dict(status=parent['status'],span_id=parent['span_id'],duration_ms=parent['duration_ms'],trace=str(path),**result)
 
 
 if __name__=='__main__':

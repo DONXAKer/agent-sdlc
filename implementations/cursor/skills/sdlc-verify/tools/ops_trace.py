@@ -2,6 +2,7 @@
 import collections
 import contextlib
 import datetime
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 import uuid
 
+import qwen_events
 from sdlc_common import execution_lock
 
 HEARTBEAT_SECONDS = 5
@@ -56,6 +58,7 @@ def span(path, operation, category, **meta):
                 worker.join()
                 record.setdefault('exit_code', 0)
                 record['duration_ms'] = (time.monotonic_ns() - start) // 1000000
+                record['end_ms'] = record['start_ms'] + record['duration_ms']
                 write(path, record)
     finally:
         # Windows может временно удерживать дескриптор параллельного читателя.
@@ -124,63 +127,79 @@ def import_qwen(source, dest):
     session = digest(source.stem)
     def put(key, start, duration, operation, category, status='passed', **data):
         rows[key] = dict(trace_id=session, span_id=key, start_ms=max(0, int(start)),
-                         duration_ms=max(0, int(duration)), operation=operation,
-                         category=category, status=status, **data)
+                         operation=operation, category=category, status=status, **data)
+        if duration is not None:
+            rows[key]['duration_ms'] = max(0, int(duration))
+            rows[key]['end_ms'] = rows[key]['start_ms'] + rows[key]['duration_ms']
 
-    with source.open(encoding='utf-8') as stream:
-        for line in stream:
-            try:
-                x = json.loads(line)
-            except json.JSONDecodeError:
-                if line.endswith('\n'):
-                    raise
-                break
-            payload = x.get('systemPayload') or {}
-            e = payload.get('uiEvent') or {}
-            kind = e.get('event.name')
-            if kind not in ('qwen-code.api_response', 'qwen-code.tool_call'):
-                if x.get('subtype') == 'chat_compression':
-                    info = payload['info']
-                    put(digest(x['uuid']), epoch(x['timestamp']), 0, 'compression', 'context',
-                        before=info.get('originalTokenCount'), after=info.get('newTokenCount'))
-                elif x.get('subtype') == 'goal_state':
-                    goal = payload['snapshot']['goal']
-                    put(digest(x['uuid']), epoch(x['timestamp']), 0, 'goal', 'budget',
-                        used=goal.get('tokensUsed'), budget=goal.get('tokenBudget'))
-                continue
-            duration = e.get('duration_ms') or 0
-            start = epoch(e['event.timestamp']) - duration
-            response = digest(e['response_id'])
-            if kind == 'qwen-code.api_response':
-                model = e.get('model','')
-                if not re.fullmatch(r'qwen[\w.-]{1,60}', model):
-                    model = 'other'
-                put(response, start, duration, model, 'model',
-                    'passed' if e.get('status_code') == 200 else 'failed',
-                    **{k: e.get(k) for k in ('input_token_count','cached_content_token_count',
-                       'output_token_count','ttft_ms','generation_ms')})
-                continue
-            name = e['function_name']
-            args = e.get('function_args') or {}
-            command = args.get('command','')
-            op = label(command) if name == 'run_shell_command' else name if name in names else 'tool'
-            category = {'ask_user_question':'human','poll':'wait','sleep':'wait','gradle':'build'}.get(op,'tool')
-            extra = {}
-            if op == 'agent':
-                role = args.get('subagent_type')
-                agents[e['call_id']] = digest(e['call_id'])
-                extra['role'] = role if role in ('sdlc-reviewer','sdlc-claims','sdlc-locator','sdlc-methodologist','Explore','general-purpose') else 'unknown'
-            path = args.get('file_path','')
-            issues = set(re.findall(r'(?:worktrees/|\.sdlc/)issue-(\d{1,9})-', command+' '+path))
-            if len(issues)==1:
-                extra['issue'] = int(issues.pop())
-            if path:
-                extra['area'] = 'sdlc' if '.sdlc/' in path else 'project'
-            if command or op == 'read_file':
-                extra['fingerprint'] = digest(command or path)
-            put(digest(e['call_id']), e.get('started_at_ms') or start, duration, op, category,
-                'passed' if e.get('success') else 'failed', parent_span_id=response,
-                size=e.get('content_length'), **extra)
+    for x in qwen_events.records(source):
+        payload = x.get('systemPayload') or {}
+        e = payload.get('uiEvent') or {}
+        kind = e.get('event.name')
+        if kind not in ('qwen-code.api_response', 'qwen-code.tool_call'):
+            if x.get('subtype') == 'chat_compression':
+                info = payload['info']
+                put(digest(x['uuid']), epoch(x['timestamp']), 0, 'compression', 'context',
+                    before=info.get('originalTokenCount'), after=info.get('newTokenCount'))
+            elif x.get('subtype') == 'goal_state':
+                goal = payload['snapshot']['goal']
+                put(digest(x['uuid']), epoch(x['timestamp']), 0, 'goal', 'budget',
+                    used=goal.get('tokensUsed'), budget=goal.get('tokenBudget'))
+            continue
+        duration = e.get('duration_ms')
+        if type(duration) not in (int, float) or duration < 0:
+            duration = None
+        start = epoch(e['event.timestamp']) - (duration or 0)
+        links = {}
+        # Старые клиенты не сообщали зависимости. Не угадываем их по времени.
+        deps = e.get('depends_on')
+        if isinstance(deps, list) and all(isinstance(d, str) for d in deps):
+            links['depends_on'] = [digest(d) for d in deps]
+        if isinstance(e.get('task_id'), str):
+            links['task_id'] = digest(e['task_id'])
+        for key in ('chunk', 'attempt'):
+            if type(e.get(key)) is int and e[key] > 0:
+                links[key] = e[key]
+        response = digest(e['response_id'])
+        if kind == 'qwen-code.api_response':
+            model = e.get('model','')
+            if not re.fullmatch(r'qwen[\w.-]{1,60}', model):
+                model = 'other'
+            put(response, start, duration, model, 'model',
+                'passed' if e.get('status_code') == 200 else 'failed',
+                **links, **{k: e.get(k) for k in ('input_token_count','cached_content_token_count',
+                   'output_token_count','ttft_ms','generation_ms')})
+            continue
+        name = e['function_name']
+        args = e.get('function_args') or {}
+        command = args.get('command','')
+        op = label(command) if name == 'run_shell_command' else name if name in names else 'tool'
+        category = {'ask_user_question':'human','poll':'wait','sleep':'wait','gradle':'build'}.get(op,'tool')
+        extra = links
+        approval = e.get('approval_wait_ms')
+        left, right = e.get('approval_started_at_ms'), e.get('approval_finished_at_ms')
+        if type(left) is int and type(right) is int:
+            begin = e.get('started_at_ms') or start
+            approval = right - left if begin <= left <= right <= begin + (duration or 0) else None
+        if type(approval) is int and 0 <= approval and (duration is None or approval <= duration):
+            extra['approval_wait_ms'] = approval
+        elif e.get('decision') not in (None, 'auto_accept'):
+            extra['approval_wait_ms'] = None
+        if op == 'agent':
+            role = args.get('subagent_type')
+            agents[e['call_id']] = digest(e['call_id'])
+            extra['role'] = role if role in ('sdlc-reviewer','sdlc-claims','sdlc-locator','sdlc-methodologist','Explore','general-purpose') else 'unknown'
+        path = args.get('file_path','')
+        issues = set(re.findall(r'(?:worktrees/|\.sdlc/)issue-(\d{1,9})-', command+' '+path))
+        if len(issues)==1:
+            extra['issue'] = int(issues.pop())
+        if path:
+            extra['area'] = 'sdlc' if '.sdlc/' in path else 'project'
+        if command or op == 'read_file':
+            extra['fingerprint'] = digest(command or path)
+        put(digest(e['call_id']), e.get('started_at_ms') or start, duration, op, category,
+            'passed' if e.get('success') else 'failed', parent_span_id=response,
+            size=e.get('content_length'), **extra)
     folder = source.parent.parent / 'subagents' / source.stem
     for file in folder.glob('agent-*.jsonl'):
         parent = agents.get(file.stem.split('-')[-1])
@@ -188,25 +207,16 @@ def import_qwen(source, dest):
             continue
         times = []
         agent_id = digest(file.name)
-        with file.open(encoding='utf-8') as stream:
-            for line in stream:
-                if not line.strip():
-                    continue
-                try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError:
-                    if line.endswith('\n'):
-                        raise
-                    break
-                times.append(epoch(msg['timestamp']))
-                for part in msg.get('message',{}).get('parts',[]):
-                    call_id = part.get('functionCall',{}).get('id')
-                    call = rows.get(digest(call_id)) if call_id else None
-                    if call:
-                        call['agent_id'] = agent_id
-                        response = rows.get(call.get('parent_span_id'))
-                        if response:
-                            response['parent_span_id'] = agent_id
+        for msg in qwen_events.records(file):
+            times.append(epoch(msg['timestamp']))
+            for part in msg.get('message',{}).get('parts',[]):
+                call_id = part.get('functionCall',{}).get('id')
+                call = rows.get(digest(call_id)) if call_id else None
+                if call:
+                    call['agent_id'] = agent_id
+                    response = rows.get(call.get('parent_span_id'))
+                    if response:
+                        response['parent_span_id'] = agent_id
         if times:
             put(agent_id, min(times), max(times)-min(times), rows[parent]['role'],
                 'agent', 'observed', parent_span_id=parent)
@@ -228,7 +238,7 @@ def epoch(value):
 
 
 def measured(row):
-    return row.get('duration_ms', row.get('lower_bound_ms', 0))
+    return row.get('duration_ms') if row.get('duration_ms') is not None else row.get('lower_bound_ms', 0)
 
 
 def occupied(rows):
@@ -241,6 +251,65 @@ def occupied(rows):
     return total
 
 
+def scope(row):
+    return (row.get('task_id') or row.get('trace_id'), row.get('chunk'), row.get('attempt'))
+
+
+def critical_path(group):
+    """Длина пути по измеренным операциям. Простои учитываются только явными wait."""
+    nodes = {r['span_id']: r for r in group}
+    deps = {}
+    incomplete = False
+    for name, row in nodes.items():
+        incoming = row.get('depends_on')
+        if not isinstance(incoming, list) or not all(isinstance(i, str) for i in incoming):
+            incomplete = True
+            incoming = []
+        if any(i not in nodes for i in incoming):
+            return dict(status='missing_dependency', span_ids=[name])
+        deps[name] = incoming
+    try:
+        order = list(TopologicalSorter(deps).static_order())
+    except CycleError as exc:
+        return dict(status='cycle', span_ids=exc.args[1])
+    if incomplete or any(r.get('duration_ms') is None for r in group):
+        return dict(status='unknown', span_ids=[])
+    costs, previous = {}, {}
+    for name in order:
+        row = nodes[name]
+        for parent in deps[name]:
+            predecessor = nodes[parent]
+            if predecessor['start_ms'] + measured(predecessor) > row['start_ms']:
+                return dict(status='overlap', span_ids=[parent, name])
+        prev = max(deps[name], key=costs.get, default=None)
+        costs[name] = measured(row) + (costs[prev] if prev is not None else 0)
+        previous[name] = prev
+    chain = []
+    # У нулевого завершающего шага тот же вес, что у предшественника.
+    tail = max(reversed(costs), key=costs.get)
+    while tail is not None:
+        chain.append(tail)
+        tail = previous[tail]
+    chain.reverse()
+    return dict(status='measured', duration_ms=costs[chain[-1]], span_ids=chain,
+                wait_ms=sum(measured(nodes[k]) for k in chain if nodes[k]['category'] in ('wait', 'human')))
+
+
+def critical_paths(rows):
+    groups = collections.defaultdict(list)
+    for row in rows:
+        # Пакет уже включает все дочерние шаги. Вложенность не задаёт порядок.
+        if row['category'] not in ('context', 'budget'):
+            groups[scope(row)].append(row)
+    results = []
+    for (task, chunk, attempt), group in groups.items():
+        batches = {r['span_id'] for r in group if r['category'] == 'batch'}
+        outer = [r for r in group if r['category'] != 'step' or r.get('parent_span_id') not in batches]
+        path = critical_path(outer)
+        results.append(dict(task_id=task, chunk=chunk, attempt=attempt, **path))
+    return results
+
+
 def profile(rows):
     groups = collections.defaultdict(list)
     for r in rows:
@@ -248,8 +317,11 @@ def profile(rows):
     totals = {k:occupied(v) for k,v in groups.items()}
     active = [r for r in rows if r['category'] not in ('human','wait','agent')]
     end = max((x['start_ms'] + measured(x) for x in rows),default=0)
-    incomplete = [r for r in rows if 'duration_ms' not in r]
-    return dict(incomplete_count=len(incomplete), times_are_lower_bounds=bool(incomplete),
+    incomplete = [r for r in rows if r.get('duration_ms') is None]
+    approvals = [r['approval_wait_ms'] for r in rows if 'approval_wait_ms' in r]
+    return dict(critical_paths=critical_paths(rows),
+                approval_wait_ms=sum(approvals) if approvals and None not in approvals else None,
+                incomplete_count=len(incomplete), times_are_lower_bounds=bool(incomplete),
                 counts={k:len(v) for k,v in groups.items()}, occupied_ms=totals,
                 wall_ms=end-min((r['start_ms'] for r in rows),default=0),
                 covered_ms=occupied(rows), active_ms=occupied(active),
@@ -264,13 +336,17 @@ def report(rows, folder):
     lines = ['# Профиль операций', '', 'Интервалы внутри категории объединены. Категории могут пересекаться.',
              '', '| Категория | Событий | Занято, с |','|---|---:|---:|']
     for k,n in stats['counts'].items():
-        partial = any('duration_ms' not in r for r in rows if r['category'] == k)
+        partial = any(r.get('duration_ms') is None for r in rows if r['category'] == k)
         ms = stats['occupied_ms'][k]
         value = ('≥ ' if partial else '') + f'{ms/1000:.3f}'
         lines.append(f"| {k} | {n} | {'—' if partial and not ms else value} |")
     if stats['incomplete_count']:
         lines.append(f"\nОпераций без точного времени окончания — {stats['incomplete_count']}. "
                      "Суммы показывают нижнюю границу. Прочерк означает отсутствие замеров.")
+    lines += ['', '## Критический путь', '']
+    for path in stats['critical_paths']:
+        value = str(path['duration_ms']) + ' мс' if 'duration_ms' in path else path['status']
+        lines.append(f"- {value} " + ' → '.join(path['span_ids']))
     lines += ['', '## Что проверить', '']
     calls = [r for r in rows if r.get('parent_span_id') and r['category'] not in ('agent','step')]
     def suggest(text, hits, threshold):
@@ -296,5 +372,6 @@ def report(rows, folder):
     (folder/'optimization-report.md').write_text('\n'.join(lines)+'\n', encoding='utf-8')
     template = Path(__file__).with_name('ops-report.html').read_text(encoding='utf-8')
     data = json.dumps(rows,ensure_ascii=False).replace('<','\\u003c')
-    (folder/'index.html').write_text(template.replace('/*DATA*/',data),encoding='utf-8')
+    paths = json.dumps(stats['critical_paths']).replace('<','\\u003c')
+    (folder/'index.html').write_text(template.replace('/*PATHS*/',paths).replace('/*DATA*/',data),encoding='utf-8')
     return stats

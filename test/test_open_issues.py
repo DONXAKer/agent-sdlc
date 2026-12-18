@@ -819,6 +819,30 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
 
 
 
+    def test_chunk_size_refuses_cumulative_without_previous_evidence(self):
+        """#290: без chunk_diff и без prev evidence кумулятив не выдаётся за размер chunk."""
+        source = ROOT / 'test/flow-verdict-corpus/chunk-oversize/.sdlc/chunk-oversize'
+        d = self.root / '.sdlc' / 'T-1'
+        for name in ('intent.md', 'plan.md', 'readiness.md', 'chunk-2-journal.md',
+                     'chunk-2-attempt-1-diff.patch', 'chunk-2-attempt-1-tests.txt',
+                     'chunk-2-attempt-1-evidence.json'):
+            shutil.copyfile(source / name, d / name)
+        (self.root / '.sdlc' / 'gates.md').write_text(
+            (ROOT / 'test/flow-verdict-corpus/green/.sdlc/gates.md').read_text(encoding='utf-8'),
+            encoding='utf-8')
+        evidence = json.loads((d / 'chunk-2-attempt-1-evidence.json').read_text(encoding='utf-8'))
+        evidence.pop('chunk_diff', None)
+        # кумулятив заведомо больше ориентира
+        evidence['diffstat'] = {'added': 800, 'deleted': 500, 'files': 20, 'paths': ['app.py']}
+        (d / 'chunk-2-attempt-1-evidence.json').write_text(
+            json.dumps(evidence, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            flow.main(self.root, 'T-1', 'verify')
+        text = output.getvalue()
+        self.assertIn('размер chunk-2 измерим', text)
+        self.assertIn('кумулятивный diff', text)
+
+
 class ReadinessVerdictDictionaryTests(unittest.TestCase):
     """#72: вердикт прогона — только словарные формы; контракт совпадает с Runner readinessVerdict."""
 

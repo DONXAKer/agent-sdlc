@@ -1395,13 +1395,26 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             by_chunk.setdefault(int(m.group(1)), {})[int(m.group(2))] = (stat, bool(chunk_diff))
     explained = size_explained(plan)
     prev_lines, prev_files = 0, 0
+    prev_cn = None
     for cn in sorted(by_chunk):
         stat, measured = by_chunk[cn][max(by_chunk[cn])]
         total_lines = int(stat.get("added", 0)) + int(stat.get("deleted", 0))
         total_files = int(stat.get("files", 0))
-        lines, files = ((total_lines, total_files) if measured else
-                        (max(0, total_lines - prev_lines), max(0, total_files - prev_files)))
-        prev_lines, prev_files = total_lines, total_files
+        if measured:
+            lines, files = total_lines, total_files
+        elif prev_cn == cn - 1:
+            lines, files = max(0, total_lines - prev_lines), max(0, total_files - prev_files)
+        elif prev_cn is None and cn == 1:
+            # только chunk-1 без chunk_diff: абсолютный размер (исторический путь)
+            lines, files = total_lines, total_files
+        else:
+            v.fail(f'размер chunk-{cn} измерим',
+                   'нет chunk_diff и нет непрерывного свидетельства предыдущего chunk для дельты',
+                   'восстанови chunk-*-chunk.patch или evidence предыдущего chunk; '
+                   'кумулятивный diff попытки размером chunk не считается')
+            prev_lines, prev_files, prev_cn = total_lines, total_files, cn
+            continue
+        prev_lines, prev_files, prev_cn = total_lines, total_files, cn
         over = lines > CHUNK_LINES or files > CHUNK_FILES
         try:
             budget_plan = read(d / f'.chunk-{cn}-plan.md') or plan

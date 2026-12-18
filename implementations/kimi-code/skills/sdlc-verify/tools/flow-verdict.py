@@ -1096,6 +1096,9 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
         v.check(uniq == list(range(1, len(uniq) + 1)) and nums == sorted(nums),
                 f"нумерация попыток chunk-{n} непрерывна", f"номера: {nums}",
                 "дыра в номерах или номер не по порядку: затёртая попытка — или строка с ‹…› в ячейке даты")
+        if not nums:
+            continue
+        last_k = max(nums)
         for k in nums:  # по фактическим номерам из таблицы, не по range
             v.check(f"chunk-{n}-attempt-{k}-diff.patch" in attempts_by_name,
                     f"diff chunk-{n} попытки {k} сохранён", "файла нет",
@@ -1103,12 +1106,11 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             v.check(f"chunk-{n}-attempt-{k}-tests.txt" in attempts_by_name,
                     f"вывод тестов chunk-{n} попытки {k} сохранён", "файла нет",
                     "вывод тестов попытки потерян — сверка итогов этапа 6 слепа")
-            if full:
-                # на середине витка (--at verify) отчёт текущей попытки ещё пишется —
-                # по-попыточная сверка отчётов возможна только на handoff'е
+            if full and k == last_k:
+                # retry без verify фиксируется в журнале; полный отчёт — на последнюю попытку chunk'а
                 v.check((d / f"verification-report-{n}-attempt-{k}.md").exists(),
                         f"отчёт приёмки chunk-{n} попытки {k} сохранён", "файла нет",
-                        "история возвратов стирается — отчёт попытки затёрт или не записан")
+                        "история возвратов стирается — отчёт финальной попытки затёрт или не записан")
 
     # --- 5. Claims сквозные + структура листа --------------------------------------------------
     if intent and plan and last_report and full:

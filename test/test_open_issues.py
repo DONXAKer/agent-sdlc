@@ -796,6 +796,29 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertEqual(saved['preconditions']['receipt_sha256'], snapshot_base.digest(canonical))
 
 
+    def test_handoff_requires_verification_report_only_for_final_attempt(self):
+        """#291: retry без verify не требует verification-report на каждую K."""
+        source = ROOT / 'test/flow-verdict-corpus/handoff-green/.sdlc'
+        slug = 'handoff-green'
+        d = self.root / '.sdlc' / slug
+        shutil.copytree(source / slug, d)
+        shutil.copyfile(source / 'gates.md', d.parent / 'gates.md')
+        for name in ('chunk-1-attempt-1-diff.patch', 'chunk-1-attempt-1-tests.txt'):
+            shutil.copyfile(d / name, d / name.replace('attempt-1', 'attempt-2'))
+        report = d / 'verification-report-1-attempt-1.md'
+        final = d / 'verification-report-1-attempt-2.md'
+        final.write_text(report.read_text(encoding='utf-8').replace('attempt-1', 'attempt-2'), encoding='utf-8')
+        report.unlink()
+        journal = d / 'chunk-1-journal.md'
+        with journal.open('a', encoding='utf-8') as output:
+            output.write('| 2 | 2026-08-02 | доработка | н/п | passed=true |\n')
+        checked = self.tool('flow-verdict.py', '--at', 'handoff', self.root, slug)
+        self.assertNotIn('отчёт приёмки chunk-1 попытки 1 сохранён', checked.stdout)
+        self.assertIn('отчёт приёмки chunk-1 попытки 2 сохранён', checked.stdout)
+        self.assertNotIn('❌ **отчёт приёмки chunk-1 попытки 2 сохранён**', checked.stdout)
+
+
+
 class ReadinessVerdictDictionaryTests(unittest.TestCase):
     """#72: вердикт прогона — только словарные формы; контракт совпадает с Runner readinessVerdict."""
 

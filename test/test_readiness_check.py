@@ -193,7 +193,7 @@ class ReadinessRun1Tests(unittest.TestCase):
         proc = run_tool(self.root, "R-1")  # нет --run
         self.assertEqual(proc.returncode, 2)
         proc = run_tool(self.root, "R-1", "--run", "2")
-        self.assertEqual(proc.returncode, 2)  # stub в редакции #295
+        self.assertEqual(proc.returncode, 2)  # нет plan.md
 
     def test_small_contour_one_claim_ok(self):
         intent = """# Задача: S-1
@@ -231,6 +231,140 @@ x
         (self.d / "intent.md").write_text(intent, encoding="utf-8")
         proc = run_tool(self.root, "S-1", "--run", "1")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+EXPLORATION_OK = """# Отчёт разведки: R-1
+
+## Карта кодовой базы
+
+| Файл | Что там | Что меняем |
+|---|---|---|
+| `src/app/handler.py` | создаёт запись | принять ключ |
+| `src/app/store.py` | пишет в БД | обертка |
+| `src/app/schema/Record.java` | `@Table(name = "records")` | не трогаем |
+
+## Опоры осей
+
+| Ось | Механизм | Как |
+|---|---|---|
+| Совместимость и данные | `src/app/schema/Record.java` (`@Table(name = "records")`) | имя `records` прочитано в сущности |
+
+## Что придётся тронуть
+
+- `src/app/handler.py` — принять ключ
+- `src/app/store.py` — обертка
+"""
+
+PLAN_OK = """# План: R-1
+
+- **Одобрение:** Владелец · 2026-12-18
+
+## Подход
+
+Переиспользуем хранение ключей.
+
+## Шаги
+
+1. Принять ключ в `handler.py` — claim-1, claim-2.
+2. Конфликт тел — claim-3.
+
+## files_to_touch
+
+| Путь | Что делаем |
+|---|---|
+| `src/app/handler.py` | ключ |
+| `src/app/store.py` | обертка |
+
+## Чем закрывается каждый пункт приёмки
+
+| Пункт | Чем закрывается |
+|---|---|
+| claim-1 | тест RecordIT.retrySame |
+| claim-2 | тест RecordIT.emptyKey |
+| claim-3 | тест RecordIT.conflict |
+"""
+
+
+class ReadinessRun2Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.d = self.root / ".sdlc" / "R-1"
+        self.d.mkdir(parents=True)
+        (self.root / ".sdlc" / "gates.md").write_text(GATES_OK, encoding="utf-8")
+        intent = INTENT_OK.replace(
+            "Не трогаем схему таблицы `records`",
+            "Не трогаем схему таблицы records — см. свидетельство разведки",
+        )
+        # явная пара имя↔адрес в задаче/разведке
+        (self.d / "intent.md").write_text(intent, encoding="utf-8")
+        (self.d / "exploration-report.md").write_text(EXPLORATION_OK, encoding="utf-8")
+        (self.d / "clarification-report.md").write_text(
+            "# Вопросы\n\n1. Код на повторе → 200\n", encoding="utf-8")
+        (self.d / "plan.md").write_text(PLAN_OK, encoding="utf-8")
+        (self.d / "readiness.md").write_text(
+            "# Готовность: R-1\n\n**Вердикт прогона 1:** готова\n\n"
+            "**Примеры пересчитаны:** литералов нет — пересчитывать нечего.\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_approved_plan_happy_path(self):
+        proc = run_tool(self.root, "R-1", "--run", "2", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["verdict"], "готова")
+        self.assertEqual(receipt["run"], 2)
+        for key in ("intent_sha256", "plan_sha256", "gates_sha256",
+                    "exploration_sha256", "clarification_sha256"):
+            self.assertIn(key, receipt["inputs"])
+        self.assertTrue((self.d / ".plan-approval-stamp.json").is_file())
+
+    def test_strip_approval_not_ready(self):
+        plan = PLAN_OK.replace(
+            "- **Одобрение:** Владелец · 2026-12-18",
+            "- **Одобрение:** не одобрен — вернуться позже",
+        )
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["verdict"], "не готова")
+        self.assertFalse(next(c for c in receipt["checks"] if c["id"] == 8)["ok"])
+
+    def test_edit_plan_after_approval_not_ready(self):
+        first = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        plan = (self.d / "plan.md").read_text(encoding="utf-8") + "\n<!-- правка после одобрения -->\n"
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        second = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(second.returncode, 1, second.stdout + second.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["verdict"], "не готова")
+        failed = next(c for c in receipt["checks"] if c["id"] == 8)
+        self.assertIn("после одобрения", failed["evidence"])
+
+    def test_incomplete_claim_coverage_fails(self):
+        plan = PLAN_OK.replace("| claim-3 | тест RecordIT.conflict |\n", "")
+        plan = plan.replace("claim-3.", "см. тесты.")
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertFalse(next(c for c in receipt["checks"] if c["id"] == 7)["ok"])
+
+    def test_open_blocker_fails(self):
+        intent = (self.d / "intent.md").read_text(encoding="utf-8").replace(
+            "- [x] **[блокирующий]** Какой код на повторе? → 200",
+            "- [ ] **[блокирующий]** Какой код на повторе?",
+        )
+        (self.d / "intent.md").write_text(intent, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertFalse(next(c for c in receipt["checks"] if c["id"] == 1)["ok"])
 
 
 if __name__ == "__main__":

@@ -542,16 +542,25 @@ def main(argv=None) -> int:
         print(f"нет gates.md в {root / ARTIFACTS_DIR}", file=sys.stderr)
         return 2
 
-    if args.run != 1:
-        # Прогон 2 (#296) подключается следующим коммитом.
-        print("прогон 2 ещё не реализован в этой редакции readiness-check", file=sys.stderr)
-        return 2
-
-    checks = check_run1(intent, gates, root, slug)
-    inputs = {
-        "intent_sha256": sha256(intent),
-        "gates_sha256": sha256(gates),
-    }
+    if args.run == 1:
+        checks = check_run1(intent, gates, root, slug)
+        inputs = {
+            "intent_sha256": sha256(intent),
+            "gates_sha256": sha256(gates),
+        }
+    else:
+        if not (d / "plan.md").is_file():
+            print(f"для прогона 2 нужен plan.md в {d}", file=sys.stderr)
+            return 2
+        checks = check_run2(
+            intent, gates, plan, exploration, clarification, readiness, root, slug, d)
+        inputs = {
+            "intent_sha256": sha256(intent),
+            "gates_sha256": sha256(gates),
+            "plan_sha256": sha256(plan),
+            "exploration_sha256": sha256(exploration) if exploration is not None else None,
+            "clarification_sha256": sha256(clarification) if clarification is not None else None,
+        }
 
     ok = all(c["ok"] for c in checks)
     verdict = READY_WORD if ok else NOT_READY_WORD

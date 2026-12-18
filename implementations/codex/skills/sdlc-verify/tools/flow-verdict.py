@@ -208,6 +208,44 @@ def inapplicable_gates(report):
     return signed
 
 
+
+LOSS_HEADERS = ('Артефакт', 'Дата', 'Причина', 'Дефект инструмента', 'Утвердил (человек)')
+
+
+def lost_attempt_artifacts(texts):
+    """Подписанная утрата артефактов попытки (аналог неприменимости гейта).
+
+    Источник — `attempt-artifact-loss.md` или секция «Утрата артефактов попыток» в любом
+    markdown витка. Строка засчитывается только с пятью непустыми ячейками без плейсхолдеров.
+    """
+    signed = set()
+    bodies = []
+    loss_doc = texts.get('attempt-artifact-loss.md')
+    if loss_doc:
+        bodies.append(loss_doc)
+    for name, body in texts.items():
+        if name == 'attempt-artifact-loss.md' or not body:
+            continue
+        for part in md_sections(body):
+            if part.splitlines()[:1] == ['Утрата артефактов попыток']:
+                bodies.append(part)
+    for body in bodies:
+        in_table = False
+        for line in body.splitlines():
+            if not line.lstrip().startswith('|'):
+                in_table = False
+                continue
+            cells = [cell.strip().strip('`*_').strip() for cell in line.strip().strip('|').split('|')]
+            if cells == list(LOSS_HEADERS):
+                in_table = True
+                continue
+            if (in_table and len(cells) == 5 and
+                    all(cell and PLACEHOLDER not in cell and not re.fullmatch(r'[-–—:]+|нет|н/п', cell, re.I)
+                        for cell in cells)):
+                signed.add(cells[0])
+    return signed
+
+
 def early_gate_status(d, report, gate, stage, expected_artifact=None):
     section = next((part for part in md_sections(report) if part.splitlines()[:1] == ['Гейты']), '')
     table = re.split(r'(?m)^### Гейты ранних этапов[^\S\n]*$', section, maxsplit=1)
@@ -1025,8 +1063,10 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             "журнал должен заводиться с первой попытки")
     v.check(bool(reports), "отчёт(ы) приёмки", "ни одного verification-report-*-attempt-*.md",
             "этап 6 не оставил артефакта")
-    v.check(bool(diffs) and bool(tests_out), "diff и вывод тестов попыток",
-            "нет файлов attempt-K", "артефакты попыток не сохраняются — детект прогресса слеп")
+    lost_early = lost_attempt_artifacts(texts)
+    v.check((bool(diffs) and bool(tests_out)) or bool(lost_early), "diff и вывод тестов попыток",
+            "нет файлов attempt-K", "артефакты попыток не сохраняются — детект прогресса слеп; "
+            "при утрате подпиши attempt-artifact-loss.md")
 
     # --- 2. Плейсхолдеры — по всем артефактам витка, кроме улик и архива ------------------------
     # chunk-N-attempt-K-review.md — сырой ответ рецензента (он вправе цитировать «‹причина›»),
@@ -1080,6 +1120,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             v.check(not problems, f'предусловия chunk-{n} подтверждены квитанцией', '; '.join(problems),
                     'выполни prepare до правок; позднее отклонение сохрани явно, не объявляй порядок доказанным')
     # --- 4. Попытки: нумерация цела — по каждому chunk'у ---------------------------------------
+    lost = lost_attempt_artifacts(texts)
     for p in journals:
         j = texts.get(p.name) or ""
         n = journal_chunk_num(p)
@@ -1100,12 +1141,18 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             continue
         last_k = max(nums)
         for k in nums:  # по фактическим номерам из таблицы, не по range
-            v.check(f"chunk-{n}-attempt-{k}-diff.patch" in attempts_by_name,
-                    f"diff chunk-{n} попытки {k} сохранён", "файла нет",
-                    "попытки перезаписывают друг друга — детект прогресса слеп")
-            v.check(f"chunk-{n}-attempt-{k}-tests.txt" in attempts_by_name,
-                    f"вывод тестов chunk-{n} попытки {k} сохранён", "файла нет",
-                    "вывод тестов попытки потерян — сверка итогов этапа 6 слепа")
+            for kind, label, tip in (
+                    ('diff.patch', 'diff', 'попытки перезаписывают друг друга — детект прогресса слеп'),
+                    ('tests.txt', 'вывод тестов', 'вывод тестов попытки потерян — сверка итогов этапа 6 слепа')):
+                name = f"chunk-{n}-attempt-{k}-{kind}"
+                present = name in attempts_by_name
+                acknowledged = name in lost
+                status = 'сохранён' if present else ('учтен как утраченный' if acknowledged else 'сохранён')
+                v.check(present or acknowledged,
+                        f"{label} chunk-{n} попытки {k} {status}",
+                        "файла нет — подпиши утрату в attempt-artifact-loss.md "
+                        "(артефакт, дата, причина, дефект, утвердил)",
+                        tip)
             if full and k == last_k:
                 # retry без verify фиксируется в журнале; полный отчёт — на последнюю попытку chunk'а
                 v.check((d / f"verification-report-{n}-attempt-{k}.md").exists(),

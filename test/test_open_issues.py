@@ -819,6 +819,31 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
 
 
 
+    def test_signed_attempt_artifact_loss_unblocks_missing_files(self):
+        """#289: подписанная утрата снимает вечный провал «файла нет»."""
+        source = ROOT / 'test/flow-verdict-corpus/handoff-green/.sdlc'
+        slug = 'handoff-green'
+        d = self.root / '.sdlc' / slug
+        shutil.copytree(source / slug, d)
+        shutil.copyfile(source / 'gates.md', d.parent / 'gates.md')
+        (d / 'chunk-1-attempt-1-diff.patch').unlink()
+        (d / 'chunk-1-attempt-1-tests.txt').unlink()
+        missing = self.tool('flow-verdict.py', '--at', 'handoff', self.root, slug)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn('diff chunk-1 попытки 1 сохранён', missing.stdout)
+        self.assertIn('файла нет', missing.stdout)
+        (d / 'attempt-artifact-loss.md').write_text(
+            '# Утрата артефактов попыток\n\n'
+            '| Артефакт | Дата | Причина | Дефект инструмента | Утвердил (человек) |\n'
+            '|---|---|---|---|---|\n'
+            '| chunk-1-attempt-1-diff.patch | 2026-08-01 | прервана запись | agent-sdlc#289 | Тест-Оператор · 2026-08-01 |\n'
+            '| chunk-1-attempt-1-tests.txt | 2026-08-01 | прервана запись | agent-sdlc#289 | Тест-Оператор · 2026-08-01 |\n',
+            encoding='utf-8')
+        recovered = self.tool('flow-verdict.py', '--at', 'handoff', self.root, slug)
+        self.assertIn('✅ diff chunk-1 попытки 1 учтен как утраченный', recovered.stdout)
+        self.assertIn('✅ вывод тестов chunk-1 попытки 1 учтен как утраченный', recovered.stdout)
+        self.assertNotIn('❌ **diff chunk-1 попытки 1', recovered.stdout)
+
     def test_chunk_size_refuses_cumulative_without_previous_evidence(self):
         """#290: без chunk_diff и без prev evidence кумулятив не выдаётся за размер chunk."""
         source = ROOT / 'test/flow-verdict-corpus/chunk-oversize/.sdlc/chunk-oversize'

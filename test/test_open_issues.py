@@ -1486,7 +1486,8 @@ class StorageNamesFromEvidenceTests(unittest.TestCase):
 
     def test_readiness_run2_checks_storage_names(self):
         readiness = self.sdlc.split('## readiness\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('Прогон 2 проверяет шесть критериев', readiness)
+        self.assertIn('Прогон 2 проверяет критерии', readiness)
+        self.assertIn('совместимы с ответами владельца', readiness)
         self.assertIn('Имена объектов хранилища, названные в задаче и карте разведки, подтверждены прочитанными свидетельствами с записанным адресом', readiness)
         example = (ROOT / 'example' / 'readiness.md').read_text(encoding='utf-8')
         self.assertIn('Имена объектов хранилища подтверждены прочитанными свидетельствами с адресом', example)

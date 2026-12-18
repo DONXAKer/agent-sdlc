@@ -228,6 +228,206 @@ def plan_currency(plan: str, d: Path) -> tuple[bool, str]:
     return True, "одобрение соответствует текущей редакции"
 
 
+# --- ответы владельца как ограничения плана (#297) ---
+
+QUOTED_LIT = re.compile(r"«([^»]+)»|\"([^\"]+)\"|`([^`]+)`")
+NUMBER_LIT = re.compile(r"(?:^|[^\w.])(\d+(?:[.,]\d+)?)(\s*%)?(?=[^\w.]|$)")
+FALSE_ASSIGN = re.compile(
+    r"""["'`«]?([A-Za-z_][\w.-]*)["'`»]?\s*(?:=|:)\s*["']?(?:false|нет|no|off|0)["']?""",
+    re.I,
+)
+STEP_HEADER = re.compile(r"(?m)^(?:###\s+Шаг\s+(\d+)\b[^\n]*|(\d+)\.\s+\S[^\n]*)")
+RESOLUTION_SECTION = re.compile(
+    r"(?ims)^##\s+Уточнения и разрешение расхождений\s*$.*?(?=^##\s+|\Z)")
+
+
+def _quoted_values(text: str) -> list[str]:
+    out, seen = [], set()
+    for match in QUOTED_LIT.finditer(text or ""):
+        value = next(g for g in match.groups() if g is not None).strip()
+        if not value or len(value) > 120 or value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return out
+
+
+def _number_values(text: str) -> list[str]:
+    out, seen = [], set()
+    for match in NUMBER_LIT.finditer(text or ""):
+        shown = match.group(1) + ("%" if match.group(2) else "")
+        if shown in seen:
+            continue
+        seen.add(shown)
+        out.append(shown)
+    return out
+
+
+def clarification_answers(text: str | None) -> list[dict]:
+    """Непустые ответы из таблицы «Вопросы и ответы»; ID — ответ-N по порядку строк."""
+    if not text:
+        return []
+    body = sections(text).get("Вопросы и ответы", "")
+    if not body.strip():
+        return []
+    answers = []
+    for line in body.splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        joined = " ".join(cells).casefold().replace("ё", "е")
+        if "вопрос" in joined and "ответ" in joined:
+            continue  # шапка
+        if re.fullmatch(r"[-\—–:\s]+", " ".join(cells)):
+            continue  # разделитель
+        question, answer = cells[1].strip(), cells[3].strip()
+        if not question or not answer:
+            continue
+        if PLACEHOLDER in question or PLACEHOLDER in answer or "‹" in question or "‹" in answer:
+            continue
+        if answer.startswith("(пропущено)"):
+            continue
+        if re.fullmatch(r"[—–-]", question) and re.match(r"н\s*/\s*п", answer, re.I):
+            continue
+        answers.append({
+            "id": f"ответ-{len(answers) + 1}",
+            "question": question,
+            "answer": answer,
+        })
+    return answers
+
+
+def answer_constraints(question: str, answer: str) -> dict:
+    """Выбранные и отвергнутые литералы ответа; без привязки к предметной области."""
+    rejected: set[str] = set()
+    # «без `modeB`», «не использовать `flag`»
+    for match in re.finditer(
+            r"(?:без|не|without|no)\s+(?:использовать\s+|включать\s+|ставить\s+)?"
+            r"(?:«([^»]+)»|\"([^\"]+)\"|`([^`]+)`|([A-Za-z_][\w.-]*))",
+            answer, re.I):
+        value = next(g for g in match.groups() if g is not None).strip()
+        if value and value.casefold() not in {"использовать", "включать", "ставить"}:
+            rejected.add(value)
+    for match in FALSE_ASSIGN.finditer(answer):
+        rejected.add(match.group(1))
+
+    chosen = set(_quoted_values(answer)) | set(_number_values(answer))
+    chosen -= rejected
+
+    # варианты вопроса, не попавшие в ответ, считаются отвергнутыми при явном выборе
+    options = set(_quoted_values(question))
+    if chosen and options:
+        rejected |= options - chosen
+
+    return {"chosen": sorted(chosen), "rejected": sorted(rejected)}
+
+
+def _literal_hit(literal: str, text: str) -> bool:
+    if not literal or not text:
+        return False
+    if re.fullmatch(r"\d+(?:[.,]\d+)?%?", literal):
+        form = literal.replace(",", ".")
+        return bool(re.search(
+            rf"(^|[^\w.]){re.escape(form.rstrip('%'))}(?:\s*%)?(?=[^\w.]|$)", text))
+    # цитата / идентификатор: любая оболочка кавычек или голое вхождение как токен
+    escaped = re.escape(literal)
+    return bool(re.search(
+        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(^|[^\w.-]){escaped}(?=[^\w.-]|$))",
+        text, re.I))
+
+
+def _negated_near(literal: str, text: str) -> bool:
+    """Литерал рядом с отрицанием — совместим с отвержением, не конфликт."""
+    escaped = re.escape(literal)
+    patterns = [
+        rf"(?:без|не|without|no)\s+(?:использовать\s+|включать\s+|ставить\s+)?"
+        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})",
+        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
+        rf"['\"]?(?:false|нет|no|off|0)['\"]?",
+    ]
+    return any(re.search(p, text, re.I) for p in patterns)
+
+
+def _affirmative_use(literal: str, text: str) -> bool:
+    if not _literal_hit(literal, text):
+        return False
+    if _negated_near(literal, text):
+        # если есть и утвердительное присвоение true — всё же конфликт
+        escaped = re.escape(literal)
+        return bool(re.search(
+            rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
+            rf"['\"]?(?:true|да|yes|on|1)['\"]?",
+            text, re.I))
+    return True
+
+
+def plan_regions(plan: str) -> list[tuple[str, str]]:
+    """Шаги, исключения и проверки плана; секция сверки ответов исключена."""
+    text = RESOLUTION_SECTION.sub("\n", plan or "")
+    regions: list[tuple[str, str]] = []
+    headers = list(STEP_HEADER.finditer(text))
+    if headers:
+        for i, header in enumerate(headers):
+            start = header.end()
+            end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
+            num = header.group(1) or header.group(2)
+            regions.append((f"шаг {num}", text[start:end]))
+    else:
+        for name in ("Шаги", "Подход", "files_to_touch", "Чем закрывается каждый пункт приёмки",
+                     "Привязка обязательных сценариев", "Исключено", "Из задачи исключено"):
+            body = sections(text).get(name, "")
+            if body.strip():
+                regions.append((name, body))
+    # исключения и проверки — даже при наличии карточек шагов
+    for name in ("files_to_touch", "Чем закрывается каждый пункт приёмки",
+                 "Привязка обязательных сценариев"):
+        body = sections(text).get(name, "")
+        if body.strip() and not any(label == name for label, _ in regions):
+            regions.append((name, body))
+    for line in text.splitlines():
+        if re.search(r"исключен[оа]|не трогаем|вне scope", line, re.I) and line.strip():
+            regions.append(("исключение", line))
+    if not regions and text.strip():
+        regions.append(("план", text))
+    return regions
+
+
+def plan_respects_answers(clarification: str | None, plan: str) -> tuple[bool, str]:
+    """Шаги/исключения/проверки не противоречат ответам; выбранные литералы отражены."""
+    answers = clarification_answers(clarification)
+    if not answers:
+        return True, "ответов с проверяемыми полями нет"
+    conflicts: list[str] = []
+    plan_scan = RESOLUTION_SECTION.sub("\n", plan or "")
+    for fact in answers:
+        constraints = answer_constraints(fact["question"], fact["answer"])
+        chosen, rejected = constraints["chosen"], constraints["rejected"]
+        if not chosen and not rejected:
+            continue
+        for label, body in plan_regions(plan):
+            for lit in rejected:
+                if _affirmative_use(lit, body):
+                    conflicts.append(
+                        f"{fact['id']} ↔ {label}: отвергнутое «{lit}»")
+        for lit in chosen:
+            if not _literal_hit(lit, plan_scan):
+                conflicts.append(
+                    f"{fact['id']}: выбранное «{lit}» не отражено в плане")
+    if conflicts:
+        # стабильный порядок, без дублей
+        uniq = list(dict.fromkeys(conflicts))
+        return False, "; ".join(uniq[:8]) + ("…" if len(uniq) > 8 else "")
+    checkable = sum(
+        1 for fact in answers
+        if answer_constraints(fact["question"], fact["answer"])["chosen"]
+        or answer_constraints(fact["question"], fact["answer"])["rejected"])
+    if checkable == 0:
+        return True, "в ответах нет проверяемых литералов"
+    return True, f"совместимы с {checkable} ответ(ами)"
+
+
 def write_approval_stamp(d: Path, plan: str) -> None:
     approval = next((ln for ln in plan.splitlines() if "**Одобрение:**" in ln), "")
     payload = {
@@ -334,7 +534,7 @@ def check_run1(intent: str, gates: str, root: Path, slug: str) -> list[dict]:
 def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
                clarification: str | None, readiness: str, root: Path, slug: str,
                d: Path) -> list[dict]:
-    del gates, clarification, root, slug  # хэшируются во входах; критерии ниже
+    del gates, root, slug  # хэшируются во входах; критерии ниже
     small = chunk_preconditions.contour(intent) == "мелкий"
     checks = []
 
@@ -414,6 +614,14 @@ def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
         "name": "План одобрен и редакция актуальна",
         "ok": cur_ok,
         "evidence": cur_ev,
+    })
+
+    ans_ok, ans_ev = plan_respects_answers(clarification, plan)
+    checks.append({
+        "id": 9,
+        "name": "План совместим с ответами владельца",
+        "ok": ans_ok,
+        "evidence": ans_ev,
     })
     return checks
 

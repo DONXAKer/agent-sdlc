@@ -367,5 +367,118 @@ class ReadinessRun2Tests(unittest.TestCase):
         self.assertFalse(next(c for c in receipt["checks"] if c["id"] == 1)["ok"])
 
 
+CLARIFICATION_TABLE = """# Вопросы и ответы: R-1
+
+## Вопросы и ответы
+
+| # | Вопрос | Блокирующий | Ответ человека | Что изменилось в задаче |
+|---|---|---|---|---|
+| 1 | {question} | да | {answer} | ничего |
+"""
+
+
+class PlanRespectsAnswersTests(unittest.TestCase):
+    """#297: шаги плана совместимы с ответами владельца — разные типы решений."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.d = self.root / ".sdlc" / "R-1"
+        self.d.mkdir(parents=True)
+        (self.root / ".sdlc" / "gates.md").write_text(GATES_OK, encoding="utf-8")
+        intent = INTENT_OK.replace(
+            "Не трогаем схему таблицы `records`",
+            "Не трогаем схему таблицы records — см. свидетельство разведки",
+        )
+        (self.d / "intent.md").write_text(intent, encoding="utf-8")
+        (self.d / "exploration-report.md").write_text(EXPLORATION_OK, encoding="utf-8")
+        (self.d / "readiness.md").write_text(
+            "# Готовность: R-1\n\n**Вердикт прогона 1:** готова\n\n"
+            "**Примеры пересчитаны:** литералов нет — пересчитывать нечего.\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _write(self, question, answer, plan_extra=""):
+        (self.d / "clarification-report.md").write_text(
+            CLARIFICATION_TABLE.format(question=question, answer=answer), encoding="utf-8")
+        (self.d / "plan.md").write_text(PLAN_OK + plan_extra, encoding="utf-8")
+
+    def test_numeric_threshold_reflected(self):
+        self._write("Какой порог повтора?", "`90`", "\nИспользовать порог `90`.\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertTrue(next(c for c in receipt["checks"] if c["id"] == 9)["ok"])
+
+    def test_numeric_threshold_missing_fails(self):
+        self._write("Какой порог повтора?", "`90`")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        check = next(c for c in receipt["checks"] if c["id"] == 9)
+        self.assertFalse(check["ok"])
+        self.assertIn("ответ-1", check["evidence"])
+        self.assertIn("90", check["evidence"])
+
+    def test_mode_choice_rejects_alternative_in_step(self):
+        question = "Как искать запись: `lookupPath` или `relativeFlag`?"
+        answer = "`lookupPath` + без `relativeFlag`"
+        conflict = (
+            "\n### Шаг 1 Принять ключ\n\n"
+            "- действие: включить `relativeFlag`=\"true\"\n"
+            "- закрывает: claim-1\n"
+        )
+        self._write(question, answer, conflict)
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        check = next(c for c in receipt["checks"] if c["id"] == 9)
+        self.assertFalse(check["ok"])
+        self.assertIn("ответ-1 ↔ шаг 1", check["evidence"])
+        self.assertIn("relativeFlag", check["evidence"])
+
+    def test_mode_choice_compatible_passes(self):
+        question = "Как искать запись: `lookupPath` или `relativeFlag`?"
+        answer = "`lookupPath` + без `relativeFlag`"
+        ok = (
+            "\n### Шаг 1 Принять ключ\n\n"
+            "- действие: использовать `lookupPath`, без `relativeFlag`\n"
+            "- закрывает: claim-1\n"
+        )
+        self._write(question, answer, ok)
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_keep_in_place_rejects_move(self):
+        question = "Куда деть `draft.xml`?"
+        answer = "оставить `draft.xml` на месте; не `moveDraft`"
+        conflict = (
+            "\n### Шаг 2 Перенос\n\n"
+            "- действие: выполнить `moveDraft` для файла\n"
+            "- закрывает: claim-2\n"
+            "\nОставить `draft.xml`.\n"
+        )
+        self._write(question, answer, conflict)
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        check = next(c for c in receipt["checks"] if c["id"] == 9)
+        self.assertFalse(check["ok"])
+        self.assertIn("ответ-1 ↔ шаг 2", check["evidence"])
+        self.assertIn("moveDraft", check["evidence"])
+
+    def test_no_answers_keeps_previous_route(self):
+        (self.d / "clarification-report.md").write_text(
+            "# Вопросы\n\nответов не было\n", encoding="utf-8")
+        (self.d / "plan.md").write_text(PLAN_OK, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertTrue(next(c for c in receipt["checks"] if c["id"] == 9)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

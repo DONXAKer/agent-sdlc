@@ -15,6 +15,23 @@ class GateContextTests(unittest.TestCase):
     git = fixtures.SnapshotTests.git
     tool = fixtures.SnapshotTests.tool
 
+    def test_runner_attempt_identity_requires_supported_version_and_patch(self):
+        patch = self.d / 'chunk-1-attempt-1-diff.patch'
+        patch.write_bytes(b'patch')
+        digest = gate_evidence.snapshot_base.digest(patch.read_bytes())
+        evidence = self.d / 'chunk-1-attempt-1-evidence.json'
+        record = dict(tool='sdlc-runner', version=2, chunk=1, attempt=1, slug=self.d.name,
+                      tests_changed_tree=False, diff_sha256=digest, pre_test_diff_sha256=digest,
+                      tests_sha256='0' * 64, base_sha='a' * 40)
+        def identity(changes):
+            evidence.write_text(json.dumps({**record, **changes}), encoding='utf-8')
+            return gate_evidence.identity(self.d, 1, 1, 'lint', 'lint')
+        self.assertEqual(identity({})['patch_sha256'], digest)
+        for changes in [dict(tool='unknown'), dict(version=1), dict(version=3), dict(chunk=2),
+                        dict(attempt=2), dict(slug='other'), dict(tests_sha256=None), dict(diff_sha256='0' * 64)]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                identity(changes)
+
     def contract(self, inputs, command='git --version'):
         (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
             'version': 1, 'commands': [{'command': command, 'inputs': inputs}]}), encoding='utf-8')

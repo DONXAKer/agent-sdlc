@@ -56,6 +56,18 @@ def input_hashes(d, n, k, context):
     return result
 
 
+def known_attempt_producer(record):
+    """Сохраняй происхождение попытки при передаче между Runner и терминалом."""
+    if record.get('tool') == 'attempt-evidence.py':
+        return True
+    return (record.get('tool') == 'sdlc-runner' and type(record.get('version')) is int
+            and record['version'] == 2 and type(record.get('chunk')) is int
+            and type(record.get('attempt')) is int
+            and type(record.get('tests_changed_tree')) is bool
+            and all(isinstance(record.get(key), str) and re.fullmatch('[a-f0-9]{64}', record[key])
+                    for key in ('diff_sha256', 'pre_test_diff_sha256', 'tests_sha256')))
+
+
 def identity(d, n, k, name, command, context=None, invocation=None):
     prefix = f'chunk-{n}-attempt-{k}'
     patch = snapshot_base.safe_path(d, prefix + '-diff.patch')
@@ -65,7 +77,7 @@ def identity(d, n, k, name, command, context=None, invocation=None):
     patch_hash = snapshot_base.digest(patch.read_bytes())
     raw = evidence.read_bytes()
     source = json.loads(raw)
-    if (not isinstance(source, dict) or source.get('tool') != 'attempt-evidence.py'
+    if (not isinstance(source, dict) or not known_attempt_producer(source)
             or source.get('slug') != d.name or source.get('chunk') != n or source.get('attempt') != k
             or source.get('diff_sha256') != patch_hash):
         raise ValueError('Патч и evidence не подтверждают текущую попытку')

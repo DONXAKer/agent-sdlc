@@ -1,0 +1,8 @@
+{
+  "schema_version": "agent-sdlc/transition/v1",
+  "slug": "DEMO-1",
+  "from": "plan-draft",
+  "to": "intent-statement",
+  "kind": "revise",
+  "at": "2026-12-01T09:00:00Z"
+}

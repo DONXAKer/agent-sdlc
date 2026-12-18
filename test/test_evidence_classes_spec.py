@@ -49,6 +49,24 @@ class EvidencePathTests(unittest.TestCase):
         self.assertEqual(review_evidence.prepare(self.root, self.d, 1, 1, manifest), {name})
         return manifest
 
+    def test_primary_manifest_limits_and_identifiers(self):
+        item = self.primary()['files'][0]
+        rows = []
+        for i in range(32):
+            name = f'qa/sample-{i}.json'
+            (self.root / name).write_bytes((self.root / item['path']).read_bytes())
+            rows.append(dict(item, path=name))
+        def check(files):
+            return review_evidence.checked(self.root, self.d, {'files': files}, item['revision'])
+        self.assertEqual(len(check(rows)), 32)
+        with self.assertRaisesRegex(ValueError, '32'):
+            check(rows + [item])
+        for bad in [dict(claims=['claim-1', 'claim-1']), dict(source='   '),
+                    dict(path='qa//result.json'), dict(path='qa/./result.json'),
+                    dict(path='qa/../qa/result.json'), dict(path='.git/config'), dict(path='/qa/result.json')]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check([dict(item, **bad)])
+
     def test_extend_package_before_review(self):
         fixtures.SnapshotTests.snapshot(self)
         (self.root / 'app.py').write_bytes(b'answer = 2\n')

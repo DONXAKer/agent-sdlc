@@ -380,7 +380,7 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
         "diff_matches_tree": sha256(current) == patch_hash,
         "evidence_present": rec is not None,
         "attempt_matches_evidence": rec is not None and (
-            rec.get('tool') == TOOL and rec.get('slug') == slug
+            gate_evidence.known_attempt_producer(rec) and rec.get('slug') == slug
             and str(rec.get('chunk')) == str(n) and str(rec.get('attempt')) == str(k)),
         "patch_matches_evidence": rec is not None and rec.get("diff_sha256") == patch_hash,
         "tests_matches_evidence": (rec is not None and tests_out.exists()

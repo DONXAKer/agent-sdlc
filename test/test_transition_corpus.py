@@ -20,6 +20,9 @@ SPEC.loader.exec_module(state_contract)
 
 # Ожидаемая диагностика отрицательных кейсов: кейс бесполезен, если отказывает не по своей причине.
 EXPECTED = {
+    "revise-without-basis.json": "revise требует",
+    "skip-without-independence.json": "требует объект review",
+    "skip-independent-review-malformed.json": "transition.review: ожидается object",
     "unknown-version.json": "неизвестная версия",
     "unknown-operation.json": "неизвестная операция",
     "forbidden-edge.json": "не предусмотрена жизненным циклом",
@@ -61,6 +64,12 @@ class TransitionCorpusTests(unittest.TestCase):
                 self.assertTrue(errors, "отрицательный кейс прошёл валидацию")
                 self.assertTrue(any(EXPECTED[case.name] in error for error in errors),
                                 f"ожидалась диагностика «{EXPECTED[case.name]}», получено: {errors}")
+
+    def test_revise_requires_another_active_operation_and_target_intent(self):
+        record = load_case(CORPUS / "valid/revise-intent.json")
+        for bad in [{"from": "stop"}, {"from": "intent-statement"}, {"to": "plan-draft"}, {"basis": "  "}]:
+            with self.subTest(bad=bad):
+                self.assertTrue(state_contract.validate_transition({**record, **bad}))
 
     def test_every_lifecycle_operation_is_reachable_and_documented(self):
         """Реестр операций покрывает все 16 операций матрицы и каждый этап 1–7."""

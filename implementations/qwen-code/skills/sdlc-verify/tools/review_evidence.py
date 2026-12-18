@@ -70,6 +70,8 @@ def reviewer_context(root, d, n, k):
 def checked(root, d, manifest, revision):
     if not isinstance(manifest, dict) or set(manifest) != {'files'} or not isinstance(manifest['files'], list):
         raise ValueError('Manifest должен содержать только массив files')
+    if len(manifest['files']) > 32:
+        raise ValueError('Пакет первичных доказательств содержит больше 32 файлов')
     known = claims_in((d / 'intent.md').read_text(encoding='utf-8'))
     result = {}
     for item in manifest['files']:
@@ -78,6 +80,8 @@ def checked(root, d, manifest, revision):
         name = item['path']
         if not isinstance(name, str):
             raise ValueError('Путь доказательства должен быть строкой')
+        if '\x00' in name or any(part in ('', '.', '..', '.git') for part in name.split('/')):
+            raise ValueError('Недопустимый путь доказательства')
         path = snapshot_base.safe_path(root, name)
         if name in result or path.is_symlink() or not path.is_file():
             raise ValueError('Доказательство отсутствует, повторено или является ссылкой')
@@ -90,6 +94,8 @@ def checked(root, d, manifest, revision):
         ids = item['claims']
         if not isinstance(ids, list) or not ids or not all(isinstance(cid, str) and cid in known for cid in ids):
             raise ValueError('Доказательство требует существующие claim-ID')
+        if len(set(ids)) != len(ids):
+            raise ValueError('Доказательство содержит повторяющиеся claim-ID')
         if item['revision'] != revision:
             raise ValueError('Чужая ревизия: проверь применимость и получи новое первичное доказательство')
         raw = path.read_bytes()

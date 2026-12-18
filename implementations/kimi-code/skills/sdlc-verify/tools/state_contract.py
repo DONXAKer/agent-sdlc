@@ -80,6 +80,7 @@ EXTRA_EDGES = {
     ("automatic-gates", "patch-preparation"),      # новая попытка после падения гейта
     ("independent-review", "patch-preparation"),   # новая попытка после находок ревью
     ("verdict-computation", "patch-preparation"),  # retry на новую попытку
+    ("human-acceptance", "automatic-gates"),       # повторная проверка устаревших свидетельств
     ("human-acceptance", "patch-preparation"),     # возврат на доработку
 }
 TRANSITION_EDGES = FORWARD_EDGES | EXTRA_EDGES
@@ -533,6 +534,9 @@ def transition_errors(record):
             errors.append("transition: kind=stop требует to == stop из рабочей операции")
         if not str(record.get("stop_report") or "").strip():
             errors.append("transition: остановка без пути отчёта по схеме stop-report-v1")
+    elif kind == "revise":
+        if source not in LIFECYCLE_ORDER or source == "intent-statement" or target != "intent-statement" or not basis:
+            errors.append("transition: revise требует возврат из рабочей операции к intent-statement и basis")
     elif kind == "resume":
         if source != "stop" or target == "stop":
             errors.append("transition: kind=resume требует from == stop и to, отличное от stop")

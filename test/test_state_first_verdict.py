@@ -44,6 +44,33 @@ class StateFirstVerdictTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
         self.assertIn('state-first', result.stdout)
 
+    def test_new_attempt_keeps_previous_review_open(self):
+        self.state.update(stage='chunk', attempts=[
+            dict(chunk=1, number=1, status='passed'), dict(chunk=1, number=2, status='open')])
+        self.state['verification'].update(passed=False, action='retry')
+        self.assertEqual(1, self.invoke().returncode)
+        progress = (self.run / 'progress.md').read_text(encoding='utf-8')
+        self.assertIn('| uncertain |', progress)
+        self.assertNotIn('| passed |', progress)
+
+    def test_state_uses_addressed_observation_and_attempt(self):
+        (self.run / 'plan.md').write_text('<!-- sdlc-template: plan v7 -->\n', encoding='utf-8')
+        report = self.run / 'verification-report-1-attempt-1.md'
+        report.write_text('## 1. Пункты приёмки\n| claim-1 | Отмена | ✅ | тест → отмена → отменено → log | н/п |\n',
+                          encoding='utf-8')
+        self.state['attempts'] = [dict(chunk=n, number=1, status='passed') for n in (1, 2)]
+        item = self.state['verification']['review']['claims'][0]
+        item['evidence'] = [dict(path='artifact:' + report.name, anchor='claim-1')]
+        result = self.invoke()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        progress = (self.run / 'progress.md').read_text(encoding='utf-8')
+        self.assertIn('отменено', progress)
+        self.assertIn('chunk 1, попытка 1', progress)
+        self.assertNotIn('chunk 2', progress)
+        report.write_text('## 1. Пункты приёмки\n| claim-1 | Отмена | ❌ | отказ | исправить |\n', encoding='utf-8')
+        self.assertEqual(1, self.invoke().returncode)
+        self.assertNotIn('| passed |', (self.run / 'progress.md').read_text(encoding='utf-8'))
+
     def test_corrupt_state_never_falls_back(self):
         (self.run / 'state.json').write_text('{')
         result = self.cli()

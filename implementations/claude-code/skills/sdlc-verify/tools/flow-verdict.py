@@ -399,6 +399,215 @@ def claims_for_chunk(plan, chunk, all_claims=None, *, local_plan=False):
     return expected, errors
 
 
+PROGRESS_MARK = '<!-- sdlc-progress v1 -->'
+GLYPHS = {'✅': 'passed', '❌': 'failed', '⚠': 'uncertain', 'manual': 'manual'}
+
+
+def table_rows(text, pattern):
+    for line in text.splitlines():
+        if line.startswith('|'):
+            cells = [c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
+            if re.fullmatch(pattern, cells[0]):
+                yield cells
+
+
+def claim_definitions(intent):
+    from state_contract import legacy_claims
+    section = next((s for s in md_sections(intent) if s.startswith('Приёмочный лист')), intent)
+    return {c['id']: c for c in legacy_claims(section)}
+
+
+def report_results(report, intent):
+    section = next((s for s in md_sections(report) if s.startswith('1. Пункты приёмки')), '')
+    scenarios = list(table_rows(section, r'sc-\d+'))
+    results = {}
+    errors = []
+    for row in table_rows(section, r'claim-\d+'):
+        cid = row[0]
+        if len(row) != 5 or row[2].replace('️', '') not in GLYPHS or cid in results:
+            errors.append(f'{cid}: проверь строку и статус')
+            continue
+        status = GLYPHS[row[2].replace('️', '')]
+        basis = row[3]
+        if status == 'passed':
+            parts = [part.strip() for part in basis.split('→', 3)]
+            if len(parts) != 4 or any(p in ('', 'н/п', 'нет', '—') or '‹' in p for p in parts):
+                errors.append(f'{cid}: нужны способ → ожидание → факт → источник')
+            for sc in table_rows(intent, r'sc-\d+'):
+                if len(sc) < 2 or cid not in claims_in(sc[1]):
+                    continue
+                matches = [r for r in scenarios if r[0] == sc[0]]
+                if (len(matches) != 1 or len(matches[0]) < 4 or matches[0][1:3] != [cid, '✅']
+                        or matches[0][3] in ('', 'н/п') or 'нет свежего результата' in matches[0][3]):
+                    errors.append(f'{cid}: не подтверждён {sc[0]}')
+        else:
+            basis = ' · '.join(p for p in row[3:] if p and p != 'н/п')
+            if not basis:
+                errors.append(f'{cid}: укажи причину и условие продолжения')
+        results[cid] = status, basis
+    return results, errors
+
+
+def input_hashes(d, n, k):
+    names = ['intent.md', 'plan.md', 'clarification-report.md', '../gates.md',
+             f'.chunk-{n}-intent.md', f'.chunk-{n}-plan.md', f'.review-validation-{n}-attempt-{k}.json']
+    names += [f'chunk-{n}-attempt-{k}-{suffix}' for suffix in ('evidence.json', 'diff.patch', 'tests.txt')]
+    return {name: snapshot_base.digest((d / name).read_bytes()) for name in names if (d / name).is_file()}
+
+
+def current_attempt_matches(d, n, k):
+    probe = subprocess.run(
+        [sys.executable, '-X', 'utf8', str(Path(__file__).with_name('attempt-evidence.py')), 'verify',
+         str(d.parent.parent), d.name, str(n), str(k)], capture_output=True)
+    return probe.returncode == 0
+
+
+def state_claim_rows(d, state):
+    """Переноси только адресованные наблюдения и номера связанных попыток."""
+    definitions = {c['id']: c for c in state['claims']}
+    reports = {}
+    intent = read(d / 'intent.md') or ''
+    strict = uses_progress(d)
+    latest = {}
+    by_path = {}
+    for attempt in state['attempts']:
+        n, k = attempt['chunk'], attempt['number']
+        if n not in latest or k > latest[n]['number']:
+            latest[n] = attempt
+        for field in ('tests', 'diff'):
+            if field in attempt:
+                by_path.setdefault(attempt[field]['path'], set()).add((n, k))
+    pending = (state['stage'] not in ('verify', 'handoff')
+               or any(a['status'] == 'open' for a in latest.values()))
+    for item in state['verification']['review']['claims']:
+        cid, status = item['id'], item['status']
+        claim = definitions[cid]
+        refs, observations, related = [], [], set()
+        for ref in item['evidence']:
+            path, anchor = ref['path'], ref['anchor']
+            refs.append(f'{path}:{anchor}')
+            related.update(by_path.get(path, ()))
+            match = re.fullmatch(r'artifact:(verification-report-([1-9]\d*)-attempt-([1-9]\d*)\.md)', path)
+            if not match or anchor != cid or status != 'passed':
+                continue
+            related.add((int(match[2]), int(match[3])))
+            if path not in reports:
+                report = chunk_preconditions.artifact(d, match[1]).read_text(encoding='utf-8')
+                reports[path] = report_results(report, intent)
+            rows, errors = reports[path]
+            if not errors and cid in rows and rows[cid][0] == status:
+                observations.append(rows[cid][1])
+            elif strict:
+                raise ValueError(f'{cid}: конфликт с адресованным отчётом {path}')
+        stale = bool(latest) and any(n not in latest or latest[n]['number'] != k
+                                     or latest[n]['status'] != 'passed' for n, k in related)
+        if status == 'passed' and (pending or stale or (latest and not related and not state['verification']['passed'])):
+            yield cid, claim['text'], 'uncertain', 'требуется проверка текущей попытки'
+            continue
+        refs.extend(f'chunk {n}, попытка {k}' for n, k in sorted(related))
+        details = observations or [claim['verification']]
+        basis = ' · '.join(filter(None, [*details, *refs, item.get('remediation')]))
+        yield cid, claim['text'], status, basis
+
+
+def progress_rows(d, state=None, *, tree_ok=None):
+    if state is not None:
+        yield from state_claim_rows(d, state)
+        return
+    intent = read(d / 'intent.md') or ''
+    names = claim_definitions(intent)
+    latest = {}
+    for path in report_paths(d):
+        n, k = map(int, re.findall(r'\d+', path.name))
+        latest[n] = k, path
+    results = {cid: [] for cid in names}
+    try:
+        assignments = chunk_assignments(read(d / 'plan.md') or '')
+    except ValueError:
+        assignments = {}
+        tree_ok = False
+    if tree_ok is None and latest:
+        last_chunk = max(latest)
+        tree_ok = current_attempt_matches(d, last_chunk, latest[last_chunk][0])
+    for n, group in assignments.items():
+        if n not in latest:
+            for cid in group['claims'] & names.keys():
+                if 'manual' not in names[cid].get('tags', []):
+                    results[cid].append(('uncertain', f'chunk-{n}: проверка ещё не выполнена'))
+    for n, (k, path) in latest.items():
+        plan, local = chunk_context(d, n)
+        ids, problems = claims_for_chunk(plan, n, claims_in(local), local_plan=(d / f'.chunk-{n}-plan.md').exists())
+        report = read(path)
+        rows, errors = report_results(report, local)
+        attempts = attempt_nums(read(d / f'chunk-{n}-journal.md') or '')
+        receipts = natsorted(d.glob(f'verify-result-{n}-attempt-{k}-run-*.json'))
+        try:
+            rec = json.loads(receipts[-1].read_bytes()) if receipts else {}
+            fresh = (isinstance(rec, dict) and rec.get('tool') == 'flow-verdict.py'
+                     and rec.get('slug') == d.name and rec.get('at') == 'verify'
+                     and rec.get('chunk') == n and rec.get('attempt') == k and rec.get('report') == path.name
+                     and rec.get('inputs') == input_hashes(d, n, k)
+                     and rec.get('report_sha256') == snapshot_base.digest(path.read_bytes())
+                     and rec.get('exit_code') == 0 and max(attempts, default=k) == k)
+        except (ValueError, OSError):
+            fresh = False
+        if n in assignments:
+            if assignments[n]['claims'] != ids:
+                problems.append('назначение изменилось')
+            ids = ids | assignments[n]['claims']
+        for cid in ids & names.keys():
+            status, basis = rows.get(cid, ('uncertain', 'нет результата'))
+            manual = 'manual' in names[cid].get('tags', [])
+            if (problems or errors or set(rows) != ids or manual != (status == 'manual')
+                    or (status == 'passed' and not (fresh and tree_ok))):
+                status, basis = 'uncertain', 'повторить проверку актуальной редакции'
+            results[cid].append((status, f'{basis} · {path.name}'))
+    priority = {'passed': 0, 'manual': 1, 'uncertain': 2, 'failed': 3}
+    for cid, claim in names.items():
+        entries = results[cid]
+        if not entries:
+            entries.append(('manual', claim['verification']) if 'manual' in claim.get('tags', [])
+                           else ('uncertain', 'проверка ещё не выполнена'))
+        status = max((value for value, _ in entries), key=priority.get)
+        yield cid, claim['text'], status, ' · '.join(basis for _, basis in entries)
+
+
+def cell(value):
+    return value.replace('\n', ' ').replace('|', '&#124;')
+
+
+def handoff_rows(rows):
+    return [f'| {cid} | {status} | {cell(basis)} |' for cid, _, status, basis in rows]
+
+
+def write_progress(d, rows):
+    import tempfile
+    target = d / 'progress.md'
+    if target.is_symlink() or (target.exists() and not read(target).startswith(PROGRESS_MARK)):
+        raise ValueError('progress.md занят другим документом')
+    lines = [PROGRESS_MARK, '# Выполнение задачи', '', '| Claim | Требование | Статус | Основание / что осталось |',
+             '|---|---|---|---|']
+    lines.extend(f'| {cid} | {cell(name)} | {status} | {cell(basis)} |' for cid, name, status, basis in rows)
+    with tempfile.NamedTemporaryFile('w', dir=d, encoding='utf-8', delete=False) as out:
+        out.write('\n'.join(lines) + '\n')
+    Path(out.name).replace(target)
+
+
+def progress_errors(d, handoff, state=None, *, tree_ok=None):
+    recent = re.split(r'^## Виток\b', handoff or '', flags=re.M)[-1]
+    expected = handoff_rows(progress_rows(d, state, tree_ok=tree_ok))
+    actual = [line.rstrip() for line in recent.splitlines() if re.match(r'^\|\s*claim-\d+\s*\|', line)]
+    if not expected or actual != expected:
+        return ['статусы или свидетельства handoff расходятся с проверками']
+    if any(line.split('|')[2].strip() in ('uncertain', 'failed') for line in expected):
+        return ['есть открытые автоматические проверки']
+    return []
+
+
+def uses_progress(d):
+    return (read(d / 'plan.md') or '').startswith('<!-- sdlc-template: plan v7 -->')
+
+
 def multi_chunk_context(d, plan, reports=()):
     if deferred_claim_chunks(plan) or describes_multiple_chunks(plan) or re.search(r'(?im)^- chunk:[ \t]*(?:[2-9]|[1-9]\d+)[ \t]*$', plan):
         return True
@@ -648,8 +857,20 @@ def verify_receipt(d, report, result):
               'chunk': n, 'attempt': k, 'report': report.name,
               'report_sha256': snapshot_base.digest(report.read_bytes()), 'exit_code': result,
               'passed': result == 0 and bool(re.search(r'\*\*passed:\*\*\s*true\b', read(report) or ''))}
+    if uses_progress(d):
+        record['inputs'] = input_hashes(d, n, k)
     with (d / f'{prefix}{number}.json').open('x', encoding='utf-8') as output:
         json.dump(record, output, ensure_ascii=False, indent=2)
+    journal = d / f'chunk-{n}-journal.md'
+    if uses_progress(d) and journal.is_file() and not journal.is_symlink():
+        text = read(journal)
+        action = action_of(read(report))
+        outcome = 'passed' if record['passed'] else (action if result == 0 and action in ACTIONS else 'проверка не пройдена')
+        previous = rf'(?:ещё не проверялась|(?:passed|{_ACT}|проверка не пройдена) · {re.escape(report.name)})'
+        updated = re.sub(rf'(?m)^(\|\s*{k}\s*\|[^\n]*\|) {previous} \|$',
+                         lambda m: f'{m[1]} {outcome} · {report.name} |', text)
+        if updated != text:
+            journal.write_text(updated, encoding='utf-8')
 
 
 def confirmed_verify(d, report):
@@ -966,6 +1187,11 @@ def state_verdict(root, slug, at):
         if state is None:
             return None
         errors = []
+        d = root / '.sdlc' / slug
+        if uses_progress(d):
+            errors.extend(chunk_preconditions.branch_errors(root, read(d / 'intent.md') or '', read(d / 'plan.md')))
+            if state['verification']['passed'] and any(row[2] == 'uncertain' for row in state_claim_rows(d, state)):
+                errors.append('Устаревшие подтверждения в state.json')
         if state["stage"] != at:
             errors.append(f"ожидался stage={at}, получен {state['stage']}")
         if not state["verification"]["passed"]:
@@ -978,6 +1204,8 @@ def state_verdict(root, slug, at):
         if at == 'handoff':
             d = root / '.sdlc' / slug
             errors.extend(defect_record_errors(d, read(d / 'handoff.md') or ''))
+            if uses_progress(d):
+                errors.extend(progress_errors(d, read(d / 'handoff.md'), state))
             if (d / 'git-operation.json').exists():
                 import git_operation
                 errors.extend(git_operation.completion_errors(root, d))
@@ -1030,17 +1258,19 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
     diffs = natsorted(p for p in attempts_by_name.values() if p.name.endswith('-diff.patch'))
     tests_out = natsorted(p for p in attempts_by_name.values() if p.name.endswith('-tests.txt'))
     current_chunk = max((int(journal_chunk_num(path) or 0) for path in journals), default=0)
-    if at == 'verify' and current_chunk:
+    tree_ok = False
+    if uses_progress(d):
+        for problem in chunk_preconditions.branch_errors(root, intent or '', plan or ''):
+            v.fail('ветка задачи', problem, 'проверь ветку до повторной верификации')
+    if (at == 'verify' or uses_progress(d)) and current_chunk:
         journal = next(path for path in journals if int(journal_chunk_num(path) or 0) == current_chunk)
         attempts = attempt_nums(read(journal) or '')
         if attempts:
             latest = max(int(number) for number in attempts)
-            probe = subprocess.run(
-                [sys.executable, '-X', 'utf8', str(Path(__file__).with_name('attempt-evidence.py')), 'verify',
-                 str(root), slug, str(current_chunk), str(latest)],
-                capture_output=True, encoding='utf-8', errors='replace',
-            )
-            v.check(probe.returncode == 0, 'evidence последней попытки соответствует дереву',
+            tree_ok = current_attempt_matches(d, current_chunk, latest)
+            if uses_progress(d) and (not reports or reports[-1].name != f'verification-report-{current_chunk}-attempt-{latest}.md'):
+                v.fail('отчёт последней попытки', 'номер отчёта расходится с журналом', 'проверь текущую попытку')
+            v.check(tree_ok, 'evidence последней попытки соответствует дереву',
                     f'Устаревшее, отсутствующее или повреждённое evidence chunk-{current_chunk}, попытка {latest}',
                     'сохрани новую попытку с актуальным патчем и квитанцией тестов')
     if diffs:
@@ -1072,7 +1302,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
     # chunk-N-attempt-K-review.md — сырой ответ рецензента (он вправе цитировать «‹причина›»),
     # plan-vK.md — прежняя редакция плана; оба не форма, скан их не судит.
     for name, text in texts.items():
-        if (not text or name.endswith("-review.md") or re.match(r"plan-v\d+\.md$", name)
+        if (not text or name == "progress.md" or name.endswith("-review.md") or re.match(r"plan-v\d+\.md$", name)
                 or re.fullmatch(r"\.chunk-\d+-initial-journal\.md", name)):
             continue
         holes = holes_in(text)
@@ -1168,6 +1398,8 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                 "каждый отчёт приёмки должен содержать claims назначенного chunk ровно по одному")
         status_errors = handoff_claim_status_errors(
             handoff, intent, multi_chunk_context(d, plan, reports))
+        if uses_progress(d):
+            status_errors.extend(progress_errors(d, handoff, tree_ok=tree_ok))
         v.check(not status_errors, "полный список claims в handoff",
                 '; '.join(status_errors),
                 "заполни таблицу handoff для каждого claim из intent с итоговым статусом и основанием")
@@ -1178,6 +1410,13 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
         expected_claims, assignment_problems = claims_for_chunk(
             report_plan, report_chunk_number, claims_in(report_intent),
             local_plan=(d / f'.chunk-{report_chunk_number}-plan.md').is_file())
+        if uses_progress(d):
+            results, problems = report_results(last_report, report_intent)
+            for cid, (status, _) in results.items():
+                manual = 'manual' in claim_definitions(report_intent).get(cid, {}).get('tags', [])
+                if manual != (status == 'manual'):
+                    problems.append(f'{cid}: статус manual расходится с intent')
+            v.check(not problems, 'основания claims', ', '.join(problems), 'сверь с первичными свидетельствами')
         cr = set(acceptance_claim_ids(last_report))
         claim_problems = acceptance_claim_errors(last_report, expected_claims)
         v.check(cr == expected_claims and not claim_problems and not assignment_problems,
@@ -1517,6 +1756,18 @@ def main(root: Path, slug: str, at: str = 'handoff') -> int:
     reports = report_paths(d)
     if at == 'verify' and reports and not (d / 'state.json').exists() and not (d / 'state.json').is_symlink():
         verify_receipt(d, reports[-1], result)
+    if d.is_dir() and not d.is_symlink() and d.resolve().is_relative_to(root.resolve()) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', slug):
+        try:
+            state = canonical_state(root, slug)
+            if uses_progress(d) or state is not None:
+                rows = list(progress_rows(d, state, tree_ok=True if result == 0 else None))
+                write_progress(d, rows)
+        except (ValueError, OSError) as exc:
+            target = d / 'progress.md'
+            if target.is_file() and not target.is_symlink() and read(target).startswith(PROGRESS_MARK):
+                write_progress(d, [('—', 'Повтори проверку', 'uncertain', 'источники недоступны')])
+            print(f'Прогресс недоступен: {exc}', file=sys.stderr)
+            return 1
     return result
 
 

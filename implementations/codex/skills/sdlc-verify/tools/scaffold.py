@@ -7,7 +7,7 @@
 
   python scaffold.py <корень> <этап> <slug> [--chunk N] [--attempt K] [--run 1|2] [--force]
   этап: gates | intent | readiness | exploration-report | clarification-report | plan |
-        chunk-journal | verification-report | handoff
+        chunk-journal | verification-report | handoff | step --step N (вывод без записи)
 
 Что заполняется (и только это — содержательные поля и ВСЕ поля решений человека остаются
 `‹…›`, их словарь — sdlc-constants.json → human_decision_labels):
@@ -30,6 +30,7 @@
 """
 
 import argparse
+import runpy
 import datetime as dt
 import re
 import sys
@@ -142,6 +143,38 @@ def gate_report_row(root, d, n, k, name, how):
     return f"| {name} | {glyph} | `{display_command}` · код {data['exit_code']} · `{path}` · `{output}` |"
 
 
+def step_context(d, number):
+    plan = read(d / 'plan.md', '')
+    cards = re.findall(rf'(?ms)^### Шаг {number}[ \t]+.*?(?=^#{{1,3}} |\Z)', plan)
+    if len(cards) != 1:
+        raise ValueError('Нужна одна карточка выбранного шага')
+    card = cards[0].strip()
+    links = set(re.findall(r'ответ-(\d+)\b', card))
+    ids = set(re.findall(r'claim-\d+', card))
+    flow = runpy.run_path(str(HERE / 'flow-verdict.py'))
+    rows = flow['table_rows']
+    for row in rows(plan, r'ответ-\d+'):
+        if len(row) >= 2 and ids.intersection(re.findall(r'claim-\d+', row[1])):
+            links.add(row[0].split('-')[1])
+    lines = [card]
+    definitions = flow['claim_definitions'](read(d / 'intent.md', ''))
+    if not ids or not ids.issubset(definitions):
+        raise ValueError('Проверь связь шага с приёмочным листом')
+    for cid in sorted(ids):
+        claim = definitions[cid]
+        lines.append(' · '.join((cid, claim['text'], claim['verification'])))
+    answers = list(rows(read(d / 'clarification-report.md', ''), r'\d+'))
+    for link in sorted(links, key=int):
+        found = [r for r in answers if r[0] == link and len(r) >= 4]
+        if len(found) != 1 or found[0][3] in ('', '(пропущено)') or '‹' in found[0][3]:
+            raise ValueError(f'Проверь ответ-{link}')
+        lines.append(f'ответ-{link} · {found[0][1]} · {found[0][3]}')
+    for row in rows(read(d / 'progress.md', ''), r'claim-\d+'):
+        if row[0] in ids and len(row) == 4 and row[2] in ('failed', 'uncertain'):
+            lines.append(f'{row[0]} · {row[3]}')
+    return '\n'.join(lines)
+
+
 def fill(stage: str, root: Path, slug: str, n: str, k: str, run: str) -> str:
     d = root / ARTIFACTS_DIR / slug
     gates, intent, plan = read(root / ARTIFACTS_DIR / "gates.md", ""), read(d / "intent.md", ""), read(d / "plan.md", "")
@@ -197,10 +230,35 @@ def fill(stage: str, root: Path, slug: str, n: str, k: str, run: str) -> str:
             t = replace_row(t, "| ‹гейт› | ‹этап› |", [f"| {g} | {st.split()[-1]} | ‹✅/❌/⏭› | {where[st]} |" for g, st in early])
         else:
             t = replace_row(t, "| ‹гейт› | ‹этап› |", [])
+        selected = claims(intent)
+        if plan.startswith('<!-- sdlc-template: plan v7 -->'):
+            flow = runpy.run_path(str(HERE / 'flow-verdict.py'))
+            local_plan, local_intent = flow['chunk_context'](d, int(n))
+            ids, errors = flow['claims_for_chunk'](local_plan, int(n), flow['claims_in'](local_intent),
+                                                   local_plan=(d / f'.chunk-{n}-plan.md').exists())
+            if errors or not ids:
+                raise ValueError('; '.join(errors) or 'Нет claims текущего chunk')
+            selected = [(cid, ' '.join(c['text'].split()[:5]) + ('…' if len(c['text'].split()) > 5 else ''))
+                        for cid, c in flow['claim_definitions'](local_intent).items() if cid in ids]
+            if {cid for cid, _ in selected} != ids:
+                raise ValueError('Не все назначенные claims есть в приёмочном листе')
+            sample = next(line for line in t.splitlines() if line.startswith('| sc-1 | claim-1 |'))
+            scenarios = []
+            for row in flow['table_rows'](local_intent, r'sc-\d+'):
+                if len(row) >= 2:
+                    for cid in sorted(ids & flow['claims_in'](row[1])):
+                        scenarios.append(sample.replace('| sc-1 | claim-1 |', f'| {row[0]} | {cid} |'))
+            t = replace_row(t, '| sc-1 | claim-1 |', scenarios)
         t = replace_row(t, "| claim-1 | ‹начало пункта…› |",
-                        [f"| {cid} | {words} | ‹✅/❌/⚠/manual› | ‹доказательство› | ‹что чинить› / н/п |" for cid, words in claims(intent)]
+                        [f"| {cid} | {words} | ‹✅/❌/⚠/manual› | ‹доказательство› | ‹что чинить› / н/п |" for cid, words in selected]
                         or ["| claim-1 | ‹начало пункта…› | ‹✅/❌/⚠/manual› | ‹доказательство› | ‹что чинить› / н/п |"])
     elif stage == "handoff":
+        flow = runpy.run_path(str(HERE / 'flow-verdict.py'))
+        state = flow['canonical_state'](root, slug)
+        if flow['uses_progress'](d) or state is not None:
+            rows = list(flow['progress_rows'](d, state))
+            flow['write_progress'](d, rows)
+            t = replace_row(t, '| claim-1 | passed /', flow['handoff_rows'](rows))
         branch = re.search(r"\*\*Ветка витка:\*\*\s*([^\n]+)", intent)
         journals = sorted(d.glob("chunk-*-journal.md"), key=lambda p: int(re.search(r"chunk-(\d+)", p.name).group(1)))
         attempts = len(attempt_nums(read(journals[-1], ""))) if journals else 0
@@ -221,9 +279,10 @@ def unfilled_mechanics(stage: str, text: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="scaffold.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("root"); ap.add_argument("stage", choices=sorted(STAGES)); ap.add_argument("slug")
+    ap.add_argument("root"); ap.add_argument("stage", choices=sorted(STAGES) + ["step"]); ap.add_argument("slug")
     ap.add_argument("--chunk", default="1"); ap.add_argument("--attempt", default="1")
     ap.add_argument("--run", default=None, help="readiness: номер прогона (1|2); handoff: номер витка")
+    ap.add_argument("--step", type=int)
     ap.add_argument("--force", action="store_true")
     try:
         a = ap.parse_args()
@@ -231,6 +290,13 @@ def main() -> int:
         return 2
     root, stage, slug, n, k = Path(a.root).resolve(), a.stage, a.slug, a.chunk, a.attempt
     d = root / ARTIFACTS_DIR / slug
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', slug) or d.is_symlink() or not d.resolve().is_relative_to(root):
+        ap.error('проверь каталог витка')
+    if stage == 'step':
+        if not a.step or a.step < 1:
+            ap.error('укажи --step N')
+        print(step_context(d, a.step))
+        return 0
     d.mkdir(parents=True, exist_ok=True)
     target = STAGES[stage](d, n, k)
     existing = read(target, "")
@@ -268,4 +334,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

@@ -36,7 +36,7 @@ class GateContextTests(unittest.TestCase):
         (self.root / '.sdlc/gate-context.json').write_text(json.dumps({
             'version': 1, 'commands': [{'command': command, 'inputs': inputs}]}), encoding='utf-8')
 
-    def test_linked_worktree_uses_both_gate_files_from_the_approved_source(self):
+    def test_separate_copy_uses_both_gate_files_from_the_approved_source(self):
         old = 'outdated-tool --patch "$PATCH"'
         current = 'git --version "$PATCH"'
         config = self.root / '.sdlc'
@@ -47,7 +47,7 @@ class GateContextTests(unittest.TestCase):
         self.git('add', '-f', '.sdlc/gates.md', '.sdlc/gate-context.json')
         self.git('commit', '-qm', 'Исходный набор гейтов')
         tree = self.root / 'linked'
-        self.git('worktree', 'add', '--detach', str(tree), 'HEAD')
+        self.git('clone', '--quiet', '--no-hardlinks', '.', str(tree))
         target = tree / '.sdlc'
         (config / 'gates.md').write_text(header + '\n'.join(rows).replace(old, current), encoding='utf-8')
         self.contract({'PATCH': 'chunk_patch'}, current)

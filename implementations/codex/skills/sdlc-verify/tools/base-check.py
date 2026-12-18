@@ -4,7 +4,7 @@
   python base-check.py <корень> <slug> <n> <k> [--tests-cmd "<команда>"]
 
 1. **Чужие падающие тесты.** Полный прогон команды «Тесты» на выбранной базе:
-   Git `base_sha` во временном worktree либо исходные байты snapshot во временном каталоге.
+   Git `base_sha` в отдельном временном репозитории либо исходные байты snapshot во временном каталоге.
    Тест, красный на базе, — не регрессия chunk'а, а условие
    «падает тест, причина которого не в текущих изменениях» из SDLC.md → «Когда остановиться
    и спросить». Список печатается как `base_failures`.
@@ -141,48 +141,49 @@ def main() -> int:
         return emit(GATE, "skip", [], "git недоступен — исполнить нечем", missing_tool="git")
     with tempfile.TemporaryDirectory() as tmp:
         wt = Path(tmp) / "base"
-        if snapshot is None:
-            rc, _, err = git_run(["worktree", "add", "--detach", str(wt), base], root)
-        else:
-            wt.mkdir()
+        wt.mkdir()
+        if snapshot is not None:
             snapshot_base.materialize(snapshot, wt)
-            rc, _, err = git_run(['init', '-q'], wt)
-        if rc != 0:
-            return emit(GATE, "skip", [err.strip()[:200]], "worktree на базе не создан — исполнить нечем",
-                        missing_tool="git worktree")
-        try:
-            # Изменённый тест той же длины не должен прочитать pyc от первого прогона.
-            test_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **context}
-            rc_clean, out_clean = run_shell(tests_cmd, wt, env=test_env)
-            tool_missing = missing_tool(out_clean, tests_cmd, rc_clean)
-            if a.compare_attempt:
-                comparison = compare_runs(candidate.decode('utf-8', 'replace'), out_clean,
-                                          evidence['tests_exit'], rc_clean)
-                comparison['base'] = selected_base
-                print(json.dumps(comparison, ensure_ascii=False))
-                return 0 if comparison['comparison'] == 'by_test_id' else 2
-            fails_clean = failures_of(out_clean)
-            info = {"base_exit": rc_clean, "base_failures": sorted(fails_clean)[:50],
-                    "tests_on_base": None, "new_failures": []}
-            if tool_missing:
-                print(json.dumps(info, ensure_ascii=False))
-                return emit(GATE, "skip", [tool_missing], "инструмент тестов отсутствует в среде — исполнить нечем",
-                            missing_tool=tool_missing)
-            if not tests_patch.strip():
-                print(json.dumps(info, ensure_ascii=False))
-                return emit(GATE, "skip", [], "в патче нет тестовых файлов — гейту нечего проверять")
-            tp = Path(tmp) / "tests.patch"
-            tp.write_bytes(tests_patch.encode("utf-8", errors="surrogateescape"))
-            rc_ap, _, err = git_run(["apply", "--3way", str(tp)], wt)
-            if rc_ap != 0:
-                rc_ap, _, err = git_run(["apply", str(tp)], wt)
-            if rc_ap != 0:
-                return emit(GATE, "skip", [err.strip()[:200]], "тестовые hunk'и не легли на базу — проверить нечем")
-            rc_tests, out_tests = run_shell(tests_cmd, wt, env=test_env)
-        finally:
-            if snapshot is None:
-                git_run(["worktree", "remove", "--force", str(wt)], root)
-                git_run(["worktree", "prune"], root)
+        commands = [['init', '-q']]
+        if snapshot is None:
+            rc, commit, err = git_run(['rev-parse', '--verify', f'{base}^{{commit}}'], root)
+            if rc:
+                return emit(GATE, 'fail', [err.strip()[:200]], 'Не удалось определить коммит базы')
+            commands.extend([['fetch', '-q', '--depth=1', '--no-tags', str(root), commit.strip()],
+                             ['checkout', '-q', '-b', 'sdlc-base', 'FETCH_HEAD']])
+        for command in commands:
+            rc, _, err = git_run(command, wt)
+            if rc != 0:
+                return emit(GATE, "skip", [err.strip()[:200]], "Не удалось подготовить копию базы",
+                            missing_tool="git")
+        # Изменённый тест той же длины не должен прочитать pyc от первого прогона.
+        test_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **context}
+        rc_clean, out_clean = run_shell(tests_cmd, wt, env=test_env)
+        tool_missing = missing_tool(out_clean, tests_cmd, rc_clean)
+        if a.compare_attempt:
+            comparison = compare_runs(candidate.decode('utf-8', 'replace'), out_clean,
+                                      evidence['tests_exit'], rc_clean)
+            comparison['base'] = selected_base
+            print(json.dumps(comparison, ensure_ascii=False))
+            return 0 if comparison['comparison'] == 'by_test_id' else 2
+        fails_clean = failures_of(out_clean)
+        info = {"base_exit": rc_clean, "base_failures": sorted(fails_clean)[:50],
+                "tests_on_base": None, "new_failures": []}
+        if tool_missing:
+            print(json.dumps(info, ensure_ascii=False))
+            return emit(GATE, "skip", [tool_missing], "инструмент тестов отсутствует в среде — исполнить нечем",
+                        missing_tool=tool_missing)
+        if not tests_patch.strip():
+            print(json.dumps(info, ensure_ascii=False))
+            return emit(GATE, "skip", [], "в патче нет тестовых файлов — гейту нечего проверять")
+        tp = Path(tmp) / "tests.patch"
+        tp.write_bytes(tests_patch.encode("utf-8", errors="surrogateescape"))
+        rc_ap, _, err = git_run(["apply", "--3way", str(tp)], wt)
+        if rc_ap != 0:
+            rc_ap, _, err = git_run(["apply", str(tp)], wt)
+        if rc_ap != 0:
+            return emit(GATE, "skip", [err.strip()[:200]], "тестовые hunk'и не легли на базу — проверить нечем")
+        rc_tests, out_tests = run_shell(tests_cmd, wt, env=test_env)
     fails_tests = failures_of(out_tests)
     new_failures = sorted(fails_tests - fails_clean)
     info.update({"tests_on_base": rc_tests, "new_failures": new_failures[:50]})

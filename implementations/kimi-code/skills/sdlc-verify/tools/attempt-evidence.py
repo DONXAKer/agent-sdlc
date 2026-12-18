@@ -178,8 +178,36 @@ def current_revision(root, d):
     return base, sha256(current_diff(root, d, base, snapshot))
 
 
+def record_attempt(d, n, k, record):
+    """Заполни только механическую строку. Существующую запись оператора сохраняй."""
+    journal = d / f'chunk-{n}-journal.md'
+    if (not journal.is_file() or journal.is_symlink()
+            or not read(d / 'plan.md', '').startswith('<!-- sdlc-template: plan v7 -->')):
+        return
+    text = journal.read_text(encoding='utf-8')
+    table = re.search(r'(?m)^## Попытки[ \t]*\n\s*(?:^\|[^\n]*\|[ \t]*(?:\n|$))+', text)
+    if not table:
+        return
+    lines = table[0].rstrip().splitlines()
+    matches = [i for i, line in enumerate(lines) if re.match(rf'^\|\s*{k}\s*\|', line)]
+    if matches and '‹дата›' not in lines[matches[-1]]:
+        return
+    previous = int(k) - 1
+    reason = f'verification-report-{n}-attempt-{previous}.md · retry_instruction' if previous else 'первая попытка'
+    diff = f'chunk-{n}-attempt-{k}-diff.patch' if previous else 'н/п'
+    row = f"| {k} | {record['generated_at'][:10]} | {reason} | {diff} | ещё не проверялась |"
+    if matches:
+        lines[matches[-1]] = row
+    else:
+        lines.append(row)
+    journal.write_text(text[:table.start()] + '\n'.join(lines) + '\n' + text[table.end():], encoding='utf-8')
+
+
 def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model, force: bool, layer=None, resume=False) -> int:
     d = root / ARTIFACTS_DIR / slug
+    branch_errors = chunk_preconditions.branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
+    if branch_errors:
+        raise ValueError('; '.join(branch_errors))
     base, snapshot = snapshot_base.load(root, d)
     base_sha = base['id'] if base['kind'] == 'git' else None
     tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
@@ -286,6 +314,7 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
                                 'diffstat': diffstat(chunk_diff)}
     write_bytes_text(evidence, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     pending_record.unlink(missing_ok=True)
+    record_attempt(d, n, k, record)
     print(json.dumps({key: record[key] for key in ("diff_empty", "diffstat", "tests_exit", "missing_tool")},
                      ensure_ascii=False))
     print(f"записано: {patch.name}, {tests_out.name}, {evidence.name}")

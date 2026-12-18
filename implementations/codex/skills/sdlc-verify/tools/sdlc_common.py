@@ -829,6 +829,24 @@ def decode_console(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def windows_path_separators(cmd: str) -> bool:
+    """Найди вне кавычек разделитель пути Windows, а не POSIX-эскейп пробела."""
+    quote, i, text = "", 0, cmd or ""
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == quote:
+                quote = ""
+            i += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char == "\\" and i + 1 < len(text) and text[i + 1] not in " \t":
+            return True
+        i += 1
+    return False
+
+
 def windows_batch_command(cmd: str) -> bool:
     """Выбери cmd.exe только для batch-команд с синтаксисом Windows."""
     words, word, quoted = [], [], False
@@ -891,7 +909,8 @@ def command_tokens(cmd: str, posix=None) -> list:
     """Разбери простую команду по правилам оболочки run_shell, без исполнения."""
     if posix is None:
         windows = sys.platform.startswith("win")
-        posix = not windows or (bool(git_bash()) and not windows_batch_command(cmd))
+        posix = (not windows or (bool(git_bash()) and not windows_batch_command(cmd)
+                                 and not windows_path_separators(cmd)))
     if posix:
         # В POSIX # начинает комментарий только в начале слова, вне кавычек.
         clean, quote, escaped, comment, boundary = [], '', False, False, True
@@ -1017,29 +1036,46 @@ def require_execution_owner():
         raise ValueError('Родительская сессия закрылась; результат не опубликован')
 
 
+def process_cwd(cwd):
+    """Передай процессу абсолютную рабочую папку, включая не-ASCII путь."""
+    if cwd is None:
+        raise ValueError("Рабочая папка процесса не задана")
+    path = Path(cwd).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    resolved = path.resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"Рабочая папка процесса недоступна: {resolved}")
+    return str(resolved)
+
+
 def run_shell(cmd: str, cwd, env=None):
     """Запусти команду в оболочке, совместимой с её синтаксисом."""
     bash = git_bash()
-    windows_batch = sys.platform.startswith("win") and windows_batch_command(cmd)
-    if windows_batch:
+    windows = sys.platform.startswith("win")
+    windows_cmd = windows and (windows_batch_command(cmd) or windows_path_separators(cmd))
+    workdir = process_cwd(cwd)
+    if windows_cmd:
         comspec = (env or os.environ).get("COMSPEC", r"C:\Windows\System32\cmd.exe")
-        comspec_arg = f'"{comspec}"' if any(char.isspace() for char in comspec) else comspec
-        command = f'{comspec_arg} /d /s /c "{cmd}"'
-        use_shell = False
-    else:
-        command = [bash, "-c", cmd] if bash else cmd
-        use_shell = bash is None
-    return _run_process(command, cwd, env, use_shell)
+        # shell=True на Windows передаёт исходную строку в cmd /c без потери кавычек и \.
+        return _run_process(cmd, workdir, env, True, executable=comspec)
+    command = [bash, "-c", cmd] if bash else cmd
+    use_shell = bash is None
+    return _run_process(command, workdir, env, use_shell)
 
 
-def _run_process(command, cwd, env, use_shell=False):
+def _run_process(command, cwd, env, use_shell=False, executable=None):
+    workdir = process_cwd(cwd)
+    kwargs = {"cwd": workdir, "shell": use_shell, "env": env}
+    if executable is not None:
+        kwargs["executable"] = executable
     if _execution_cancelled is None:
-        proc = subprocess.run(command, cwd=cwd, shell=use_shell, capture_output=True, env=env)
+        proc = subprocess.run(command, capture_output=True, **kwargs)
         return proc.returncode, decode_console(proc.stdout + proc.stderr)
     require_execution_owner()
-    with subprocess.Popen(command, cwd=cwd, shell=use_shell, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                          start_new_session=os.name != 'nt') as proc:
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=os.name != 'nt', **kwargs) as proc:
         while True:
             try:
                 stdout, stderr = proc.communicate(timeout=0.2)

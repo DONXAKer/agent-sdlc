@@ -380,6 +380,55 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("не перезаписываются", proc.stdout)
         self.assertEqual(self.run_tool("write", str(self.root), "T-1", "1", "2").returncode, 0)
 
+    def test_write_runs_in_project_root_and_keeps_quoted_command(self):
+        helper = self.root / "show argv.py"
+        helper.write_text(
+            "import json,os,sys\n"
+            "print(json.dumps({'cwd': os.getcwd(), 'argv': sys.argv[1:]}, ensure_ascii=False))\n",
+            encoding="utf-8")
+        cmd = f'"{Path(sys.executable).as_posix()}" "{helper.as_posix()}" "flag value"'
+        other = self.root / "tools-cwd"
+        other.mkdir()
+        proc = subprocess.run(
+            [sys.executable, str(EVIDENCE), "write", str(self.root), "T-1", "1", "1", "--tests-cmd", cmd],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=other)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rec = self.evidence()
+        self.assertEqual(rec["tests_cmd"], cmd)
+        self.assertEqual(rec["tests_exit"], 0)
+        payload = json.loads((self.d / "chunk-1-attempt-1-tests.txt").read_text(encoding="utf-8"))
+        self.assertEqual(Path(payload["cwd"]).resolve(), self.root.resolve())
+        self.assertEqual(payload["argv"], ["flag value"])
+
+    def test_write_from_cyrillic_project_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "проект-кириллица"
+            root.mkdir()
+            git(["init", "-q", "-b", "main"], root)
+            git(["config", "core.autocrlf", "false"], root)
+            (root / "app.py").write_text("print('v1')\n", encoding="utf-8")
+            git(["add", "-A"], root)
+            git(["commit", "-qm", "base"], root)
+            base = git(["rev-parse", "HEAD"], root).strip()
+            cycle = root / ".sdlc" / "T-1"
+            cycle.mkdir(parents=True)
+            (root / ".sdlc" / "gates.md").write_text(GATES.format(tests="git --version"), encoding="utf-8")
+            (cycle / "plan.md").write_text(f"# План\n\n- **База:** {base}\n", encoding="utf-8")
+            helper = root / "print cwd.py"
+            helper.write_text("import os\nprint(os.getcwd())\n", encoding="utf-8")
+            cmd = f'"{Path(sys.executable).as_posix()}" "{helper.as_posix()}"'
+            proc = subprocess.run(
+                [sys.executable, str(EVIDENCE), "write", str(root), "T-1", "1", "1", "--tests-cmd", cmd],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                cwd=Path(tmp))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            rec = json.loads((cycle / "chunk-1-attempt-1-evidence.json").read_text(encoding="utf-8"))
+            self.assertEqual(rec["tests_cmd"], cmd)
+            self.assertEqual(rec["tests_exit"], 0)
+            output = (cycle / "chunk-1-attempt-1-tests.txt").read_text(encoding="utf-8").strip()
+            self.assertEqual(Path(output).resolve(), root.resolve())
+            self.assertIn("проект-кириллица", output)
+
     def test_missing_tool_and_empty_diff_are_flagged(self):
         proc = self.run_tool("write", str(self.root), "T-1", "1", "1", "--tests-cmd", "definitely-missing-tool-xyz --run")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

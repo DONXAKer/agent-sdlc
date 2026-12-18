@@ -136,6 +136,40 @@ class PreflightRegressions(unittest.TestCase):
         with patch.object(common, 'git_bash', return_value=None), patch.object(common.sys, 'platform', 'win32'):
             self.assertEqual(common.first_token(r'"C:\Program Files\python.exe" -c "pass"'),
                              r'C:\Program Files\python.exe')
+            self.assertEqual(common.command_tokens(r'.\server\gradlew.bat -p server tasks'),
+                             [r'.\server\gradlew.bat', '-p', 'server', 'tasks'])
+            self.assertTrue(common.windows_batch_command(r'.\server\gradlew.bat'))
+            self.assertTrue(common.windows_path_separators(r'server\gradlew.bat -p server test'))
+            self.assertFalse(common.windows_path_separators(r'./my\ tool --flag'))
+
+    def test_windows_shell_keeps_backslashes_quotes_and_cwd(self):
+        recorded = {}
+
+        def fake_run(command, **kwargs):
+            recorded['command'] = command
+            recorded['kwargs'] = kwargs
+            class Result:
+                returncode = 0
+                stdout = b'ok'
+                stderr = b''
+            return Result()
+
+        project = self.root / 'проект с пробелом'
+        project.mkdir()
+        command = r'.\server\gradlew.bat -p server "task name"'
+        with patch.object(common.sys, 'platform', 'win32'), \
+                patch.object(common, 'git_bash', return_value=r'C:\Git\bin\bash.exe'), \
+                patch.object(common.subprocess, 'run', side_effect=fake_run), \
+                patch.dict(common.os.environ, {'COMSPEC': r'C:\Windows\System32\cmd.exe'}, clear=False):
+            rc, output = common.run_shell(command, project)
+        self.assertEqual(rc, 0)
+        self.assertEqual(output, 'ok')
+        self.assertEqual(recorded['command'], command)
+        self.assertTrue(recorded['kwargs']['shell'])
+        self.assertEqual(recorded['kwargs']['executable'], r'C:\Windows\System32\cmd.exe')
+        self.assertEqual(Path(recorded['kwargs']['cwd']).resolve(), project.resolve())
+        self.assertIn('\\', recorded['command'])
+        self.assertIn('"task name"', recorded['command'])
 
     def test_invalid_quotes_are_configuration_error(self):
         self.write('`"unfinished`')

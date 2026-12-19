@@ -882,7 +882,13 @@ def planned_paths(plan_text: str):
             continue
         if PLACEHOLDER in cells[0]:
             continue
-        paths.append((cells[0], cells[1].split(maxsplit=1)[0] if len(cells) > 1 and cells[1] else ''))
+        action = cells[1] if len(cells) > 1 else ''
+        operation = action.split(maxsplit=1)[0] if action else ''
+        if ((plan_text or '').startswith(PLAN_V6)
+                and re.match(r'(?:создать|создаём|создаем|создай|добавить|добавляем|добавим)\b',
+                             action, re.I)):
+            operation = '[new]'
+        paths.append((cells[0], operation))
     return paths
 
 

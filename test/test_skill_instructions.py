@@ -103,6 +103,19 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                 self.assertRegex(text, r'(?i)runtime-критер')
                 self.assertIn('Verify', text)
 
+    def test_plan_can_allow_existing_test_infrastructure_changes(self):
+        sources = [
+            ROOT / 'SDLC.md',
+            ROOT / 'templates/plan.template.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
+        ]
+        for path in sources:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text = path.read_text(encoding='utf-8')
+                self.assertIn('src/test/java', text)
+                self.assertIn('src/test/kotlin', text)
+
 
 if __name__ == '__main__':
     unittest.main()

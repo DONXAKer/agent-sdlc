@@ -46,6 +46,9 @@ def load_constants() -> dict:
 CONSTANTS = load_constants()
 PLACEHOLDER = (CONSTANTS.get("placeholder") or "‹…›")[0]
 HOLE_RE = re.compile(r"‹[^›\n]*›")
+# Штатный readiness-check раньше писал имя проверки без бэктиков: маркер формы
+# в этой фразе — упоминание, не незаполненное поле.
+READINESS_MARKER_MENTION = re.compile(r"Плейсхолдеров\s+‹…›\s+не осталось")
 ARTIFACTS_DIR = CONSTANTS.get("artifacts_dir", ".sdlc")
 NA = CONSTANTS.get("not_applicable", "н/п")
 CLAIM_RE = re.compile(r"\b" + (CONSTANTS.get("claim_id_pattern") or r"claim-[0-9]+") + r"\b")
@@ -118,7 +121,8 @@ def holes_in(text: str):
             continue
         if fenced:
             continue
-        if HOLE_RE.search(strip_literal_spans(ln)):
+        cleaned = READINESS_MARKER_MENTION.sub("", strip_literal_spans(ln))
+        if HOLE_RE.search(cleaned):
             holes.append(ln)
     return holes
 

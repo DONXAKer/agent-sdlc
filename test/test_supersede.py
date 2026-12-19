@@ -172,6 +172,27 @@ class PrepareAmendTests(unittest.TestCase):
         # ‹…›» не сканирует). Механизм замены квитанции покрыт
         # test_amend_reprepares_plan_mid_chunk_and_preserves_prior.
 
+    def test_prepare_accepts_generated_readiness_placeholder_mention(self):
+        """#311: штатный readiness.md упоминает маркер формы в имени проверки и не блокирует prepare."""
+        for mention in ('Плейсхолдеров ‹…› не осталось', 'Плейсхолдеров `‹…›` не осталось'):
+            with self.subTest(mention=mention):
+                self.setUp()
+                self.snapshot()
+                readiness = self.d / 'readiness.md'
+                ready_base = readiness.read_text(encoding='utf-8')
+                readiness.write_text(ready_base + f'\n| 7 | {mention} | ✅ | дыр нет |\n', encoding='utf-8')
+                generated = self.prepare()
+                self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+        self.setUp()
+        self.snapshot()
+        readiness = self.d / 'readiness.md'
+        readiness.write_text(readiness.read_text(encoding='utf-8') + '\n- **Вердикт прогона 2:** ‹…›\n',
+                             encoding='utf-8')
+        blocked_ready = self.prepare()
+        self.assertEqual(blocked_ready.returncode, 1)
+        self.assertIn('readiness.md: незаполненный плейсхолдер', blocked_ready.stdout + blocked_ready.stderr)
+        self.assertFalse(chunk_preconditions.receipt_path(self.d, 1).exists())
+
 
 class ReviewSupersedeTests(review_fixtures.ReviewPathTests):
     def revised_answer(self, newline='\n'):

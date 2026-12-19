@@ -112,6 +112,13 @@ class ReadinessRun1Tests(unittest.TestCase):
         self.assertIn("**Вердикт прогона 1:** готова", readiness)
         self.assertIn("Человеческая часть", readiness)
         self.assertIn("**Ответ человека (необходимое):**", readiness)
+        self.assertIn("Плейсхолдеров `‹…›` не осталось", readiness)
+        sys.path.insert(0, str(REPO / "implementations" / "claude-code" / "skills" / "sdlc-verify" / "tools"))
+        try:
+            from sdlc_common import holes_in
+            self.assertEqual(holes_in(readiness), [])
+        finally:
+            sys.path.pop(0)
 
     def test_empty_claim_procedure_is_not_ready(self):
         intent = INTENT_OK.replace(

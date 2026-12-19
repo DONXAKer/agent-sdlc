@@ -570,7 +570,7 @@ def check_run1(intent: str, gates: str, root: Path, slug: str) -> list[dict]:
     hole_lines = holes_in(intent or "")
     checks.append({
         "id": 7,
-        "name": "Плейсхолдеров ‹…› не осталось",
+        "name": "Плейсхолдеров `‹…›` не осталось",
         "ok": not hole_lines,
         "evidence": ("дыр нет" if not hole_lines
                      else f"дыр: {len(hole_lines)}; первая: {hole_lines[0].strip()[:80]}"),

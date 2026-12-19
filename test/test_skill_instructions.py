@@ -168,6 +168,17 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                          'Модель не обязана воспроизводить служебные поля'):
             self.assertIn(fragment, sdlc)
 
+    def test_operation_qualification_defines_denominators_and_admission(self):
+        quality = (ROOT / 'process-quality.md').read_text(encoding='utf-8')
+        for fragment in ('Квалификация по операциям и устойчивости решений',
+                         'Точность', 'Ложный допуск', '`UNKNOWN`', 'Ошибка формы',
+                         'перестановкой вариантов', 'перефразированием',
+                         'случаями без ответа', 'независимый разметчик',
+                         'Нулевая приёмка', 'Недостаток наблюдений',
+                         'Непроверенный профиль не получает допуск',
+                         'токены и время на правильное решение'):
+            self.assertIn(fragment, quality)
+
 
 if __name__ == '__main__':
     unittest.main()

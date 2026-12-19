@@ -69,5 +69,25 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
         self.assertTrue((self.d / 'chunk-2-journal.md').is_file())
 
 
+    def test_reviewers_require_resolved_dependency_api_evidence(self):
+        rule = 'разрешённой проектом'
+        sources = [
+            ROOT / 'SDLC.md',
+            ROOT / 'review-workflow.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
+            ROOT / 'implementations/claude-code/agents/sdlc-reviewer.md',
+            ROOT / 'implementations/codex/agents/sdlc-reviewer.toml',
+            ROOT / 'implementations/cursor/agents/sdlc-reviewer.md',
+            ROOT / 'implementations/kimi-code/agents/sdlc-reviewer.md',
+            ROOT / 'implementations/opencode/agents/sdlc-reviewer.md',
+            ROOT / 'implementations/qwen-code/agents/sdlc-reviewer.md',
+        ]
+        for path in sources:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertIn(rule, path.read_text(encoding='utf-8'))
+                self.assertIn('первичн', path.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

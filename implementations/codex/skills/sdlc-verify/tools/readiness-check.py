@@ -210,6 +210,29 @@ def plan_claim_coverage(intent: str, plan: str, small: bool) -> tuple[bool, str]
     return True, "claims intent ↔ plan согласованы"
 
 
+SCENARIO_ROW = re.compile(r"^\|\s*(sc-\d+)\s*\|", re.I)
+UNAGREED_SCENARIO = re.compile(r"не\s+согласовано", re.I)
+
+
+def mandatory_scenarios_agreed(plan: str) -> tuple[bool, str]:
+    """Run 2 отклоняет план, если обязательный сценарий явно не согласован."""
+    body = sections(plan).get("Привязка обязательных сценариев", "")
+    rows = []
+    for line in (body or "").splitlines():
+        match = SCENARIO_ROW.match(line.strip())
+        if not match:
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        status = cells[-1] if cells else ""
+        rows.append((match.group(1).casefold(), status))
+    if not rows:
+        return True, "таблицы обязательных сценариев нет"
+    refused = [sid for sid, status in rows if UNAGREED_SCENARIO.search(status)]
+    if refused:
+        return False, "не согласованы: " + ", ".join(refused)
+    return True, "все обязательные сценарии согласованы"
+
+
 def plan_currency(plan: str, d: Path) -> tuple[bool, str]:
     """Одобрение относится к текущей редакции: штамп обновляется только при успехе."""
     if not plan_approved(plan):
@@ -669,6 +692,14 @@ def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
         "name": "План совместим с ответами владельца",
         "ok": ans_ok,
         "evidence": ans_ev,
+    })
+
+    sc_ok, sc_ev = mandatory_scenarios_agreed(plan)
+    checks.append({
+        "id": 10,
+        "name": "Обязательные сценарии плана согласованы",
+        "ok": sc_ok,
+        "evidence": sc_ev,
     })
     return checks
 

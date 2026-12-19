@@ -362,6 +362,47 @@ class ReadinessRun2Tests(unittest.TestCase):
         receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
         self.assertFalse(next(c for c in receipt["checks"] if c["id"] == 7)["ok"])
 
+    def test_unagreed_mandatory_scenario_not_ready(self):
+        plan = PLAN_OK + (
+            "\n## Привязка обязательных сценариев\n\n"
+            "| Сценарий | Claim | Проверка | Ожидаемый результат | Согласовано |\n"
+            "|---|---|---|---|---|\n"
+            "| sc-1 | claim-1 | тест RecordIT.retrySame | код 200 | Владелец, 2026-12-18 |\n"
+            "| sc-2 | claim-2 | тест RecordIT.emptyKey | код 201 | **не согласовано — план не одобряется** |\n"
+        )
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["verdict"], "не готова")
+        check = next(c for c in receipt["checks"] if c["id"] == 10)
+        self.assertFalse(check["ok"])
+        self.assertIn("sc-2", check["evidence"])
+        self.assertNotIn("sc-1", check["evidence"])
+
+    def test_all_mandatory_scenarios_agreed_keeps_ready(self):
+        plan = PLAN_OK + (
+            "\n## Привязка обязательных сценариев\n\n"
+            "| Сценарий | Claim | Проверка | Ожидаемый результат | Согласовано |\n"
+            "|---|---|---|---|---|\n"
+            "| sc-1 | claim-1 | тест RecordIT.retrySame | код 200 | Владелец, 2026-12-18 |\n"
+            "| sc-2 | claim-2 | тест RecordIT.emptyKey | код 201 | Владелец, 2026-12-18 |\n"
+        )
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["verdict"], "готова")
+        self.assertTrue(next(c for c in receipt["checks"] if c["id"] == 10)["ok"])
+
+    def test_plan_without_scenario_table_keeps_previous_route(self):
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        check = next(c for c in receipt["checks"] if c["id"] == 10)
+        self.assertTrue(check["ok"])
+        self.assertIn("нет", check["evidence"])
+
     def test_open_blocker_fails(self):
         intent = (self.d / "intent.md").read_text(encoding="utf-8").replace(
             "- [x] **[блокирующий]** Какой код на повторе? → 200",

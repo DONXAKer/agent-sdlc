@@ -116,6 +116,20 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                 self.assertIn('src/test/java', text)
                 self.assertIn('src/test/kotlin', text)
 
+    def test_environment_failure_does_not_consume_implementation_attempt(self):
+        sources = [
+            ROOT / 'SDLC.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-verify/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-verify/SKILL.md',
+        ]
+        for path in sources:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text = path.read_text(encoding='utf-8')
+                self.assertIn('blocked_env', text)
+                self.assertIn('новых входов', text)
+
 
 if __name__ == '__main__':
     unittest.main()

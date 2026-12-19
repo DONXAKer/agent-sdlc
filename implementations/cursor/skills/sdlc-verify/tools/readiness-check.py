@@ -323,6 +323,7 @@ def clarification_answers(text: str | None) -> list[dict]:
 
 
 LITERAL = r"(?:«([^»]+)»|\"([^\"]+)\"|`([^`]+)`|([A-Za-z_][\w./-]*))"
+TYPE_WORDS = {"property", "option", "flag", "parameter", "setting", "properties", "options"}
 ACTION_BAN = re.compile(
     r"(?:не|don't|do not)\s+(?:меняй|менять|измени|изменять|трогай|трогать)\s+" + LITERAL,
     re.I)
@@ -330,11 +331,22 @@ USE_BAN = re.compile(
     r"(?:без|не|without|no)\s+(?:использовать\s+|используй\s+|включать\s+|включай\s+|ставить\s+|применяй\s+|применять\s+)?"
     + LITERAL,
     re.I)
+POST_USE_BAN = re.compile(
+    LITERAL + r"\s+не\s+(?:использовать|используй|задавать|задавай|включать|включай|"
+    r"ставить|ставь|применять|применяй)",
+    re.I)
 DESCRIPTIVE_NEGATION = re.compile(
     r"(?:не|нет)\s+(?:имеет|содержит|включает|является)\s+" + LITERAL,
     re.I)
 ALTERNATIVE_PAIR = re.compile(
     LITERAL + r"\s+или\s+" + LITERAL,
+    re.I)
+USE_ACTION = re.compile(
+    r"(?:использовать|используй|настроить|настрой|задать|задай|включить|включи|"
+    r"применить|применяй|ставить|ставь|выполнить|move)",
+    re.I)
+DESCRIBE_ACTION = re.compile(
+    r"(?:описать|опиши|имеет|содержит|включает|является|описание|описан)",
     re.I)
 
 
@@ -342,17 +354,38 @@ def _literal_groups(match: re.Match) -> str:
     return next(g for g in match.groups() if g is not None).strip()
 
 
+def _quoted_literal(match: re.Match) -> bool:
+    return any(match.group(index) is not None for index in (1, 2, 3))
+
+
+def _accepted_literal(match: re.Match, text: str) -> str | None:
+    """Некавыченная сущность — вариант только отдельно или перед словом типа."""
+    value = _literal_groups(match)
+    if not value:
+        return None
+    if _quoted_literal(match):
+        return value
+    after = (text or "")[match.end():]
+    if re.match(r"\s*$", after) or re.match(r"\s*[.,;:!?)]", after):
+        return value
+    nxt = re.match(r"\s+([A-Za-z]+)", after)
+    if nxt and nxt.group(1).casefold() in TYPE_WORDS:
+        return value
+    return None
+
+
 def answer_constraints(question: str, answer: str) -> dict:
     """Выбранные и отвергнутые литералы ответа; без привязки к предметной области."""
     rejected: set[str] = set()
     forbidden: set[str] = set()
-    descriptive = {_literal_groups(match) for match in DESCRIPTIVE_NEGATION.finditer(answer)}
+    descriptive = {value for match in DESCRIPTIVE_NEGATION.finditer(answer)
+                   if (value := _accepted_literal(match, answer))}
     for match in ACTION_BAN.finditer(answer):
-        value = _literal_groups(match)
+        value = _accepted_literal(match, answer)
         if value:
             forbidden.add(value)
-    for match in USE_BAN.finditer(answer):
-        value = _literal_groups(match)
+    for match in list(USE_BAN.finditer(answer)) + list(POST_USE_BAN.finditer(answer)):
+        value = _accepted_literal(match, answer)
         if not value or value in forbidden or value in descriptive:
             continue
         if value.casefold() in {"использовать", "включать", "ставить", "имеет", "содержит", "включает", "является"}:
@@ -399,6 +432,8 @@ def _negated_near(literal: str, text: str) -> bool:
         rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})",
         rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
         rf"['\"]?(?:false|нет|no|off|0)['\"]?",
+        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s+не\s+"
+        rf"(?:использовать|используй|задавать|задавай|включать|включай|ставить|ставь|применять|применяй)",
     ]
     return any(re.search(p, text, re.I) for p in patterns)
 
@@ -414,6 +449,16 @@ def _proposes_forbidden_action(literal: str, text: str) -> bool:
         text, re.I))
 
 
+def _window(literal: str, text: str) -> str:
+    escaped = re.escape(literal)
+    match = re.search(
+        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?:^|[^\w.-]){escaped}(?=[^\w.-]|$))",
+        text or "", re.I)
+    if not match:
+        return text or ""
+    return (text or "")[max(0, match.start() - 48):match.end() + 48]
+
+
 def _affirmative_use(literal: str, text: str) -> bool:
     if not _literal_hit(literal, text):
         return False
@@ -424,6 +469,9 @@ def _affirmative_use(literal: str, text: str) -> bool:
             rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
             rf"['\"]?(?:true|да|yes|on|1)['\"]?",
             text, re.I))
+    window = _window(literal, text)
+    if DESCRIBE_ACTION.search(window) and not USE_ACTION.search(window):
+        return False
     return True
 
 
@@ -444,8 +492,8 @@ def plan_regions(plan: str) -> list[tuple[str, str]]:
             body = sections(text).get(name, "")
             if body.strip():
                 regions.append((name, body))
-    # исключения и проверки — даже при наличии карточек шагов
-    for name in ("files_to_touch", "Чем закрывается каждый пункт приёмки",
+    # подход, исключения и проверки — даже при наличии карточек шагов
+    for name in ("Подход", "files_to_touch", "Чем закрывается каждый пункт приёмки",
                  "Привязка обязательных сценариев"):
         body = sections(text).get(name, "")
         if body.strip() and not any(label == name for label, _ in regions):

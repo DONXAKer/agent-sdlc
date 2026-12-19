@@ -567,6 +567,50 @@ class PlanRespectsAnswersTests(unittest.TestCase):
         proc = run_tool(self.root, "R-1", "--run", "2")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
+    def test_postpositive_refusal_does_not_block_plan(self):
+        for answer in ("Не используй `legacyPath`", "`legacyPath` не использовать",
+                       "`legacyPath` не задавать"):
+            with self.subTest(answer=answer):
+                self._write("Какой путь брать?", answer,
+                            "\n### Шаг 1 Путь\n\n- действие: `legacyPath` не использовать\n- закрывает: claim-1\n")
+                proc = run_tool(self.root, "R-1", "--run", "2")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_affirmative_use_of_rejected_path_blocks_plan(self):
+        for action in ("использовать `legacyPath`", "настроить `legacyPath`"):
+            with self.subTest(action=action):
+                self._write("Какой путь брать?", "`legacyPath` не использовать",
+                            f"\n### Шаг 1 Путь\n\n- действие: {action}\n- закрывает: claim-1\n")
+                proc = run_tool(self.root, "R-1", "--run", "2")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_adjective_is_not_a_rejected_literal(self):
+        self._write("Можно ли менять журнал?", "Не меняй production changelog",
+                    "\n### Шаг 1 Журнал\n\n- действие: описать production changelog\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_unquoted_variant_requires_standalone_or_type_word(self):
+        self._write("Какой параметр запрещён?", "Не используй legacyPath option",
+                    "\n### Шаг 1 Путь\n\n- действие: использовать `legacyPath`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_approach_and_neutral_description_are_distinguished(self):
+        self._write("Какой путь брать?", "`legacyPath` не использовать",
+                    "\n### Шаг 1 Путь\n\n- действие: описать `legacyPath`\n- закрывает: claim-1\n")
+        plan = (self.d / "plan.md").read_text(encoding="utf-8").replace(
+            "Переиспользуем хранение ключей.", "Использовать `legacyPath`.")
+        (self.d / "plan.md").write_text(plan, encoding="utf-8")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertIn("Подход", next(c for c in receipt["checks"] if c["id"] == 9)["evidence"])
+        self._write("Какой путь брать?", "`legacyPath` не использовать",
+                    "\n### Шаг 1 Путь\n\n- действие: описать `legacyPath`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
     def test_no_answers_keeps_previous_route(self):
         (self.d / "clarification-report.md").write_text(
             "# Вопросы\n\nответов не было\n", encoding="utf-8")

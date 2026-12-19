@@ -144,6 +144,15 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                          'Модель не заменяет результат теста своим вердиктом'):
             self.assertIn(fragment, sdlc)
 
+    def test_single_decision_protocol_distinguishes_unknown_and_format_error(self):
+        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        for fragment in ('Один вопрос модели задаёт одно проверяемое решение',
+                         'запрос дополнительного источника', '`UNKNOWN`',
+                         'ошибка формата',
+                         'Недоступный источник, противоречие источников и исчерпание повторов не дают положительного решения',
+                         'Контракт протокола версионируется'):
+            self.assertIn(fragment, sdlc)
+
 
 if __name__ == '__main__':
     unittest.main()

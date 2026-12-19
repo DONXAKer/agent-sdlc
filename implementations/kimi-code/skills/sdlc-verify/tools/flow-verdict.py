@@ -33,7 +33,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
     chunk_assignments, deferred_claim_chunks, describes_multiple_chunks, plan_cards,
     enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
-    strip_literal_spans, holes_in,
+    strip_literal_spans, holes_in, git_run,
 )
 import snapshot_base
 import chunk_preconditions
@@ -69,6 +69,76 @@ def report_paths(d):
 
 def read(p: Path):
     return p.read_text(encoding="utf-8") if p.exists() else None
+
+
+PASSED_FIELD = re.compile(r'\*\*passed:\*\*[ \t]*([^\n]*)')
+ACCEPT_VERB_THEN_NAME = re.compile(
+    r'^- \*\*Приёмка:\*\*\s*принял(?:а|и)?\s+[^\n·]+\s*·\s*\d{4}-\d{2}-\d{2}\s*$', re.M | re.I)
+ACCEPT_NAME_THEN_VERB = re.compile(
+    r'^- \*\*Приёмка:\*\*\s*(?!не\b)[^\n·]+?\s+принял(?:а|и)?\s*·\s*\d{4}-\d{2}-\d{2}\s*$', re.M | re.I)
+
+
+def passed_field(text):
+    """Верни true/false только для заполненного поля. Шаблон `true / false` не является вердиктом."""
+    match = PASSED_FIELD.search(text or '')
+    if not match:
+        return None
+    value = match.group(1).strip()
+    if not value or '/' in value or '‹' in value or '›' in value:
+        return None
+    lowered = value.casefold()
+    return lowered if lowered in {'true', 'false'} else None
+
+
+def report_passed(text):
+    return passed_field(text) == 'true'
+
+
+def acceptance_recorded(text):
+    body = text or ''
+    return bool(ACCEPT_VERB_THEN_NAME.search(body) or ACCEPT_NAME_THEN_VERB.search(body))
+
+
+def approval_state(plan):
+    if not (plan or '').strip():
+        return 'invalid'
+    if plan_approved(plan):
+        return 'approved'
+    if '**Одобрение:**' in plan:
+        return 'waiting'
+    return 'invalid'
+
+
+def cycle_fingerprint(d):
+    chunks = []
+    for name in ('intent.md', 'plan.md', 'handoff.md'):
+        path = d / name
+        chunks.append(path.read_bytes() if path.is_file() else b'')
+    for path in list(report_paths(d)) + natsorted(d.glob('chunk-*-journal.md')):
+        chunks.append(path.read_bytes())
+    return snapshot_base.digest(b'\0'.join(chunks))
+
+
+def leftover_worktree_cycles(root):
+    """Найди копии витка в оставшихся рабочих деревьях того же репозитория."""
+    copies = {}
+    rc, listing, _ = git_run(['worktree', 'list', '--porcelain'], root)
+    if rc:
+        return copies
+    current = root.resolve()
+    for line in listing.splitlines():
+        if not line.startswith('worktree '):
+            continue
+        tree = Path(line.split(' ', 1)[1]).resolve()
+        if tree == current:
+            continue
+        sdlc = tree / '.sdlc'
+        if not sdlc.is_dir():
+            continue
+        for cycle in sdlc.iterdir():
+            if cycle.is_dir() and (cycle / 'intent.md').exists():
+                copies.setdefault(cycle.name, []).append(cycle)
+    return copies
 
 
 # ------------------------------------------------------------------ разбор артефактов (единый)
@@ -724,6 +794,7 @@ def do_print(what: str, root: Path, slug: str) -> int:
         "chunk": lambda: chunk,
         "action": lambda: action_of(report),
         "approved": lambda: "yes" if plan_approved(read(d / "plan.md") or "") else "no",
+        "approval": lambda: approval_state(read(d / "plan.md") or ""),
         "readiness2": lambda: "yes" if readiness_ok(read(d / "readiness.md") or "", 2) else "no",
         # число отчётов приёмки: раннер НЕ глобит имена сам — формат имён знает только этот файл
         "reports": lambda: len(reports),
@@ -755,16 +826,21 @@ def do_metrics(root: Path) -> int:
     rows = []
     catalog = defect_class_catalog(read(sdlc / 'gates.md') or '')
     diagnostics = list(catalog['errors'])
+    copies = leftover_worktree_cycles(root)
     for d in sorted(p for p in sdlc.iterdir() if p.is_dir()):
         if not (d / "intent.md").exists():
             continue
+        current_hash = cycle_fingerprint(d)
+        for copy in copies.get(d.name, []):
+            if cycle_fingerprint(copy) != current_hash:
+                diagnostics.append(f'{d.name}: конфликт копий витка с разной историей')
         journals = natsorted(d.glob("chunk-*-journal.md"))
         reports = report_paths(d)
         j = read(journals[-1]) if journals else None
         nums = attempt_nums(j) if j else []
         first_pass = next((index for index, report in enumerate(reports, 1)
                            if confirmed_verify(d, report)), None)
-        textual = any(re.search(r'\*\*passed:\*\*\s*true', read(p) or '') for p in reports)
+        textual = any(report_passed(read(p) or '') for p in reports)
         ho = read(d / "handoff.md")
         status = handoff_status(d, ho, reports)
         classes = set()
@@ -836,7 +912,7 @@ def handoff_status(d, handoff, reports):
         return 'missing'
     loops = re.split(r'^## Виток ', handoff, flags=re.M)
     recent = loops[-1]
-    accepted = re.search(r'^- \*\*Приёмка:\*\*\s*принял(?:а|и)?\s+[^\n·]+\s*·\s*\d{4}-\d{2}-\d{2}\s*$', recent, re.M | re.I)
+    accepted = acceptance_recorded(recent)
     state = re.search(r'^## Состояние \(машиночитаемое\)[ \t]*\n\s*```yaml[ \t]*\n(.*?)^```[ \t]*$', recent, re.M | re.S)
     if accepted and state and reports and confirmed_verify(d, reports[-1]):
         n, k = re.findall(r'\d+', reports[-1].name)
@@ -856,7 +932,7 @@ def verify_receipt(d, report, result):
     record = {'version': 1, 'tool': 'flow-verdict.py', 'at': 'verify', 'slug': d.name,
               'chunk': n, 'attempt': k, 'report': report.name,
               'report_sha256': snapshot_base.digest(report.read_bytes()), 'exit_code': result,
-              'passed': result == 0 and bool(re.search(r'\*\*passed:\*\*\s*true\b', read(report) or ''))}
+              'passed': result == 0 and report_passed(read(report) or '')}
     if uses_progress(d):
         record['inputs'] = input_hashes(d, n, k)
     with (d / f'{prefix}{number}.json').open('x', encoding='utf-8') as output:
@@ -893,7 +969,7 @@ def verify_receipt_matches(rec, d, report):
             and rec.get('chunk') == n and rec.get('attempt') == k and rec.get('report') == report.name
             and rec.get('report_sha256') == snapshot_base.digest(report.read_bytes())
             and rec.get('exit_code') == 0 and rec.get('passed') is True
-            and bool(re.search(r'\*\*passed:\*\*\s*true\b', read(report) or '')))
+            and report_passed(read(report) or ''))
 
 
 def first_verify_succeeded(d, report):
@@ -964,7 +1040,7 @@ def review_report_errors(d, report_path, report):
                                      {'passed', 'failed', 'uncertain', 'manual'}})
             deferred = set()
             git_config_path = d / 'git-operation.json'
-            before_postcheck = not re.search(r'\*\*passed:\*\*\s*true\b', report)
+            before_postcheck = not report_passed(report)
             if before_postcheck and git_config_path.exists():
                 try:
                     git_config = json.loads(chunk_preconditions.artifact(d, git_config_path.name).read_bytes())
@@ -1512,8 +1588,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             if problems:
                 v.fail(f'статус независимого ревью ({report.name})', '; '.join(problems),
                        'согласуй строку гейта с ответом ревьюера этой попытки и причиной отрицательного вердикта')
-        m = re.search(r"\*\*passed:\*\*\s*(true|false)", last_report)
-        claimed = m.group(1) if m else None
+        claimed = passed_field(last_report)
         bad_rows, unexcused_skips = [], []
         signed = inapplicable_gates(last_report) & {name for name, on, _, _ in gate_rows(gates or '')
                                                    if switch_enabled(on)}
@@ -1645,7 +1720,7 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
             v.fail(f"свидетельство {ev.name} читается", str(error), "evidence.json пишет инструмент, не агент")
             continue
         report_name = f'verification-report-{m.group(1)}-attempt-{m.group(2)}.md'
-        if not tests_match_patch(rec) and re.search(r'\*\*passed:\*\*\s*true\b', texts.get(report_name) or ''):
+        if not tests_match_patch(rec) and report_passed(texts.get(report_name) or ''):
             v.fail(f'тесты {ev.name} относятся к итоговому патчу',
                     'команда тестов изменила дерево', 'выполни новую попытку с тестами на итоговой редакции')
         if selected_base is not None or rec.get('base', {}).get('kind') == 'snapshot':

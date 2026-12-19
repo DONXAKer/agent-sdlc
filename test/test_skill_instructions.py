@@ -130,6 +130,13 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                 self.assertIn('blocked_env', text)
                 self.assertIn('новых входов', text)
 
+    def test_handoff_and_metrics_share_result_parsing(self):
+        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.assertIn('принял имя · дата', sdlc)
+        self.assertIn('имя принял · дата', sdlc)
+        self.assertIn('true / false', sdlc)
+        self.assertIn('ожидание решения', sdlc)
+
 
 if __name__ == '__main__':
     unittest.main()

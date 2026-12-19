@@ -207,6 +207,50 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertIn('успешно завершено: 1 · незавершённых: 4', result.stdout)
         self.assertIn('Незавершённых с handoff: 2 · без handoff: 2', result.stdout)
 
+    def test_handoff_accepts_both_name_and_verb_orders(self):
+        report = self.d / 'verification-report-1-attempt-1.md'
+        report.write_text('- **passed:** true\n', encoding='utf-8')
+        flow.verify_receipt(self.d, report, 0)
+        state = ('## Состояние (машиночитаемое)\n\n```yaml\n'
+                 'chunk: 1\nattempts: 1\nverdict: passed\n```\n')
+        for line in ('- **Приёмка:** принял Оператор · 2026-08-01',
+                     '- **Приёмка:** Оператор принял · 2026-08-01'):
+            with self.subTest(line=line):
+                (self.d / 'handoff.md').write_text(f'## Виток 1\n{line}\n\n{state}', encoding='utf-8')
+                self.assertEqual(flow.handoff_status(self.d, (self.d / 'handoff.md').read_text(encoding='utf-8'),
+                                                     [report]), 'accepted')
+
+    def test_template_or_substituted_report_is_not_success(self):
+        report = self.d / 'verification-report-1-attempt-1.md'
+        report.write_text('- **passed:** true / false\n', encoding='utf-8')
+        self.assertFalse(flow.report_passed(report.read_text(encoding='utf-8')))
+        flow.verify_receipt(self.d, report, 0)
+        self.assertFalse(flow.confirmed_verify(self.d, report))
+        report.write_text('- **passed:** true\n', encoding='utf-8')
+        self.assertTrue(flow.report_passed(report.read_text(encoding='utf-8')))
+        self.assertFalse(flow.confirmed_verify(self.d, report))
+
+    def test_metrics_do_not_double_count_conflicting_cycle_copies(self):
+        copy_root = Path(self.tmp.name).parent / f'{self.root.name}-copy'
+        self.git('worktree', 'add', '-b', 'sdlc/copy-tree', str(copy_root))
+        self.addCleanup(lambda: self.git('worktree', 'remove', '--force', str(copy_root)))
+        copy_cycle = copy_root / '.sdlc/T-1'
+        copy_cycle.mkdir(parents=True)
+        (copy_cycle / 'intent.md').write_text('Другая история\n', encoding='utf-8')
+        (copy_cycle / 'plan.md').write_text('другой план\n', encoding='utf-8')
+        result = self.tool('flow-verdict.py', '--metrics', self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Витков: 1', result.stdout)
+        self.assertIn('конфликт копий витка с разной историей', result.stdout)
+
+    def test_unapproved_plan_waits_instead_of_invalidating(self):
+        self.plan.write_text(self.plan.read_text(encoding='utf-8').replace(
+            'Оператор · 2026-11-09', 'не одобрен — этап 5 не начинается'), encoding='utf-8')
+        result = self.tool('flow-verdict.py', '--print', 'approval', self.root, 'T-1')
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'waiting'))
+        approved = self.tool('flow-verdict.py', '--print', 'approved', self.root, 'T-1')
+        self.assertEqual(approved.stdout.strip(), 'no')
+
     def test_terminal_escalation_transfers_same_slug_before_retro(self):
         skill = (ROOT / 'implementations/codex/skills/sdlc-run/SKILL.md').read_text(encoding='utf-8')
         self.assertRegex(skill, r'`passed: false` и `action: escalate`[^\n]*`\$sdlc-handoff` для этого slug')

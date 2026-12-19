@@ -24,6 +24,7 @@ from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, MANDATORY_GATES, NOT_READY_WORD, PLACEHOLDER, READY_WORD,
     claims_in, enabled, gate_configuration_errors, gate_rows, holes_in,
     plan_approved, preparation_checks, read, readiness_value, sha256,
+    verify_plan_external_api,
 )
 import chunk_preconditions  # noqa: E402
 
@@ -652,7 +653,7 @@ def check_run1(intent: str, gates: str, root: Path, slug: str) -> list[dict]:
 def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
                clarification: str | None, readiness: str, root: Path, slug: str,
                d: Path) -> list[dict]:
-    del gates, root, slug  # хэшируются во входах; критерии ниже
+    del gates, slug  # хэшируются во входах; критерии ниже
     small = chunk_preconditions.contour(intent) == "мелкий"
     checks = []
 
@@ -748,6 +749,14 @@ def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
         "name": "Обязательные сценарии плана согласованы",
         "ok": sc_ok,
         "evidence": sc_ev,
+    })
+
+    api_ok, api_ev = verify_plan_external_api(root, plan)
+    checks.append({
+        "id": 11,
+        "name": "Внешний API плана сверен с версией зависимости",
+        "ok": api_ok,
+        "evidence": api_ev,
     })
     return checks
 

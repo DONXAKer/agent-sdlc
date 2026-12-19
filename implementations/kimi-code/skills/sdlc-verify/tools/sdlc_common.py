@@ -401,6 +401,123 @@ def _concrete_size_reason(reason):
         r"нет|н/п|не указано", text.rstrip(".!"), re.I)
 
 
+API_CALL = re.compile(
+    r"\b([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w+)(?:#|\.)([A-Za-z_]\w*)\s*\(([^)]*)\)")
+API_CTOR = re.compile(
+    r"\bnew\s+([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w+)\s*\(([^)]*)\)")
+
+
+def plan_external_apis(plan):
+    found = []
+    for match in API_CALL.finditer(plan or ""):
+        found.append((match.group(1), f"{match.group(2)}({match.group(3).strip()})"))
+    for match in API_CTOR.finditer(plan or ""):
+        found.append((match.group(1), f"({match.group(2).strip()})"))
+    return list(dict.fromkeys(found))
+
+
+def project_dependency_versions(root):
+    versions = {}
+    root = Path(root)
+    pom = root / "pom.xml"
+    if pom.is_file():
+        text = pom.read_text(encoding="utf-8", errors="replace")
+        for artifact, version in re.findall(
+                r"<artifactId>\s*([^<]+)\s*</artifactId>.*?<version>\s*([^<]+)\s*</version>",
+                text, re.S):
+            versions[artifact.strip()] = version.strip()
+    for name in ("build.gradle", "build.gradle.kts"):
+        path = root / name
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for artifact, version in re.findall(
+                    r"['\"][^'\"]+:([^:'\"]+):([^'\"]+)['\"]", text):
+                versions[artifact] = version
+    package = root / "package.json"
+    if package.is_file():
+        try:
+            data = json.loads(package.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            data = {}
+        for group in ("dependencies", "devDependencies"):
+            for artifact, version in (data.get(group) or {}).items():
+                versions[artifact] = str(version).lstrip("^~")
+    requirements = root / "requirements.txt"
+    if requirements.is_file():
+        for line in requirements.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = re.match(r"\s*([A-Za-z0-9_.-]+)\s*==\s*([^\s#]+)", line)
+            if match:
+                versions[match.group(1)] = match.group(2)
+    return versions
+
+
+def load_api_index(root):
+    for candidate in (Path(root) / ".sdlc" / "project" / "api-index.json",
+                      Path(root) / "api-index.json"):
+        if candidate.is_file():
+            try:
+                return json.loads(candidate.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                return None
+    return None
+
+
+def plan_api_evidence(plan):
+    rows = []
+    body = ""
+    active = False
+    for line in (plan or "").splitlines():
+        if line.startswith("## "):
+            active = line[3:].strip().casefold() == "внешний api"
+            continue
+        if not active or not line.strip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 4 or cells[0] in ("Версия", "") or set(cells[0]) <= {"-", ":"}:
+            continue
+        rows.append({"version": cells[0], "fqn": cells[1], "signature": cells[2], "source": cells[3]})
+    return rows
+
+
+def _index_has_api(index, version, fqn, signature):
+    if not isinstance(index, dict):
+        return False
+    for item in index.values() if all(isinstance(v, dict) for v in index.values()) else []:
+        if str(item.get("version")) != str(version):
+            continue
+        kind = item.get("types", {}).get(fqn) or {}
+        pool = kind.get("constructors", []) if signature.startswith("(") else kind.get("methods", [])
+        if signature in pool:
+            return True
+    return False
+
+
+def verify_plan_external_api(root, plan):
+    """Сверь предложенный внешний API с версией зависимости и первичным свидетельством."""
+    proposed = plan_external_apis(plan)
+    evidence = plan_api_evidence(plan)
+    if not proposed and not evidence:
+        return True, "внешний API в плане не заявлен"
+    index = load_api_index(root)
+    versions = set(project_dependency_versions(root).values())
+    problems = []
+    for fqn, signature in proposed:
+        row = next((item for item in evidence
+                    if item["fqn"] == fqn and item["signature"] == signature), None)
+        if (not row or not row["version"] or not row["source"]
+                or "‹" in row["version"] or "‹" in row["source"]):
+            problems.append(f"{fqn} {signature}: не проверен")
+            continue
+        if versions and row["version"] not in versions:
+            problems.append(f"{fqn} {signature}: версия {row['version']} не разрешена проектом")
+            continue
+        if index is None or not _index_has_api(index, row["version"], fqn, signature):
+            problems.append(f"{fqn} {signature}: не проверен")
+    if problems:
+        return False, "; ".join(problems[:6])
+    return True, f"подтверждено вызовов: {len(proposed)}"
+
+
 def size_explained(plan):
     text = re.sub(r"<!--.*?(?:-->|\Z)|^```[^\n]*\n.*?(?:^```[^\n]*|\Z)", "", plan or "", flags=re.M | re.S)
     label = "почему этот chunk больше ориентира"

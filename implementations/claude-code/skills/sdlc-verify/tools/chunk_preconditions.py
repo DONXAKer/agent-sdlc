@@ -10,7 +10,7 @@ import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
 from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, holes_in, patch_files, plan_approved, preparation_checks, read, size_explained
 from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
-from sdlc_common import plan_step_text, uses_numbered_v6_steps
+from sdlc_common import plan_step_text, uses_numbered_v6_steps, verify_plan_external_api
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
@@ -273,6 +273,9 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     problems = [f'{name}: {detail}' for ok, name, detail in
                 preparation_checks(intent, plan, readiness, contour(intent) == 'мелкий') if not ok]
     problems.extend(branch_errors(root, intent, plan))
+    api_ok, api_ev = verify_plan_external_api(root, plan)
+    if not api_ok:
+        problems.append(api_ev)
     # Fail-fast #201: prepare закрепляет редакцию хэшем. Незаполненный ‹…› в закрепляемом
     # артефакте иначе всплывёт гейтом «нет ‹…›» лишь на handoff, когда архив уже неизменяем.
     # Заполни секцию до квитанции — тот же детектор дыр, что и у flow-verdict этапа 6.

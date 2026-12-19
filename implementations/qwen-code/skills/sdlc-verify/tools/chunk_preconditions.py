@@ -10,6 +10,7 @@ import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
 from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, holes_in, patch_files, plan_approved, preparation_checks, read, size_explained
 from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
+from sdlc_common import plan_step_text, uses_numbered_v6_steps
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
@@ -311,6 +312,18 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     journal = artifact(d, f'chunk-{n}-journal.md')
     if not journal.read_bytes().strip():
         raise ValueError('Журнал chunk пуст; создай его до prepare и первой попытки')
+    selected_step = None
+    if uses_numbered_v6_steps(plan):
+        journal_text = journal.read_text(encoding='utf-8')
+        chosen = re.search(r'(?im)^Выбранный шаг:\s*([1-9]\d*)\s*$', journal_text)
+        if not chosen or 'миграция плана не требуется' not in journal_text:
+            raise ValueError('Для плана v6 запиши в журнал выбранный шаг и основание: миграция плана не требуется')
+        step_text = plan_step_text(plan, int(chosen.group(1)))
+        selected_step = {
+            'number': int(chosen.group(1)),
+            'text_sha256': snapshot_base.digest(step_text.encode('utf-8')),
+            'reason': 'миграция плана не требуется',
+        }
     if int(n) == 1:
         # Санкционированная замена квитанции допускает уже написанный код: проверка «пути
         # плана изменены до квитанции» относится к нетронутому дереву и для --amend снимается.
@@ -398,6 +411,8 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
               'initial_diff_sha256': snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')),
               'contour': contour(read(d / 'intent.md', '')),
               'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if selected_step:
+        record['selected_step'] = selected_step
     if amend:
         record.update(supersedes=supersedes, initial_receipt_sha256=initial_sha,
                       initial_diff_sha256=first['initial_diff_sha256'], attempt_hashes=pins)
@@ -507,6 +522,18 @@ def errors(root, d, n, expected_hash=None, historical=False):
             return ['Начальная редакция журнала изменена или пуста']
         if not artifact(d, f'chunk-{n}-journal.md').read_bytes().strip():
             return ['Журнал chunk пуст']
+        selected = rec.get('selected_step')
+        if selected is not None:
+            journal_now = artifact(d, f'chunk-{n}-journal.md').read_text(encoding='utf-8')
+            try:
+                step_text = plan_step_text(read(d / 'plan.md', ''), selected['number'])
+            except (KeyError, TypeError, ValueError):
+                return ['Квитанция плана v6 не связана с выбранным шагом']
+            if (not isinstance(selected, dict)
+                    or selected.get('reason') != 'миграция плана не требуется'
+                    or selected.get('text_sha256') != snapshot_base.digest(step_text.encode('utf-8'))
+                    or f"Выбранный шаг: {selected['number']}" not in journal_now):
+                return ['Квитанция плана v6 не связана с выбранным шагом']
         locator = rec['locator']
         if text_digest(artifact(d, locator['path'])) != locator['sha256']:
             return ['Отчёт locator изменился после квитанции']

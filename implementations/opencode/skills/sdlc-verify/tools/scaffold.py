@@ -39,8 +39,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_evidence
 from sdlc_common import (  # noqa: E402
-    ARTIFACTS_DIR, AXES, DEFAULT_BUDGET, PLACEHOLDER, attempt_nums, base_sha_of, enabled_gates,
-    command_of, git_out, read,
+    ARTIFACTS_DIR, AXES, DEFAULT_BUDGET, PLACEHOLDER, PLAN_V7, attempt_nums, base_sha_of, enabled_gates,
+    command_of, git_out, plan_step_text, read,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -145,10 +145,7 @@ def gate_report_row(root, d, n, k, name, how):
 
 def step_context(d, number):
     plan = read(d / 'plan.md', '')
-    cards = re.findall(rf'(?ms)^### Шаг {number}[ \t]+.*?(?=^#{{1,3}} |\Z)', plan)
-    if len(cards) != 1:
-        raise ValueError('Нужна одна карточка выбранного шага')
-    card = cards[0].strip()
+    card = plan_step_text(plan, number)
     links = set(re.findall(r'ответ-(\d+)\b', card))
     ids = set(re.findall(r'claim-\d+', card))
     flow = runpy.run_path(str(HERE / 'flow-verdict.py'))
@@ -158,7 +155,9 @@ def step_context(d, number):
             links.add(row[0].split('-')[1])
     lines = [card]
     definitions = flow['claim_definitions'](read(d / 'intent.md', ''))
-    if not ids or not ids.issubset(definitions):
+    if plan.startswith(PLAN_V7) and (not ids or not ids.issubset(definitions)):
+        raise ValueError('Проверь связь шага с приёмочным листом')
+    if ids and not ids.issubset(definitions):
         raise ValueError('Проверь связь шага с приёмочным листом')
     for cid in sorted(ids):
         claim = definitions[cid]

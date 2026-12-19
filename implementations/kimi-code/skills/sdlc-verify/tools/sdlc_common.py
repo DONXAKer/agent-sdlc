@@ -153,6 +153,53 @@ def plan_cards(plan):
     return [re.split(r'^#{1,3}[ \t]+', part, maxsplit=1, flags=re.M)[0] for part in parts[1:]]
 
 
+PLAN_V7 = '<!-- sdlc-template: plan v7 -->'
+PLAN_V6 = '<!-- sdlc-template: plan v6 -->'
+
+
+def plan_without_fences(plan):
+    return re.sub(r'(?ms)^```[^\n]*\n.*?^```[ \t]*$', '\n', plan or '')
+
+
+def numbered_plan_steps(plan):
+    """Нумерованные текстовые шаги плана v6: номер и исходный текст с границами."""
+    visible = plan_without_fences(plan)
+    section = re.search(r'(?ms)^## Шаги\s*\n(.*?)(?=^## |\Z)', visible)
+    body = section.group(1) if section else visible
+    matches = list(re.finditer(r'(?m)^([1-9]\d*)\.\s+\S', body))
+    steps = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
+        steps.append((int(match.group(1)), body[match.start():end].strip()))
+    return steps
+
+
+def uses_numbered_v6_steps(plan):
+    visible = plan_without_fences(plan)
+    if (plan or '').startswith(PLAN_V7):
+        return False
+    if re.search(r'(?m)^### Шаг [1-9]\d*[ \t]+', visible):
+        return False
+    return bool(numbered_plan_steps(plan)) or (plan or '').startswith(PLAN_V6)
+
+
+def plan_step_text(plan, number):
+    """Выбери карточку v7 или нумерованный текстовый шаг v6 без правки плана."""
+    visible = plan_without_fences(plan)
+    cards = re.findall(rf'(?ms)^### Шаг {int(number)}[ \t]+.*?(?=^#{{1,3}} |\Z)', visible)
+    if (plan or '').startswith(PLAN_V7) or cards:
+        if len(cards) != 1:
+            raise ValueError('Нужна одна карточка выбранного шага')
+        return cards[0].strip()
+    steps = numbered_plan_steps(plan)
+    if not steps:
+        raise ValueError('План v6 не содержит нумерованных шагов')
+    found = [text for num, text in steps if num == int(number)]
+    if len(found) != 1:
+        raise ValueError('Нужен один нумерованный шаг выбранного номера')
+    return found[0]
+
+
 def describes_multiple_chunks(plan):
     """Распознай признаки нескольких chunks в тексте или таблице назначения."""
     plan = re.sub(r'(?ms)^```[^\n]*\n.*?^```[ \t]*$', '', plan or '')

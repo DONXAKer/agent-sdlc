@@ -88,6 +88,21 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                 self.assertIn(rule, path.read_text(encoding='utf-8'))
                 self.assertIn('первичн', path.read_text(encoding='utf-8'))
 
+    def test_chunk_review_defers_runtime_criteria_to_verify(self):
+        sources = [
+            ROOT / 'SDLC.md',
+            ROOT / 'review-workflow.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
+            ROOT / 'implementations/claude-code/skills/sdlc-verify/SKILL.md',
+            ROOT / 'implementations/codex/skills/sdlc-verify/SKILL.md',
+        ]
+        for path in sources:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text = path.read_text(encoding='utf-8')
+                self.assertRegex(text, r'(?i)runtime-критер')
+                self.assertIn('Verify', text)
+
 
 if __name__ == '__main__':
     unittest.main()

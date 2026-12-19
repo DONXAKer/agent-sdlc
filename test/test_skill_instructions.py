@@ -161,6 +161,13 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                          'Запрещённая запись'):
             self.assertIn(fragment, sdlc)
 
+    def test_state_projection_keeps_traceable_identifiers(self):
+        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        for fragment in ('типизированные факты', 'Сокращение не меняет смысл требования',
+                         'Устаревший источник и неизвестный идентификатор отклоняются',
+                         'Модель не обязана воспроизводить служебные поля'):
+            self.assertIn(fragment, sdlc)
+
 
 if __name__ == '__main__':
     unittest.main()

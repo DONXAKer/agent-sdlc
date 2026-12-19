@@ -84,6 +84,15 @@ class BaseCheckTests(unittest.TestCase):
     def fix_code(self):
         (self.root / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
 
+    def test_short_base_is_resolved_in_source_repository(self):
+        base = git(['rev-parse', '--short', 'HEAD'], self.root).strip()
+        (self.d / 'plan.md').write_text(f'- **База:** {base}\n', encoding='utf-8')
+        self.fix_code()
+        self.snapshot()
+        rc, result, _, output = self.run_tool('--compare-attempt')
+        self.assertEqual(rc, 0, output)
+        self.assertIn('comparison', result)
+
     def test_compare_attempt_without_rerunning_candidate(self):
         (self.root / 'tests/test_app.py').write_text(tests_file(
             ('test_claim_2_sum', 'self.assertEqual(add(2, 3), 5)')), encoding='utf-8')

@@ -132,14 +132,17 @@ def hook() -> int:
     if root is None:
         return 0
     markers = find_markers(root)
-    if not markers:
-        return 0
     try:
         payload = json.load(sys.stdin)
         tool = payload.get("tool_name", "")
         tool_input = payload.get("tool_input") or {}
     except (json.JSONDecodeError, ValueError, AttributeError):
+        if not markers:
+            return 0
         return deny("sdlc-guard: ввод hook'а не разобран, а в .sdlc/ стоят маркеры границ — отказ (fail-closed).")
+    if tool == 'Bash' and re.search(r'\bgit(?:\s+-[cC]\s+\S+)*\s+worktree\s+add\b',
+                                    tool_input.get('command') or ''):
+        return deny('Работай в ветке задачи в текущем каталоге. Создание worktree запрещено.')
     for d, name in markers:
         unlock = f"python ~/.claude/hooks/sdlc-guard.py --unlock {root} {d.name}"
         if name == ".claims-lock":

@@ -1,3 +1,4 @@
+<!-- sdlc-template: plan v7 -->
 # План: corpus case green
 
 - **Одобрение:** Тест-Оператор · 2026-08-01

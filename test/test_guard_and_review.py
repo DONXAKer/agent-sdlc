@@ -48,6 +48,11 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(hook(self.root, "Bash", {"command": "git commit -m x"}), "allow")
         self.assertEqual(hook(self.root, "Bash", {}, raw="not json"), "allow")  # без маркеров — fail-open безопасен
 
+    def test_branch_only(self):
+        for command in ('git worktree add ../copy', 'git -C . worktree add --detach ../copy'):
+            self.assertEqual(hook(self.root, 'Bash', {'command': command}), 'deny')
+        self.assertEqual(hook(self.root, 'Bash', {'command': 'git switch sdlc/task'}), 'allow')
+
     def test_scope_via_cli_blocks_writes_outside_plan(self):
         self.assertEqual(cli("--scope", self.root, "G-1", "1", "src/app.py", "tests/**").returncode, 0)
         self.assertEqual(hook(self.root, "Edit", {"file_path": str(self.root / "src" / "app.py")}), "allow")

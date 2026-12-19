@@ -16,6 +16,20 @@ PROJECT_BLOB_STORE = '.chunk-blobs'
 SUPERSEDED_DIR = 'superseded'
 
 
+def branch_errors(root, intent, plan):
+    if not plan.startswith('<!-- sdlc-template: plan v7 -->') or not (root / '.git').exists():
+        return []
+    rc, dirs, _ = git_run(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], root)
+    paths = dirs.splitlines()
+    if rc or len(paths) != 2 or paths[0] != paths[1]:
+        return ['Для витка нужен основной каталог репозитория без дополнительного worktree']
+    expected = re.search(r'(?m)^- \*\*Ветка витка:\*\*[ \t]*`?([^\s`]+)', intent)
+    rc, branch, _ = git_run(['symbolic-ref', '--quiet', '--short', 'HEAD'], root)
+    if rc or not expected or branch.strip() in ('main', 'master') or branch.strip() != expected[1]:
+        return ['Переключись в ветку задачи из intent.md в текущем каталоге']
+    return []
+
+
 def receipt_path(d, n):
     return d / f'.chunk-{n}-preconditions.json'
 
@@ -257,6 +271,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     intent, readiness = read(d / 'intent.md', ''), read(d / 'readiness.md', '')
     problems = [f'{name}: {detail}' for ok, name, detail in
                 preparation_checks(intent, plan, readiness, contour(intent) == 'мелкий') if not ok]
+    problems.extend(branch_errors(root, intent, plan))
     # Fail-fast #201: prepare закрепляет редакцию хэшем. Незаполненный ‹…› в закрепляемом
     # артефакте иначе всплывёт гейтом «нет ‹…›» лишь на handoff, когда архив уже неизменяем.
     # Заполни секцию до квитанции — тот же детектор дыр, что и у flow-verdict этапа 6.

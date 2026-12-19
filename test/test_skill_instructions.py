@@ -153,6 +153,14 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                          'Контракт протокола версионируется'):
             self.assertIn(fragment, sdlc)
 
+    def test_functional_roles_keep_separate_contexts(self):
+        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        for fragment in ('Аналитик', 'Исследователь', 'Читатель кода', 'Проектировщик',
+                         'Программист', 'Тестировщик', 'Рецензент', 'Верификатор',
+                         'Смена роли не создаёт независимое ревью',
+                         'Запрещённая запись'):
+            self.assertIn(fragment, sdlc)
+
 
 if __name__ == '__main__':
     unittest.main()

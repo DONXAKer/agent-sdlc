@@ -448,6 +448,55 @@ class TestsClaimsTests(Base):
         self.assertEqual((rc, result["status"]), (0, "pass"), out)
         self.assertIn('"claim-1": ["test_claim_1"]', out)
 
+    def test_added_junit_tag_binds_existing_test_method(self):
+        p = self.d / "chunk-1-attempt-1-diff.patch"
+        p.write_text(
+            "diff --git a/src/test/java/XTest.java b/src/test/java/XTest.java\n"
+            "--- a/src/test/java/XTest.java\n+++ b/src/test/java/XTest.java\n"
+            "@@ -1,3 +1,4 @@\n"
+            "+@Tag(\"claim-1\")\n"
+            " @Test\n"
+            " void replayReturnsFirst() {\n"
+            " }\n",
+            encoding="utf-8")
+        rc, res, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual((rc, res["status"]), (0, "pass"), out)
+        self.assertIn('"claim-1": ["replayReturnsFirst"]', out)
+
+    def test_added_junit_tag_rejects_unknown_claim(self):
+        p = self.d / "chunk-1-attempt-1-diff.patch"
+        p.write_text(
+            "diff --git a/src/test/java/XTest.java b/src/test/java/XTest.java\n"
+            "--- a/src/test/java/XTest.java\n+++ b/src/test/java/XTest.java\n"
+            "@@ -1,3 +1,4 @@\n"
+            "+@Tag(\"claim-9\")\n"
+            " @Test\n"
+            " void replayReturnsFirst() {\n"
+            " }\n",
+            encoding="utf-8")
+        rc, res, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(any("claim-9 нет в задаче" in item for item in res["evidence"]), out)
+
+    def test_added_junit_tag_does_not_bind_neighbor_without_test(self):
+        p = self.d / "chunk-1-attempt-1-diff.patch"
+        p.write_text(
+            "diff --git a/src/test/java/XTest.java b/src/test/java/XTest.java\n"
+            "--- a/src/test/java/XTest.java\n+++ b/src/test/java/XTest.java\n"
+            "@@ -1,6 +1,7 @@\n"
+            " @Test\n"
+            " void unlabeled() {\n"
+            " }\n"
+            "+@Tag(\"claim-1\")\n"
+            " void helper() {\n"
+            " }\n",
+            encoding="utf-8")
+        rc, res, out = run("tests_claims.py", self.root, "S-1", p)
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("helper", out)
+        self.assertNotIn("unlabeled", "".join(res.get("evidence") or []))
+        self.assertTrue(any("тег без декларации теста" in item for item in res["evidence"]), out)
+
 
 if __name__ == "__main__":
     unittest.main()

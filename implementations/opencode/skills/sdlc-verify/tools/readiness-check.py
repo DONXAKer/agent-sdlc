@@ -299,29 +299,59 @@ def clarification_answers(text: str | None) -> list[dict]:
     return answers
 
 
+LITERAL = r"(?:«([^»]+)»|\"([^\"]+)\"|`([^`]+)`|([A-Za-z_][\w./-]*))"
+ACTION_BAN = re.compile(
+    r"(?:не|don't|do not)\s+(?:меняй|менять|измени|изменять|трогай|трогать)\s+" + LITERAL,
+    re.I)
+USE_BAN = re.compile(
+    r"(?:без|не|without|no)\s+(?:использовать\s+|используй\s+|включать\s+|включай\s+|ставить\s+|применяй\s+|применять\s+)?"
+    + LITERAL,
+    re.I)
+DESCRIPTIVE_NEGATION = re.compile(
+    r"(?:не|нет)\s+(?:имеет|содержит|включает|является)\s+" + LITERAL,
+    re.I)
+ALTERNATIVE_PAIR = re.compile(
+    LITERAL + r"\s+или\s+" + LITERAL,
+    re.I)
+
+
+def _literal_groups(match: re.Match) -> str:
+    return next(g for g in match.groups() if g is not None).strip()
+
+
 def answer_constraints(question: str, answer: str) -> dict:
     """Выбранные и отвергнутые литералы ответа; без привязки к предметной области."""
     rejected: set[str] = set()
-    # «без `modeB`», «не использовать `flag`»
-    for match in re.finditer(
-            r"(?:без|не|without|no)\s+(?:использовать\s+|включать\s+|ставить\s+)?"
-            r"(?:«([^»]+)»|\"([^\"]+)\"|`([^`]+)`|([A-Za-z_][\w.-]*))",
-            answer, re.I):
-        value = next(g for g in match.groups() if g is not None).strip()
-        if value and value.casefold() not in {"использовать", "включать", "ставить"}:
-            rejected.add(value)
+    forbidden: set[str] = set()
+    descriptive = {_literal_groups(match) for match in DESCRIPTIVE_NEGATION.finditer(answer)}
+    for match in ACTION_BAN.finditer(answer):
+        value = _literal_groups(match)
+        if value:
+            forbidden.add(value)
+    for match in USE_BAN.finditer(answer):
+        value = _literal_groups(match)
+        if not value or value in forbidden or value in descriptive:
+            continue
+        if value.casefold() in {"использовать", "включать", "ставить", "имеет", "содержит", "включает", "является"}:
+            continue
+        # «не меняй X» уже учтено как запрет действия, а не как отказ от имени.
+        start = match.start()
+        window = answer[max(0, start - 1):match.end()]
+        if ACTION_BAN.search(window) or ACTION_BAN.search(answer[start:match.end() + 1]):
+            continue
+        rejected.add(value)
     for match in FALSE_ASSIGN.finditer(answer):
         rejected.add(match.group(1))
 
     chosen = set(_quoted_values(answer)) | set(_number_values(answer))
     chosen -= rejected
+    chosen -= forbidden
 
-    # варианты вопроса, не попавшие в ответ, считаются отвергнутыми при явном выборе
-    options = set(_quoted_values(question))
-    if chosen and options:
-        rejected |= options - chosen
+    # варианты вопроса отвергаются только при явной паре «A или B»
+    if ALTERNATIVE_PAIR.search(question or "") and chosen:
+        rejected |= set(_quoted_values(question)) - chosen
 
-    return {"chosen": sorted(chosen), "rejected": sorted(rejected)}
+    return {"chosen": sorted(chosen), "rejected": sorted(rejected), "forbidden": sorted(forbidden)}
 
 
 def _literal_hit(literal: str, text: str) -> bool:
@@ -348,6 +378,17 @@ def _negated_near(literal: str, text: str) -> bool:
         rf"['\"]?(?:false|нет|no|off|0)['\"]?",
     ]
     return any(re.search(p, text, re.I) for p in patterns)
+
+
+def _proposes_forbidden_action(literal: str, text: str) -> bool:
+    """Запрет действия срабатывает только если план предлагает это действие."""
+    if not _literal_hit(literal, text):
+        return False
+    escaped = re.escape(literal)
+    return bool(re.search(
+        rf"(?:измен|правк|удал|переимен|трога|замен)\w*.{{0,48}}(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})"
+        rf"|(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped}).{{0,48}}(?:измен|правк|удал|переимен|трога|замен)",
+        text, re.I))
 
 
 def _affirmative_use(literal: str, text: str) -> bool:
@@ -404,13 +445,18 @@ def plan_respects_answers(clarification: str | None, plan: str) -> tuple[bool, s
     for fact in answers:
         constraints = answer_constraints(fact["question"], fact["answer"])
         chosen, rejected = constraints["chosen"], constraints["rejected"]
-        if not chosen and not rejected:
+        forbidden = constraints.get("forbidden", [])
+        if not chosen and not rejected and not forbidden:
             continue
         for label, body in plan_regions(plan):
             for lit in rejected:
                 if _affirmative_use(lit, body):
                     conflicts.append(
                         f"{fact['id']} ↔ {label}: отвергнутое «{lit}»")
+            for lit in forbidden:
+                if _proposes_forbidden_action(lit, body):
+                    conflicts.append(
+                        f"{fact['id']} ↔ {label}: запрещённое действие над «{lit}»")
         for lit in chosen:
             if not _literal_hit(lit, plan_scan):
                 conflicts.append(
@@ -422,7 +468,8 @@ def plan_respects_answers(clarification: str | None, plan: str) -> tuple[bool, s
     checkable = sum(
         1 for fact in answers
         if answer_constraints(fact["question"], fact["answer"])["chosen"]
-        or answer_constraints(fact["question"], fact["answer"])["rejected"])
+        or answer_constraints(fact["question"], fact["answer"])["rejected"]
+        or answer_constraints(fact["question"], fact["answer"]).get("forbidden"))
     if checkable == 0:
         return True, "в ответах нет проверяемых литералов"
     return True, f"совместимы с {checkable} ответ(ами)"

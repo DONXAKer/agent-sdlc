@@ -470,6 +470,55 @@ class PlanRespectsAnswersTests(unittest.TestCase):
         self.assertIn("ответ-1 ↔ шаг 2", check["evidence"])
         self.assertIn("moveDraft", check["evidence"])
 
+    def test_do_not_change_allows_naming_the_entity(self):
+        question = "Подтверждён ли mapping?"
+        answer = "Не меняй `User`; проверь mapping в `PlayerSettings`"
+        ok = (
+            "\n### Шаг 1 Проверить mapping\n\n"
+            "- символ: `User`\n"
+            "- действие: проверить mapping в `PlayerSettings`\n"
+            "- закрывает: claim-1\n"
+        )
+        self._write(question, answer, ok)
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_do_not_use_rejects_actual_use(self):
+        self._write("Какой путь брать?", "Не используй `legacyPath`",
+                    "\n### Шаг 1 Путь\n\n- действие: использовать `legacyPath`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        self.assertIn("legacyPath", next(c for c in receipt["checks"] if c["id"] == 9)["evidence"])
+
+    def test_condition_or_is_not_an_alternative_pair(self):
+        question = "Если объект отсутствует или содержит `@Column` с другим именем?"
+        answer = "Подтверждены `Account` и `@Column`"
+        ok = (
+            "\n### Шаг 1 Mapping\n\n"
+            "- действие: описать `Account` и `@Column`\n"
+            "- закрывает: claim-1\n"
+        )
+        self._write(question, answer, ok)
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_descriptive_negation_is_not_a_ban(self):
+        self._write("Есть ли searchPath?", "`StoreProperties` не имеет `searchPath`",
+                    "\n### Шаг 1 API\n\n- действие: описать `StoreProperties` и поддерживаемый `searchPath`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_exact_parameter_ban_does_not_forbid_separate_words(self):
+        self._write("Какой параметр запрещён?", "Не используй `app.store.search-path`",
+                    "\n### Шаг 1 API\n\n- действие: описать `searchPath` в `app`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self._write("Какой параметр запрещён?", "Не используй `app.store.search-path`",
+                    "\n### Шаг 1 API\n\n- действие: задать `app.store.search-path`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
     def test_no_answers_keeps_previous_route(self):
         (self.d / "clarification-report.md").write_text(
             "# Вопросы\n\nответов не было\n", encoding="utf-8")

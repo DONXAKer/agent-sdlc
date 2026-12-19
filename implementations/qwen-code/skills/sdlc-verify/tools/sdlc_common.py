@@ -203,6 +203,21 @@ def describes_multiple_chunks(plan):
     return False
 
 
+LINE_ESTIMATE_V7 = re.compile(r'\d+')
+LINE_ESTIMATE_V6 = re.compile(r'\+(\d+)\s*/\s*[−-](\d+)')
+
+
+def parse_line_estimate(raw):
+    """Современная оценка — одно число; план v6 хранит «+добавлено / −удалено»."""
+    text = (raw or '').strip()
+    if LINE_ESTIMATE_V7.fullmatch(text):
+        return int(text)
+    match = LINE_ESTIMATE_V6.fullmatch(text)
+    if match:
+        return int(match.group(1)) + int(match.group(2))
+    raise ValueError('проверь оценку числа изменённых строк')
+
+
 def chunk_assignments(plan):
     """Прочитай пути, оценку строк и claims из карточек с явным номером chunk."""
     cards = plan_cards(plan)
@@ -217,8 +232,12 @@ def chunk_assignments(plan):
                 raise ValueError(f'Карточка {index}: требуется одно поле «{name}»')
             return values[0].strip()
         number, raw_lines = field('chunk'), field('оценка строк')
-        if not re.fullmatch(r'[1-9]\d*', number) or not re.fullmatch(r'\d+', raw_lines):
+        if not re.fullmatch(r'[1-9]\d*', number):
             raise ValueError(f'Карточка {index}: проверь номер chunk и оценку числа изменённых строк')
+        try:
+            lines = parse_line_estimate(raw_lines)
+        except ValueError:
+            raise ValueError(f'Карточка {index}: проверь номер chunk и оценку числа изменённых строк') from None
         path = re.sub(r'[ \t]+\((?:новый|существующий)\)$', '', field('файл')).strip('`')
         if path not in planned:
             raise ValueError(f'Карточка {index}: путь «{path}» отсутствует в files_to_touch')
@@ -227,7 +246,7 @@ def chunk_assignments(plan):
             raise ValueError(f'Карточка {index}: укажи «закрывает: нет» или список claim-ID')
         group = chunks.setdefault(int(number), {'paths': set(), 'lines': 0, 'claims': set()})
         group['paths'].add(path)
-        group['lines'] += int(raw_lines)
+        group['lines'] += lines
         group['claims'].update(claims_in(closure))
     if max(chunks) != len(chunks):
         raise ValueError('Нумеруй chunk подряд с 1')

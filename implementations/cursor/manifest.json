@@ -73,7 +73,7 @@
     "skills/sdlc-verify/tools/scaffold.py": "52da671165087e0f22ede72eb73e8431f6d557648c107b42b5f864648efd622e",
     "skills/sdlc-verify/tools/sdlc-constants.json": "bdcd58fd97f1ec603b7e3dd8fc248a40920f1570f320d5932f5e36f34bd113d3",
     "skills/sdlc-verify/tools/sdlc-ops.py": "576cb4f41aa9224bac909363586ca2e3c577f1a7f20bd27c70d92a66365d3432",
-    "skills/sdlc-verify/tools/sdlc_common.py": "e744fa17e4bf87ca63a147fe56a3fd38552bf6a0a755c80644386fee78853ecf",
+    "skills/sdlc-verify/tools/sdlc_common.py": "78e7e7c2b33eefbf95c84dda767cfdfa0dd3cc8db0a4c7f4f10d9fa4fedfa24b",
     "skills/sdlc-verify/tools/snapshot_base.py": "8ab0b457e4024151915a8c57eddd53039d639e26681f8dcfbf39a31fd725f18b",
     "skills/sdlc-verify/tools/state_contract.py": "a2090a54ea87a46bdeb35001aeb36928be19e043dab4885b1e6e6bc11c37d950",
     "skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v1.schema.json": "cd09a09030aee705c9ba408cefb21302fa2f2799528aafbef4ccbcc9672b6e8f",

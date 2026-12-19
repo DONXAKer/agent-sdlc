@@ -4,7 +4,7 @@ import unittest
 
 import test_context_evidence as fixtures
 from test_issue_regressions import flow
-from sdlc_common import CHUNK_FILES, CHUNK_LINES
+from sdlc_common import CHUNK_FILES, CHUNK_LINES, chunk_assignments, parse_line_estimate
 
 
 class ChunkAssignmentsTests(unittest.TestCase):
@@ -197,6 +197,36 @@ class ChunkAssignmentsTests(unittest.TestCase):
                 'Test input: Chunks 3-4 depend on chunk 2.\n'
                 'Overall plan includes five chunks.\n')
         self.assertEqual(flow.claims_for_chunk(plan, 1, {'claim-1'}), ({'claim-1'}, []))
+
+    def plan_with_estimate(self, estimate):
+        return (
+            '<!-- sdlc-template: plan v6 -->\n'
+            '### Шаг 1 — создать модуль\n'
+            '- chunk: 1\n'
+            '- файл: `module_0.py` (новый)\n'
+            f'- оценка строк: {estimate}\n'
+            '- закрывает: claim-1\n'
+            '## files_to_touch\n| Путь | Что делаем |\n|---|---|\n| module_0.py | [new] создать |\n'
+        )
+
+    def test_plan_v6_added_deleted_estimate_counts_changed_lines(self):
+        groups = chunk_assignments(self.plan_with_estimate('+100 / −20'))
+        self.assertEqual(groups[1]['lines'], 120)
+        self.assertEqual(parse_line_estimate('+100 / -20'), 120)
+
+    def test_plan_v6_zero_estimate_and_damaged_records(self):
+        groups = chunk_assignments(self.plan_with_estimate('+0 / −0'))
+        self.assertEqual(groups[1]['lines'], 0)
+        for damaged in ('+100', '100 / −20', '+-10 / −5', '++100 / −20', '+100 / −', '+100/−20/−1'):
+            with self.subTest(estimate=damaged):
+                with self.assertRaises(ValueError):
+                    chunk_assignments(self.plan_with_estimate(damaged))
+
+    def test_plan_v7_numeric_estimate_keeps_previous_result(self):
+        groups = chunk_assignments(self.plan_with_estimate('120').replace('plan v6', 'plan v7'))
+        self.assertEqual(groups[1]['lines'], 120)
+        with self.assertRaises(ValueError):
+            chunk_assignments(self.plan_with_estimate('-5'))
 
 
 if __name__ == '__main__':

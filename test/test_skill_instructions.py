@@ -137,6 +137,13 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
         self.assertIn('true / false', sdlc)
         self.assertIn('ожидание решения', sdlc)
 
+    def test_operation_matrix_assigns_executor_for_seven_stages(self):
+        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        for fragment in ('Intent, Explore, Ask, Plan, Chunk, Verify и Handoff',
+                         'Вычислимый результат', 'Смысловая оценка', 'Решение владельца',
+                         'Модель не заменяет результат теста своим вердиктом'):
+            self.assertIn(fragment, sdlc)
+
 
 if __name__ == '__main__':
     unittest.main()

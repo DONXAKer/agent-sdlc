@@ -395,15 +395,37 @@ def plan_approved(plan: str) -> bool:
     return bool(re.search(r"20\d\d", value)) or "источник: файл ответов" in value or delegated
 
 
+def _concrete_size_reason(reason):
+    text = (reason or "").strip()
+    return bool(text) and PLACEHOLDER not in text and "‹" not in text and not re.fullmatch(
+        r"нет|н/п|не указано", text.rstrip(".!"), re.I)
+
+
 def size_explained(plan):
     text = re.sub(r"<!--.*?(?:-->|\Z)|^```[^\n]*\n.*?(?:^```[^\n]*|\Z)", "", plan or "", flags=re.M | re.S)
     label = "почему этот chunk больше ориентира"
     field = re.search(rf"^[ \t]*(?:[-*] +)?(?:\*\*)?{label}\**[ \t]*[:—–-]\**[ \t]*(.+)$", text, re.I | re.M)
     section = re.search(rf"^#{{2,6}} +{label}[ \t]*\n(.*?)(?=^#|\Z)", text, re.I | re.M | re.S)
     for match in (field, section):
-        reason = match.group(1).strip() if match else ""
-        if reason and PLACEHOLDER not in reason and not re.fullmatch(r"нет|н/п|не указано", reason.rstrip(".!"), re.I):
+        if _concrete_size_reason(match.group(1) if match else ""):
             return True
+    if (plan or "").startswith(PLAN_V7):
+        return False
+    legacy = re.search(
+        r"^##[ \t]+Распределение chunk(?:['’]?ей|ов|s)?[ \t]*\n(.*?)(?=^## |\Z)",
+        text, re.I | re.M | re.S)
+    if not legacy:
+        return False
+    body = legacy.group(1)
+    labeled = re.search(
+        r"^[ \t]*(?:[-*] +)?(?:\*\*)?(?:почему|причина|обоснование)(?: этот chunk больше ориентира)?\**[ \t]*[:—–-]\**[ \t]*(.+)$",
+        body, re.I | re.M)
+    if labeled and _concrete_size_reason(labeled.group(1)):
+        return True
+    for line in body.splitlines():
+        if re.search(r"потому что|нельзя разделить|больше ориентира|межпутев\w* инвариант", line, re.I):
+            if _concrete_size_reason(line):
+                return True
     return False
 
 

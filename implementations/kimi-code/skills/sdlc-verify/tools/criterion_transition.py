@@ -110,6 +110,10 @@ def validate_transition(record: dict | None) -> dict:
             problems.append('положительный результат команды без связи с критерием не подтверждает поведение')
         if not _claim_linked(record):
             problems.append('подтверждение требует первичное свидетельство, связанное с критерием')
+        if record.get('observation_attempt') not in (None, '') and str(record.get('observation_attempt')) != str(record.get('attempt')):
+            problems.append('наблюдение принадлежит другой попытке')
+        if _text(record.get('evidence_revision')) and _text(record.get('evidence_revision')) != _text(record.get('revision')):
+            problems.append('свидетельство относится к другой редакции кандидата')
     if reason == 'manual_observation' and record.get('required_before_git'):
         confirmation = record.get('human_confirmation') or {}
         if not all(_text(confirmation.get(key)) for key in ('name', 'date', 'revision')):

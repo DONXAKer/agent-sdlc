@@ -1,0 +1,31 @@
+{
+  "schema": "agent-sdlc/stage-transfer-examples/v1",
+  "stages": [
+    {"stage": 1, "input": "запрос", "output": "intent", "consumer": "readiness"},
+    {"stage": 2, "input": "intent", "output": "exploration-report", "consumer": "plan"},
+    {"stage": 3, "input": "questions", "output": "clarification-report", "consumer": "plan"},
+    {"stage": 4, "input": "answers", "output": "plan", "consumer": "prepare"},
+    {"stage": 5, "input": "plan", "output": "attempt", "consumer": "verify"},
+    {"stage": 6, "input": "candidate", "output": "verification-report", "consumer": "handoff"},
+    {"stage": 7, "input": "verdict", "output": "handoff", "consumer": "human"}
+  ],
+  "profiles": ["bugfix", "feature", "service-from-scratch", "docs-config"],
+  "allowed_skips": [
+    {"profile": "bugfix", "skip": "отдельный exploration-report", "basis": "источник записан в плане"},
+    {"profile": "docs-config", "skip": "отдельный clarification-report", "basis": "существенных вопросов нет"}
+  ],
+  "pairs": [
+    {"id": "number", "reason": "number_mismatch", "stop": "plan"},
+    {"id": "negation", "reason": "negation_mismatch", "stop": "plan"},
+    {"id": "answer_scope", "reason": "scope_mismatch", "stop": "plan"},
+    {"id": "file_operation", "reason": "file_operation_mismatch", "stop": "prepare"},
+    {"id": "attempt", "reason": "attempt_mismatch", "stop": "verify"},
+    {"id": "criterion_source", "reason": "criterion_source_mismatch", "stop": "verify"}
+  ],
+  "distinct_actions": {
+    "expected_run": "verify_runs_procedure",
+    "manual_observation": "human_observes_in_handoff",
+    "blocked_env": "restore_environment",
+    "defect": "fix_in_chunk"
+  }
+}

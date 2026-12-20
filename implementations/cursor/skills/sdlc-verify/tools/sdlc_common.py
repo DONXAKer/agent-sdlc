@@ -907,7 +907,7 @@ def require_tests_cmd(gates_text: str) -> str:
     return cmd
 
 
-def planned_paths(plan_text: str):
+def planned_paths(plan_text: str, root=None):
     """Верни пути и явно объявленные операции из таблицы files_to_touch."""
     sec = next((s for s in re.split(r"^## ", plan_text or "", flags=re.M) if s.startswith("files_to_touch")), "")
     paths = []
@@ -923,10 +923,18 @@ def planned_paths(plan_text: str):
         operation = action.split(maxsplit=1)[0] if action else ''
         if ((plan_text or '').startswith(PLAN_V6)
                 and re.match(r'(?:создать|создаём|создаем|создай|добавить|добавляем|добавим)\b',
-                             action, re.I)):
+                             action, re.I)
+                and not _planned_path_exists(root, cells[0])):
             operation = '[new]'
         paths.append((cells[0], operation))
     return paths
+
+
+def _planned_path_exists(root, name):
+    if root is None or not name:
+        return False
+    path = Path(root) / name
+    return path.exists() or path.is_symlink()
 
 
 def files_to_touch(plan_text: str):

@@ -349,7 +349,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
         if stale:
             raise ValueError('Дерево отличается от предыдущей попытки; поздняя подготовка не доказывает порядок')
     original_paths = load_tree(root, d, 1) if int(n) > 1 and (d / '.chunk-1-tree.json').is_file() else None
-    path_operations = list(planned_paths(plan))
+    path_operations = list(planned_paths(plan, root))
     new_paths = {name for name, operation in path_operations if operation == '[new]'}
     for name, operation in path_operations:
         if any(char in name for char in '*?['):

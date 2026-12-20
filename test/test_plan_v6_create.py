@@ -75,14 +75,29 @@ class PlanV6CreateTests(fixtures.ContextEvidenceTests):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('[new]', result.stdout + result.stderr)
 
-    def test_v6_create_rejects_existing_path(self):
+    def test_v6_create_keeps_existing_path_as_edit(self):
         (self.root / 'constraint.sql').write_text('select 1;\n', encoding='utf-8')
-        self.plan.write_text(V6.format(base=self.base, action='создать ограничение'), encoding='utf-8')
+        plan = V6.format(base=self.base, action='Добавляем ограничение')
+        self.plan.write_text(plan, encoding='utf-8')
+        self.snapshot()
+        before = hashlib.sha256(self.plan.read_bytes()).hexdigest()
+        self.write_journal()
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(hashlib.sha256(self.plan.read_bytes()).hexdigest(), before)
+        from sdlc_common import planned_paths
+        operations = dict(planned_paths(plan, self.root))
+        self.assertNotEqual(operations['constraint.sql'], '[new]')
+
+    def test_explicit_new_rejects_occupied_path(self):
+        (self.root / 'constraint.sql').write_text('select 1;\n', encoding='utf-8')
+        self.plan.write_text(V6.format(base=self.base, action='[new] создать ограничение'), encoding='utf-8')
         self.snapshot()
         self.write_journal()
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('уже занят', result.stdout + result.stderr)
+        self.assertIn('constraint.sql', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':

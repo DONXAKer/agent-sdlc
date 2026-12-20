@@ -17,6 +17,23 @@ PROJECT_BLOB_STORE = '.chunk-blobs'
 SUPERSEDED_DIR = 'superseded'
 
 
+CARD_FILE_RE = re.compile(r'(?im)^- файл:[ \t]*(.+?)(?:[ \t]+\((новый|существующий)\))?[ \t]*$')
+CARD_OP_RE = re.compile(r'(?im)^-[ \t]+(?:операция|operation):[ \t]*([^\n]+)$')
+WRITE_OPS = {'изменение', 'создание', 'change', 'create'}
+READ_OPS = {'чтение', 'read'}
+CREATE_OPS = {'создание', 'create'}
+
+
+def card_operation(card):
+    match = CARD_OP_RE.search(card)
+    if not match:
+        return None
+    value = match.group(1).strip().casefold()
+    if value in READ_OPS | WRITE_OPS:
+        return 'чтение' if value in READ_OPS else ('создание' if value in CREATE_OPS else 'изменение')
+    return 'неизвестно'
+
+
 def plan_path_errors(root, plan):
     """Сверь отметку создания в карточке с операцией того же пути до одобрения и prepare."""
     operations = {}
@@ -24,19 +41,48 @@ def plan_path_errors(root, plan):
         operations.setdefault(path, set()).add(operation)
     errors = []
     created = set()
-    for card in plan_cards(plan_without_fences(plan)):
-        for raw, kind in re.findall(r'(?im)^- файл:[ \t]*(.+?)[ \t]+\((новый|существующий)\)[ \t]*$', card):
-            name = raw.strip().strip('`')
+    writes = set()
+    reads = set()
+    cards = plan_cards(plan_without_fences(plan))
+    parsed = []
+    for card in cards:
+        operation = card_operation(card)
+        files = [(match.group(1).strip().strip('`'), (match.group(2) or '').casefold())
+                 for match in CARD_FILE_RE.finditer(card)]
+        parsed.append((card, operation, files))
+        if operation == 'неизвестно':
+            errors.append('Неизвестная операция карточки не расширяет разрешения на запись.')
+        for name, kind_value in files:
+            if operation == 'чтение':
+                reads.add(name)
+            elif operation == 'неизвестно':
+                continue
+            elif operation in ('изменение', 'создание') or kind_value in ('новый', 'существующий') or operations.get(name):
+                writes.add(name)
+    for card, operation, files in parsed:
+        for name, kind_value in files:
             declared = operations.get(name, set())
-            if kind.casefold() == 'новый':
+            if operation == 'чтение':
+                if declared and name not in writes:
+                    errors.append(f'Карточка читает {name}: путь не должен входить в files_to_touch.')
+                continue
+            if operation == 'создание' or kind_value == 'новый':
                 created.add(name)
                 if declared != {'[new]'}:
                     errors.append(f'Карточка объявляет новый путь {name}. Укажи [new] в files_to_touch для этого пути.')
-            elif name not in created and '[new]' in declared:
-                errors.append(f'Карточка объявляет существующий путь {name}, а files_to_touch указывает [new].')
-            elif not declared:
-                errors.append(f'Путь карточки {name} отсутствует в files_to_touch.')
-    return errors
+            elif kind_value == 'существующий' or operation == 'изменение':
+                if name not in created and '[new]' in declared:
+                    errors.append(f'Карточка объявляет существующий путь {name}, а files_to_touch указывает [new].')
+                elif not declared:
+                    errors.append(f'Путь карточки {name} отсутствует в files_to_touch.')
+            if operation == 'создание' and kind_value == 'существующий':
+                errors.append(f'Карточка создаёт существующий путь {name}.')
+            if operation == 'изменение' and kind_value == 'новый':
+                errors.append(f'Карточка изменяет новый путь {name}. Укажи создание.')
+    for name in reads:
+        if name in operations and name not in writes:
+            errors.append(f'Путь {name} заявлен только для чтения и не получает разрешение на запись.')
+    return list(dict.fromkeys(errors))
 
 
 def branch_errors(root, intent, plan):

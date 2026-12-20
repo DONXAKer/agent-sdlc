@@ -329,12 +329,19 @@ ACTION_BAN = re.compile(
     r"(?:не|don't|do not)\s+(?:меняй|менять|измени|изменять|трогай|трогать)\s+" + LITERAL,
     re.I)
 USE_BAN = re.compile(
-    r"(?:без|не|without|no)\s+(?:использовать\s+|используй\s+|включать\s+|включай\s+|ставить\s+|применяй\s+|применять\s+)?"
+    r"(?:без|не|without|no|do\s+not|don't|dont)\s+"
+    r"(?:use\s+|include\s+|set\s+|enable\s+|использовать\s+|используй\s+|включать\s+|включай\s+|"
+    r"ставить\s+|применяй\s+|применять\s+)?"
     + LITERAL,
     re.I)
 POST_USE_BAN = re.compile(
-    LITERAL + r"\s+не\s+(?:использовать|используй|задавать|задавай|включать|включай|"
-    r"ставить|ставь|применять|применяй)",
+    LITERAL + r"\s+(?:не\s+(?:использовать|используй|задавать|задавай|включать|включай|"
+    r"ставить|ставь|применять|применяй)|"
+    r"should\s+not\s+(?:be\s+)?(?:used|applied|set|enabled|included))",
+    re.I)
+KEEP_DISABLED = re.compile(
+    r"(?:оставь|оставить|keep|leave)\s+" + LITERAL
+    + r"\s+(?:выключенн\w*|disabled|off)",
     re.I)
 DESCRIPTIVE_NEGATION = re.compile(
     r"(?:не|нет)\s+(?:имеет|содержит|включает|является)\s+" + LITERAL,
@@ -385,11 +392,13 @@ def answer_constraints(question: str, answer: str) -> dict:
         value = _accepted_literal(match, answer)
         if value:
             forbidden.add(value)
-    for match in list(USE_BAN.finditer(answer)) + list(POST_USE_BAN.finditer(answer)):
+    for match in (list(USE_BAN.finditer(answer)) + list(POST_USE_BAN.finditer(answer))
+                  + list(KEEP_DISABLED.finditer(answer))):
         value = _accepted_literal(match, answer)
         if not value or value in forbidden or value in descriptive:
             continue
-        if value.casefold() in {"использовать", "включать", "ставить", "имеет", "содержит", "включает", "является"}:
+        if value.casefold() in {"использовать", "включать", "ставить", "имеет", "содержит",
+                                "включает", "является", "use", "include", "set", "enable"}:
             continue
         # «не меняй X» уже учтено как запрет действия, а не как отказ от имени.
         start = match.start()
@@ -430,10 +439,13 @@ def _without_negated_uses(literal: str, text: str) -> str:
     escaped = re.escape(literal)
     token = rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?<![\w.-]){escaped}(?![\w.-]))"
     patterns = [
-        rf"\b(?:без|не|without|no)[ \t]+(?:использовать[ \t]+|включать[ \t]+|ставить[ \t]+)?{token}",
+        rf"\b(?:без|не|without|no|do[ \t]+not|don't|dont)[ \t]+"
+        rf"(?:использовать[ \t]+|включать[ \t]+|ставить[ \t]+|use[ \t]+|include[ \t]+|set[ \t]+|enable[ \t]+)?{token}",
+        rf"(?:оставь|оставить|keep|leave)[ \t]+{token}[ \t]+(?:выключенн\w*|disabled|off)",
         rf"{token}[ \t]*(?:=|:)[ \t]*['\"]?(?:false|нет|no|off|0)\b['\"]?",
         rf"{token}[ \t]+не[ \t]+"
         rf"(?:использовать|используй|задавать|задавай|включать|включай|ставить|ставь|применять|применяй)",
+        rf"{token}[ \t]+should[ \t]+not[ \t]+(?:be[ \t]+)?(?:used|applied|set|enabled|included)",
     ]
     for pattern in patterns:
         text = re.sub(pattern, lambda match: " " * len(match.group()), text, flags=re.I)

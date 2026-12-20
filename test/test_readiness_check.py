@@ -609,6 +609,38 @@ class PlanRespectsAnswersTests(unittest.TestCase):
                 proc = run_tool(self.root, "R-1", "--run", "2")
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
+    def test_negative_mention_of_rejected_literal_does_not_block_plan(self):
+        cases = (
+            ("Не используй `legacyPath`", "не использовать `legacyPath`"),
+            ("Оставь `legacyPath` выключенным", "не использовать `legacyPath`"),
+            ("Do not use `legacyPath`", "do not use `legacyPath`"),
+            ("Don't use `legacyPath`", "don't use `legacyPath`"),
+            ("Keep `legacyPath` disabled", "keep `legacyPath` disabled"),
+            ("Leave `legacyPath` off", "leave `legacyPath` off"),
+            ("`legacyPath` should not be used", "`legacyPath` should not be used"),
+        )
+        for answer, action in cases:
+            with self.subTest(answer=answer, action=action):
+                (self.d / ".plan-approval-stamp.json").unlink(missing_ok=True)
+                self._write("Какой путь брать?", answer,
+                            f"\n### Шаг 1 Путь\n\n- действие: {action}\n- закрывает: claim-1\n")
+                proc = run_tool(self.root, "R-1", "--run", "2")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+                self.assertTrue(next(c for c in receipt["checks"] if c["id"] == 9)["ok"])
+
+    def test_positive_use_of_rejected_literal_still_blocks_plan(self):
+        for answer in ("Не используй `legacyPath`", "Do not use `legacyPath`",
+                       "Оставь `legacyPath` выключенным"):
+            with self.subTest(answer=answer):
+                (self.d / ".plan-approval-stamp.json").unlink(missing_ok=True)
+                self._write("Какой путь брать?", answer,
+                            "\n### Шаг 1 Путь\n\n- действие: использовать `legacyPath`\n- закрывает: claim-1\n")
+                proc = run_tool(self.root, "R-1", "--run", "2")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+                self.assertIn("legacyPath", next(c for c in receipt["checks"] if c["id"] == 9)["evidence"])
+
     def test_affirmative_use_of_rejected_path_blocks_plan(self):
         for action in ("использовать `legacyPath`", "настроить `legacyPath`"):
             with self.subTest(action=action):

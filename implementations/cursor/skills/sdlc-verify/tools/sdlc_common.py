@@ -401,6 +401,33 @@ def _concrete_size_reason(reason):
         r"нет|н/п|не указано", text.rstrip(".!"), re.I)
 
 
+def _v6_size_cause(reason):
+    """Прими причинную связь размера chunk в plan v6 и отклони отрицание этой связи."""
+    text = (reason or "").strip()
+    if not _concrete_size_reason(text):
+        return False
+    if re.search(
+            r"причин\w*.{0,24}не\s+в\s+раздел"
+            r"|не\s+из[-\s]?за\s+раздел"
+            r"|не\s+потому,?\s+что.{0,40}раздел"
+            r"|раздел\w*.{0,24}не\s+(?:явля\w*\s+)?причин"
+            r"|не\s+связан\w*.{0,24}раздел",
+            text, re.I):
+        return False
+    split = re.search(r"раздел", text, re.I)
+    check = re.search(r"инвариант|проверк", text, re.I)
+    causal = re.search(
+        r"потому\s+что|оставил\w*\s+бы|нельзя\s+разделить|иначе|между\s+путями"
+        r"|без\s+потери(?:\s+проверк\w*)?|неполн\w*|(?<!не\s)из[-\s]?за",
+        text, re.I)
+    contrast = re.search(r"не\s+только\b.+\bно\s+и\b|а\s+не\s+количество\s+файлов", text, re.I | re.S)
+    if contrast and check and (split or causal):
+        return True
+    if check and causal and (split or re.search(r"межпутев\w*\s+инвариант", text, re.I)):
+        return True
+    return False
+
+
 API_CALL = re.compile(
     r"\b([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w+)(?:#|\.)([A-Za-z_]\w*)\s*\(([^)]*)\)")
 API_CTOR = re.compile(
@@ -523,10 +550,16 @@ def size_explained(plan):
     label = "почему этот chunk больше ориентира"
     field = re.search(rf"^[ \t]*(?:[-*] +)?(?:\*\*)?{label}\**[ \t]*[:—–-]\**[ \t]*(.+)$", text, re.I | re.M)
     section = re.search(rf"^#{{2,6}} +{label}[ \t]*\n(.*?)(?=^#|\Z)", text, re.I | re.M | re.S)
+    v6 = (plan or "").startswith(PLAN_V6)
+    v7 = (plan or "").startswith(PLAN_V7)
     for match in (field, section):
-        if _concrete_size_reason(match.group(1) if match else ""):
+        reason = match.group(1) if match else ""
+        if v6:
+            if _v6_size_cause(reason):
+                return True
+        elif _concrete_size_reason(reason):
             return True
-    if (plan or "").startswith(PLAN_V7):
+    if v7:
         return False
     legacy = re.search(
         r"^##[ \t]+Распределение chunk(?:['’]?ей|ов|s)?[ \t]*\n(.*?)(?=^## |\Z)",
@@ -537,10 +570,14 @@ def size_explained(plan):
     labeled = re.search(
         r"^[ \t]*(?:[-*] +)?(?:\*\*)?(?:почему|причина|обоснование)(?: этот chunk больше ориентира)?\**[ \t]*[:—–-]\**[ \t]*(.+)$",
         body, re.I | re.M)
-    if labeled and _concrete_size_reason(labeled.group(1)):
+    if labeled and ((v6 and _v6_size_cause(labeled.group(1)))
+                    or (not v6 and _concrete_size_reason(labeled.group(1)))):
         return True
     for line in body.splitlines():
-        if re.search(r"потому что|нельзя разделить|больше ориентира|межпутев\w* инвариант", line, re.I):
+        if v6:
+            if _v6_size_cause(line):
+                return True
+        elif re.search(r"потому что|нельзя разделить|больше ориентира|межпутев\w* инвариант", line, re.I):
             if _concrete_size_reason(line):
                 return True
     return False

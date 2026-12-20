@@ -69,6 +69,54 @@ class PlanV6SizeTests(fixtures.ContextEvidenceTests):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(hashlib.sha256(self.plan.read_bytes()).hexdigest(), before)
 
+    def prepare_v6(self, reason):
+        for i in range(9):
+            (self.root / f'file-{i}.py').write_text('value = 1\n', encoding='utf-8')
+        self.plan.write_text(self.v6_plan(reason), encoding='utf-8')
+        self.snapshot()
+        (self.d / 'chunk-1-journal.md').write_text(
+            '**Подтвердил:** Оператор\nВыбранный шаг: 1\nмиграция плана не требуется\n## Попытки\n',
+            encoding='utf-8')
+        return self.prepare()
+
+    def test_v6_positive_split_cause_is_explained(self):
+        phrase = 'Разделение оставило бы проверку инварианта неполной между путями записи'
+        self.assertTrue(size_explained(self.v6_plan(phrase)))
+        result = self.prepare_v6(phrase)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_v6_negated_split_cause_is_not_explained(self):
+        for phrase in ('причина не в разделении', 'не из-за разделения',
+                       'Не из-за разделения chunk больше ориентира.'):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(size_explained(self.v6_plan(phrase)))
+        result = self.prepare_v6('причина не в разделении')
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_v6_positive_contrast_is_explained(self):
+        phrases = (
+            'Размер нужен не только для читаемости, но и потому что разделение оставило бы проверку инварианта неполной.',
+            'Причина в неполной проверке инварианта, а не количество файлов.',
+        )
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(size_explained(self.v6_plan(phrase)))
+        result = self.prepare_v6(phrases[1])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_v6_neutral_mention_is_not_explained(self):
+        phrase = 'Chunk разделяет связанные файлы и проверяет инвариант.'
+        self.assertFalse(size_explained(self.v6_plan(phrase)))
+        result = self.prepare_v6(phrase)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_v7_field_still_accepts_concrete_reason_without_v6_section(self):
+        plan = '<!-- sdlc-template: plan v7 -->\n' + V7_FIELD.format(reason='общий контракт.')
+        self.assertTrue(size_explained(plan))
+        self.assertFalse(size_explained(
+            '<!-- sdlc-template: plan v7 -->\n## Распределение chunk\'ей\n\n'
+            'Разделение оставило бы проверку инварианта неполной между путями записи.\n'))
+
 
 if __name__ == '__main__':
     unittest.main()

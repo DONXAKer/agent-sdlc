@@ -280,7 +280,8 @@ def history_files(d, n):
     return files, hashes
 
 
-def create(root, d, n, locator, current_diff, capture_baseline, profile=None, amend=False, owner=None, reason=None):
+def create(root, d, n, locator, current_diff, capture_baseline, profile=None, amend=False, owner=None, reason=None,
+           rebase=False):
     target = receipt_path(d, n)
     if amend:
         if not (target.is_file() or target.is_symlink()):
@@ -353,7 +354,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
         # Санкционированная замена квитанции допускает уже написанный код: проверка «пути
         # плана изменены до квитанции» относится к нетронутому дереву и для --amend снимается.
         touched = {record['path'] for record in patch_files(current_diff)}
-        if touched & planned and not amend:
+        if touched & planned and not amend and not rebase:
             raise ValueError('До квитанции уже изменены пути плана; порядок не доказан. Сохрани отклонение в журнале')
     else:
         previous = [path for path in d.glob(f'chunk-{int(n) - 1}-attempt-*-evidence.json')
@@ -376,9 +377,9 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     for name, operation in path_operations:
         if any(char in name for char in '*?['):
             raise ValueError(f'Укажи точный путь плана: {name}')
-        if amend:
+        if amend or rebase:
             # Код chunk уже написан — проверки «путь ещё не занят / уже существует»
-            # относятся к нетронутому дереву и не применимы к санкционированной правке плана.
+            # относятся к нетронутому дереву и не применимы к замене квитанции или переносу базы.
             continue
         path = snapshot_base.safe_path(root, name, follow=False)
         exists_as_file = path.is_file() or path.is_symlink()

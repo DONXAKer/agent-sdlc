@@ -35,6 +35,13 @@ SDLC.md → «Свидетельства производит программа
     write сохраняет также отсутствие квитанции, чтобы честное отклонение не потерялось.
     flow-verdict требует квитанцию и её закреплённый хэш; текстовая подпись не доказывает порядок.
 
+Переход непринятого chunk на новую Git-базу:
+  python attempt-evidence.py rebase-cycle <корень> <slug> <n> <k> --new-slug <новый slug> --reason <зачем>
+                                   [--new-base <sha>]
+    Проверяет исходную базу, хэши патча попытки и патча ремонта, ancestry и применимость патчей.
+    Исходные receipts, patch и evidence не меняет. Новый цикл получает новую базу и квитанцию
+    со связью на исходный цикл. Diff нового цикла содержит только изменения задачи.
+
 Санкционированная переподготовка chunk (правка плана посреди chunk, добавление пути в files_to_touch):
   python attempt-evidence.py prepare <корень> <slug> <n> --locator <отчёт> --amend --owner <кто> --reason <зачем>
     Архивирует прежнюю квитанцию и её редакции в `.sdlc/<slug>/superseded/chunk-N-<sha>/`, фиксирует
@@ -93,13 +100,14 @@ from sdlc_common import (  # noqa: E402
 )
 import snapshot_base
 import chunk_preconditions
+import cycle_rebase
 import gate_evidence
 from sdlc_common import execution_lock, require_execution_owner, watch_execution_owner
 import profile_guard
 
 TOOL = "attempt-evidence.py"
 VERSION = 3
-CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "prepare-amend", "run-gate", "snapshot", "verify", "write")
+CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "prepare-amend", "rebase-cycle", "run-gate", "snapshot", "verify", "write")
 
 
 def write_bytes_text(path: Path, text: str):
@@ -441,7 +449,7 @@ def main() -> int:
         argv = ["verify"] + argv[1:]
     elif argv and argv[0] == "--compare":
         argv = ["compare"] + argv[1:]
-    elif argv and argv[0] not in ("write", "baseline", "snapshot", "prepare", "compare", "verify", "run-gate", "preflight", "amend-readiness", "-h", "--help"):
+    elif argv and argv[0] not in ("write", "baseline", "snapshot", "prepare", "compare", "verify", "run-gate", "preflight", "amend-readiness", "rebase-cycle", "-h", "--help"):
         argv = ["write"] + argv
     ap = argparse.ArgumentParser(prog=TOOL, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -470,6 +478,11 @@ def main() -> int:
                         'связывает новую через supersedes')
     p.add_argument('--owner', help='Владелец решения о замене квитанции (требуется с --amend)')
     p.add_argument('--reason', help='Причина замены квитанции (требуется с --amend)')
+    r = sub.add_parser('rebase-cycle', help='Перенеси непринятый chunk на новую Git-базу')
+    r.add_argument('root'); r.add_argument('slug'); r.add_argument('n'); r.add_argument('k')
+    r.add_argument('--new-slug', required=True)
+    r.add_argument('--reason', required=True)
+    r.add_argument('--new-base', help='Новая Git-база; по умолчанию текущий HEAD')
     a = sub.add_parser('amend-readiness', help='Запиши одобренную техническую поправку readiness')
     a.add_argument('root'); a.add_argument('slug'); a.add_argument('n', type=int)
     a.add_argument('replacement', type=Path); a.add_argument('--owner', required=True); a.add_argument('--reason', required=True)
@@ -515,6 +528,14 @@ def main() -> int:
         print(f'Квитанция гейта: {receipt.relative_to(d)}', file=sys.stderr)
         print(output.replace('\r\n', '\n'), end='')
         return rc
+    if a.mode == 'rebase-cycle':
+        profile = profile_guard.before_prepare(Path(__file__).parent, root)
+        with execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
+            receipt = cycle_rebase.rebase_cycle(
+                root, a.slug, a.n, a.k, a.new_slug, new_base=a.new_base, reason=a.reason,
+                regenerate_diff=regenerate_diff, baseline_mode=baseline_mode, profile=profile)
+        print(json.dumps(receipt, ensure_ascii=False))
+        return 0
     if a.mode == 'prepare':
         profile = profile_guard.before_prepare(Path(__file__).parent, root)
         d = root / ARTIFACTS_DIR / a.slug

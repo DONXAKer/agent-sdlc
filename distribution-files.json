@@ -1,6 +1,7 @@
 {
   "shared_tools": [
     "implementations/claude-code/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/claude-code/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/claude-code/skills/sdlc-verify/tools/snapshot_base.py",
     "implementations/claude-code/skills/sdlc-verify/tools/attempt-evidence.py",
     "implementations/claude-code/skills/sdlc-verify/tools/ask_round.py",
@@ -45,6 +46,7 @@
   ],
   "codex": [
     "implementations/codex/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/codex/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/codex/skills/sdlc-verify/tools/snapshot_base.py",
     "implementations/codex/README.md",
     "implementations/codex/agents/sdlc-claims.toml",
@@ -181,6 +183,7 @@
     "implementations/cursor/skills/sdlc-verify/tools/attempt-evidence.py",
     "implementations/cursor/skills/sdlc-verify/tools/base-check.py",
     "implementations/cursor/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/cursor/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/cursor/skills/sdlc-verify/tools/flow-verdict.py",
     "implementations/cursor/skills/sdlc-verify/tools/readiness-check.py",
     "implementations/cursor/skills/sdlc-verify/tools/gate_evidence.py",
@@ -274,6 +277,7 @@
     "implementations/kimi-code/skills/sdlc-verify/tools/runner-lite.py",
     "implementations/kimi-code/skills/sdlc-verify/tools/base-check.py",
     "implementations/kimi-code/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/kimi-code/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/kimi-code/skills/sdlc-verify/tools/flow-verdict.py",
     "implementations/kimi-code/skills/sdlc-verify/tools/readiness-check.py",
     "implementations/kimi-code/skills/sdlc-verify/tools/gates-preflight.py",
@@ -312,6 +316,7 @@
   ],
   "claude-code": [
     "implementations/claude-code/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/claude-code/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/claude-code/skills/sdlc-verify/tools/snapshot_base.py",
     "implementations/claude-code/README.md",
     "implementations/claude-code/agents/sdlc-claims.md",
@@ -406,6 +411,7 @@
     "implementations/opencode/agents/sdlc-methodologist.md",
     "implementations/opencode/agents/sdlc-reviewer.md",
     "implementations/opencode/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/opencode/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/opencode/skills/sdlc-verify/tools/snapshot_base.py",
     "implementations/opencode/skills/sdlc-ask/SKILL.md",
     "implementations/opencode/skills/sdlc-chunk/SKILL.md",
@@ -548,6 +554,7 @@
     "implementations/qwen-code/skills/sdlc-verify/tools/runner-lite.py",
     "implementations/qwen-code/skills/sdlc-verify/tools/base-check.py",
     "implementations/qwen-code/skills/sdlc-verify/tools/chunk_preconditions.py",
+    "implementations/qwen-code/skills/sdlc-verify/tools/cycle_rebase.py",
     "implementations/qwen-code/skills/sdlc-verify/tools/flow-verdict.py",
     "implementations/qwen-code/skills/sdlc-verify/tools/readiness-check.py",
     "implementations/qwen-code/skills/sdlc-verify/tools/gates-preflight.py",

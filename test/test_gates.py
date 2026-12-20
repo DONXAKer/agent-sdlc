@@ -343,6 +343,29 @@ class UntrackedTests(Base):
 
 
 class TestsClaimsTests(Base):
+    def test_junit_checks_each_changed_tag_within_its_method(self):
+        for lines, expected in (
+            (['+@Tag("claim-1")', '+@Tag("claim-9")', ' @Test', ' void existing() {}'], 1),
+            ([' @Tag(', '-    "label"', '+    "claim-9"', ' )', ' @Test', ' void existing() {}'], 1),
+            ([' @Test', ' // Комментарий', '+@Tag("claim-1")', ' void existing() {}'], 0),
+            (['+@Tag("claim-1")', ' @Test', ' void same() {}', ' }', ' class Y {',
+              '+@Tag("claim-9")', ' @Test', ' void same() {}'], 1),
+        ):
+            with self.subTest(lines=lines):
+                old = sum(not line.startswith("+") for line in lines)
+                new = sum(not line.startswith("-") for line in lines)
+                p = self.d / "junit.patch"
+                p.write_text(
+                    "diff --git a/src/test/java/XTest.java b/src/test/java/XTest.java\n"
+                    "--- a/src/test/java/XTest.java\n+++ b/src/test/java/XTest.java\n"
+                    f"@@ -1,{old} +1,{new} @@\n" + "\n".join(lines) + "\n", encoding="utf-8")
+                rc, result, out = run("tests_claims.py", self.root, "S-1", p)
+                self.assertEqual(rc, expected, out)
+                if expected:
+                    self.assertTrue(any("claim-9 нет в задаче" in item for item in result["evidence"]), out)
+                else:
+                    self.assertIn('"claim-1": ["existing"]', out)
+
     def test_claim_ids_required_and_must_exist(self):
         p = self.write_patch({"tests/test_app.py": (["x"], ["x", "def test_claim_1_ok():", "    pass",
                                                             "def test_unlabeled():", "    pass",
@@ -375,6 +398,21 @@ class TestsClaimsTests(Base):
         rc, res, _ = run('tests_claims.py', self.root, 'S-1', chunk)
         self.assertEqual(rc, 1)
         self.assertTrue(any('test_unlabeled_new' in item for item in res['evidence']))
+
+    def test_existing_junit_method_with_new_tag(self):
+        before = ["void previous() {}", "", "@Test", "void existing() {}", "void helper() {}"]
+        for claim, index, expected in (("claim-2", 3, 0), ("claim-99", 3, 1), ("claim-2", 5, 1)):
+            after = before.copy()
+            after.insert(index, f'@Tag("{claim}")')
+            path = "src/test/java/XTest.java"
+            patch = self.d / "tag.patch"
+            lines = [("+" if i == index else " ") + line for i, line in enumerate(after)]
+            patch.write_text(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                             f"@@ -1,{len(before)} +1,{len(after)} @@\n" + "\n".join(lines) + "\n",
+                             encoding="utf-8")
+            rc, _, out = run("tests_claims.py", self.root, "S-1", patch)
+            self.assertEqual(rc, expected, out)
+            self.assertEqual("existing" in out, index == 3, out)
 
     def test_junit_tag_after_test_annotation(self):
         p = self.write_patch({"src/test/java/XTest.java": (["x"], ["x", "@Test", "@Tag(\"claim-2\")",

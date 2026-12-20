@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import xml.etree.ElementTree as ET
 from collections import Counter
 from contextlib import contextmanager
 import sys
@@ -448,11 +449,15 @@ def project_dependency_versions(root):
     root = Path(root)
     pom = root / "pom.xml"
     if pom.is_file():
-        text = pom.read_text(encoding="utf-8", errors="replace")
-        for artifact, version in re.findall(
-                r"<artifactId>\s*([^<]+)\s*</artifactId>.*?<version>\s*([^<]+)\s*</version>",
-                text, re.S):
-            versions[artifact.strip()] = version.strip()
+        try:
+            project = ET.parse(pom).getroot()
+        except ET.ParseError:
+            project = ET.Element("project")
+        for dependency in project.findall("{*}dependencies/{*}dependency"):
+            artifact = dependency.findtext("{*}artifactId", "").strip()
+            version = dependency.findtext("{*}version", "").strip()
+            if artifact and version:
+                versions[artifact] = version
     for name in ("build.gradle", "build.gradle.kts"):
         path = root / name
         if path.is_file():
@@ -506,17 +511,16 @@ def plan_api_evidence(plan):
     return rows
 
 
-def _index_has_api(index, version, fqn, signature):
+def _indexed_api_dependencies(index, version, fqn, signature):
     if not isinstance(index, dict):
-        return False
-    for item in index.values() if all(isinstance(v, dict) for v in index.values()) else []:
-        if str(item.get("version")) != str(version):
+        return
+    for dependency, item in index.items():
+        if not isinstance(item, dict) or str(item.get("version")) != str(version):
             continue
         kind = item.get("types", {}).get(fqn) or {}
         pool = kind.get("constructors", []) if signature.startswith("(") else kind.get("methods", [])
         if signature in pool:
-            return True
-    return False
+            yield dependency
 
 
 def verify_plan_external_api(root, plan):
@@ -526,23 +530,26 @@ def verify_plan_external_api(root, plan):
     if not proposed and not evidence:
         return True, "внешний API в плане не заявлен"
     index = load_api_index(root)
-    versions = set(project_dependency_versions(root).values())
+    versions = project_dependency_versions(root)
     problems = []
+    evidenced = {(row["fqn"], row["signature"]) for row in evidence}
     for fqn, signature in proposed:
-        row = next((item for item in evidence
-                    if item["fqn"] == fqn and item["signature"] == signature), None)
-        if (not row or not row["version"] or not row["source"]
+        if (fqn, signature) not in evidenced:
+            problems.append(f"{fqn} {signature}: не проверен")
+    for row in evidence:
+        fqn, signature = row["fqn"], row["signature"]
+        if (not row["version"] or not row["source"]
                 or "‹" in row["version"] or "‹" in row["source"]):
             problems.append(f"{fqn} {signature}: не проверен")
             continue
-        if versions and row["version"] not in versions:
-            problems.append(f"{fqn} {signature}: версия {row['version']} не разрешена проектом")
-            continue
-        if index is None or not _index_has_api(index, row["version"], fqn, signature):
+        dependencies = list(_indexed_api_dependencies(index, row["version"], fqn, signature))
+        if not dependencies:
             problems.append(f"{fqn} {signature}: не проверен")
+        elif not any(versions.get(dependency) == row["version"] for dependency in dependencies):
+            problems.append(f"{fqn} {signature}: версия {row['version']} не разрешена проектом")
     if problems:
         return False, "; ".join(problems[:6])
-    return True, f"подтверждено вызовов: {len(proposed)}"
+    return True, f"подтверждено вызовов: {len(evidenced)}"
 
 
 def size_explained(plan):

@@ -45,6 +45,26 @@ class PlanApiEvidenceTests(fixtures.ContextEvidenceTests):
         ok, evidence = verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))
         self.assertTrue(ok, evidence)
 
+    def test_table_only_is_checked(self):
+        plan = self.plan_with('см. таблицу')
+        self.assertTrue(verify_plan_external_api(self.root, plan)[0])
+        self.assertFalse(verify_plan_external_api(self.root, plan.replace('open()', 'missing()'))[0])
+
+    def test_version_of_another_dependency_does_not_confirm_api(self):
+        (self.root / 'requirements.txt').write_text('storelib==9.0.0\nother==1.2.3\n', encoding='utf-8')
+        ok, evidence = verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))
+        self.assertFalse(ok)
+        self.assertIn('не разрешена проектом', evidence)
+
+    def test_maven_dependency_does_not_inherit_the_next_artifacts_version(self):
+        (self.root / 'requirements.txt').unlink()
+        (self.root / 'pom.xml').write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><dependencies>'
+            '<dependency><artifactId>storelib</artifactId></dependency>'
+            '<dependency><artifactId>other</artifactId><version>1.2.3</version></dependency>'
+            '</dependencies></project>', encoding='utf-8')
+        self.assertFalse(verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))[0])
+
     def test_missing_method_is_unverified(self):
         plan = self.plan_with('demo.Store.missing()').replace('open()', 'missing()')
         ok, evidence = verify_plan_external_api(self.root, plan)

@@ -32,7 +32,7 @@ SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?
 JAVA_ANNOTATION = re.compile(r"^\s*@\w")
 JAVA_METHOD = re.compile(r"^\s*[\w$.<>?,\[\] \t]+[ \t]+(\w+)\s*\(")
 JAVA_ANNOTATION_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|[()]')
-JUNIT_TAG = re.compile(r"^\s*@(?:[\w.]+\.)?Tag\b")
+JUNIT_TAG = re.compile(r"^\s*@(?:org\.junit\.jupiter\.api\.)?Tag\b")
 
 
 def annotation_balance(text):
@@ -53,6 +53,10 @@ def junit_declaration(added, index):
                 break
             cursor += direction
             if not other_text.strip():
+                continue
+            if other_text.lstrip().startswith("//"):
+                if direction == -1:
+                    window.append(other_text)
                 continue
             annotation = JAVA_ANNOTATION.match(other_text)
             delta = annotation_balance(other_text)
@@ -79,8 +83,6 @@ def junit_declaration(added, index):
                 pending.append(other_text)
                 balance += delta
                 continue
-            if other_text.lstrip().startswith("//"):
-                window.append(other_text)
             break
     return name, window
 
@@ -91,39 +93,48 @@ def consecutive_java(java_lines, index, cursor):
     return other_path == path and other_line == line + cursor - index
 
 
-def junit_host_method(java_lines, index):
-    """Свяжи добавленный тег с ближайшей JUnit-декларацией того же блока аннотаций."""
-    if index is None or not (0 <= index < len(java_lines)):
-        return None
-    start = index
-    cursor = index - 1
-    while cursor >= 0 and consecutive_java(java_lines, index, cursor):
-        text = java_lines[cursor][2]
-        if not text.strip() or text.lstrip().startswith("//") or JAVA_ANNOTATION.match(text):
-            start = cursor
-            cursor -= 1
-            continue
-        break
-    block = []
-    cursor = start
-    test_at = None
-    while cursor < len(java_lines) and consecutive_java(java_lines, start, cursor):
-        text = java_lines[cursor][2]
-        if cursor != start and not text.strip():
-            block.append(cursor)
+def junit_tags(java_lines, added_positions):
+    """Верни изменённые теги и декларацию теста из того же блока аннотаций."""
+    cursor = 0
+    while cursor < len(java_lines):
+        if not JAVA_ANNOTATION.match(java_lines[cursor][2]):
             cursor += 1
             continue
-        if JAVA_ANNOTATION.match(text) or (block and annotation_balance(" ".join(java_lines[i][2] for i in block)) > 0):
+        start = cursor
+        test_at = None
+        tags = []
+        while cursor < len(java_lines) and consecutive_java(java_lines, start, cursor):
+            path, line, text = java_lines[cursor]
+            if not text.strip() or text.lstrip().startswith("//"):
+                cursor += 1
+                continue
+            if not JAVA_ANNOTATION.match(text):
+                break
+            annotation_at = cursor
+            balance = annotation_balance(text)
+            body = [text]
+            cursor += 1
+            while balance > 0 and cursor < len(java_lines) and consecutive_java(java_lines, start, cursor):
+                part = java_lines[cursor][2]
+                if not part.lstrip().startswith("//"):
+                    body.append(part)
+                    balance += annotation_balance(part)
+                cursor += 1
             if JAVA_JUNIT_TEST.match(text):
-                test_at = cursor
-            block.append(cursor)
-            cursor += 1
-            continue
-        break
-    if test_at is None:
-        return None
-    name, _ = junit_declaration(java_lines, test_at)
-    return name
+                test_at = annotation_at
+            if JUNIT_TAG.match(text) and any(
+                (path, line + offset) in added_positions for offset in range(cursor - annotation_at)
+            ):
+                ids = {f"claim-{number}" for number in CLAIM.findall(" ".join(body))}
+                if ids:
+                    tags.append((path, line, ids))
+        host = None
+        if test_at is not None and cursor < len(java_lines) and consecutive_java(java_lines, start, cursor):
+            method = JAVA_METHOD.match(java_lines[cursor][2])
+            if method:
+                host = (test_at, method.group(1))
+        for path, line, ids in tags:
+            yield path, line, ids, host
 
 
 def main() -> int:
@@ -143,6 +154,7 @@ def main() -> int:
     java_positions = {(p, ln): index for index, (p, ln, _) in enumerate(java_lines)}
     added = [(p, ln, t) for p, ln, t, s in new_lines if s == "+"]
     without, unknown, mapping = [], [], {}
+    junit_mapped = set()
     for i, (path, ln, text) in enumerate(added):
         junit = path.endswith(".java") and JAVA_JUNIT_TEST.match(text)
         m = DECL.search(text)
@@ -174,28 +186,24 @@ def main() -> int:
             without.append(f"{path}:{ln} — {name}")
             continue
         for cid in sorted(ids):
+            if junit:
+                junit_mapped.add((java_positions[path, ln], cid))
             if cid not in intent_claims:
                 unknown.append(f"{path}:{ln} — {name} → {cid} нет в задаче")
             mapping.setdefault(cid, []).append(name)
-    mapped = {name for names in mapping.values() for name in names}
-    mapped.update(item.split(" — ", 1)[-1] for item in without)
-    for path, ln, text in added:
-        if not (path.endswith(".java") and JUNIT_TAG.match(text)):
-            continue
-        ids = {f"claim-{n}" for n in CLAIM.findall(text)}
-        if not ids:
-            continue
-        host = junit_host_method(java_lines, java_positions.get((path, ln)))
+    added_positions = {(path, line) for path, line, _ in added}
+    for path, ln, ids, host in junit_tags(java_lines, added_positions):
         if not host:
             without.append(f"{path}:{ln} — тег без декларации теста")
             continue
-        if host in mapped:
-            continue
-        mapped.add(host)
+        test_at, name = host
         for cid in sorted(ids):
+            if (test_at, cid) in junit_mapped:
+                continue
+            junit_mapped.add((test_at, cid))
             if cid not in intent_claims:
-                unknown.append(f"{path}:{ln} — {host} → {cid} нет в задаче")
-            mapping.setdefault(cid, []).append(host)
+                unknown.append(f"{path}:{ln} — {name} → {cid} нет в задаче")
+            mapping.setdefault(cid, []).append(name)
     if mapping:
         print("карта claim → тесты: " + json.dumps(mapping, ensure_ascii=False))
     if not (mapping or without or unknown):

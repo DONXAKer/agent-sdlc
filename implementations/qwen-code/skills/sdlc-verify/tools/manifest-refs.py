@@ -148,6 +148,11 @@ class Walker:
                 name = str(key).lower()
                 if name in {"include", "sqlfile", "changelog", "changelogfile"} and isinstance(value, str):
                     self._follow(current, value, relative)
+                elif name in {"include", "sqlfile"} and isinstance(value, dict):
+                    raw = (value.get("path") or value.get("file")) if name == "sqlfile" else value.get("file")
+                    if raw:
+                        nested_relative = str(value.get("relativeToChangelogFile", relative)).lower() != "false"
+                        self._follow(current, str(raw), nested_relative)
                 elif name in {"file", "path"} and isinstance(value, str) and any(
                     token in lowered for token in ("include", "sqlfile", "includeall")
                 ):

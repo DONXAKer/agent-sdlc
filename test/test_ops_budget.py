@@ -43,7 +43,7 @@ class BudgetTests(unittest.TestCase):
         if owner:
             env['SDLC_OWNER_RESTART'] = owner
         run = subprocess.run([sys.executable, str(TOOLS / 'sdlc-ops.py'), op, '--slug', slug, *args],
-                             env=env, cwd=self.root, text=True, capture_output=True)
+                             env=env, cwd=self.root, text=True, encoding='utf-8', capture_output=True)
         self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         return json.loads(run.stdout)
 

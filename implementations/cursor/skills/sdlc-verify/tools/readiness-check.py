@@ -425,18 +425,19 @@ def _literal_hit(literal: str, text: str) -> bool:
         text, re.I))
 
 
-def _negated_near(literal: str, text: str) -> bool:
-    """Литерал рядом с отрицанием — совместим с отвержением, не конфликт."""
+def _without_negated_uses(literal: str, text: str) -> str:
+    """Замени отрицательные употребления пробелами и сохрани остальные."""
     escaped = re.escape(literal)
+    token = rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?<![\w.-]){escaped}(?![\w.-]))"
     patterns = [
-        rf"(?:без|не|without|no)\s+(?:использовать\s+|включать\s+|ставить\s+)?"
-        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})",
-        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
-        rf"['\"]?(?:false|нет|no|off|0)['\"]?",
-        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s+не\s+"
+        rf"\b(?:без|не|without|no)[ \t]+(?:использовать[ \t]+|включать[ \t]+|ставить[ \t]+)?{token}",
+        rf"{token}[ \t]*(?:=|:)[ \t]*['\"]?(?:false|нет|no|off|0)\b['\"]?",
+        rf"{token}[ \t]+не[ \t]+"
         rf"(?:использовать|используй|задавать|задавай|включать|включай|ставить|ставь|применять|применяй)",
     ]
-    return any(re.search(p, text, re.I) for p in patterns)
+    for pattern in patterns:
+        text = re.sub(pattern, lambda match: " " * len(match.group()), text, flags=re.I)
+    return text
 
 
 def _proposes_forbidden_action(literal: str, text: str) -> bool:
@@ -450,30 +451,18 @@ def _proposes_forbidden_action(literal: str, text: str) -> bool:
         text, re.I))
 
 
-def _window(literal: str, text: str) -> str:
+def _literal_windows(literal: str, text: str):
     escaped = re.escape(literal)
-    match = re.search(
-        rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?:^|[^\w.-]){escaped}(?=[^\w.-]|$))",
-        text or "", re.I)
-    if not match:
-        return text or ""
-    return (text or "")[max(0, match.start() - 48):match.end() + 48]
+    pattern = rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?<![\w.-]){escaped}(?![\w.-]))"
+    for line in text.splitlines():
+        for match in re.finditer(pattern, line, re.I):
+            yield line[max(0, match.start() - 48):match.end() + 48]
 
 
 def _affirmative_use(literal: str, text: str) -> bool:
-    if not _literal_hit(literal, text):
-        return False
-    if _negated_near(literal, text):
-        # если есть и утвердительное присвоение true — всё же конфликт
-        escaped = re.escape(literal)
-        return bool(re.search(
-            rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|{escaped})\s*(?:=|:)\s*"
-            rf"['\"]?(?:true|да|yes|on|1)['\"]?",
-            text, re.I))
-    window = _window(literal, text)
-    if DESCRIBE_ACTION.search(window) and not USE_ACTION.search(window):
-        return False
-    return True
+    active = _without_negated_uses(literal, text)
+    return any(not DESCRIBE_ACTION.search(window) or USE_ACTION.search(window)
+               for window in _literal_windows(literal, active))
 
 
 def plan_regions(plan: str) -> list[tuple[str, str]]:
@@ -483,7 +472,7 @@ def plan_regions(plan: str) -> list[tuple[str, str]]:
     headers = list(STEP_HEADER.finditer(text))
     if headers:
         for i, header in enumerate(headers):
-            start = header.end()
+            start = header.end(2) + 1 if header.group(2) else header.end()
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
             num = header.group(1) or header.group(2)
             regions.append((f"шаг {num}", text[start:end]))

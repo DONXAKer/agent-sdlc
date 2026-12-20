@@ -70,6 +70,21 @@ class ManifestRefsTests(unittest.TestCase):
         self.assertTrue(result["cycles"])
         self.assertTrue(any("вне корня" in item for item in result["unsupported"]))
 
+    def test_json_nested_refs_use_the_enclosed_relative_flag(self):
+        db = self.root / "db"
+        db.mkdir()
+        (db / "nested.xml").write_text("<databaseChangeLog/>", encoding="utf-8")
+        (db / "changelog.json").write_text(json.dumps({"databaseChangeLog": [
+            {"include": {"file": "nested.xml"}},
+            {"changeSet": {"changes": [
+                {"sqlFile": {"path": "missing.sql", "relativeToChangelogFile": False}},
+            ]}},
+        ]}), encoding="utf-8")
+        code, result = run_tool(self.root, "db/changelog.json")
+        self.assertEqual(code, 1, result)
+        self.assertIn("db/nested.xml", result["files"])
+        self.assertEqual(result["missing"], ["missing.sql"])
+
     def test_limit_stops_unbounded_walk(self):
         folder = self.root / "sql"
         folder.mkdir()

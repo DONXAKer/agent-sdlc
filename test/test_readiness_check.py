@@ -584,6 +584,19 @@ class PlanRespectsAnswersTests(unittest.TestCase):
                 proc = run_tool(self.root, "R-1", "--run", "2")
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
+    def test_rejected_literal_in_legacy_step_or_mixed_with_negation(self):
+        for step in (
+            "\n1. Использовать `legacyPath`\n",
+            "\n### Шаг 1 Путь\n- Действие: использовать `legacyPath`\n- Проверка: без `legacyPath`\n",
+            "\n1. Использовать `legacyPath`, затем проверить без `legacyPath`\n",
+        ):
+            with self.subTest(step=step):
+                self._write("Какой путь брать?", "`legacyPath` не использовать", step)
+                proc = run_tool(self.root, "R-1", "--run", "2")
+                receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("legacyPath", next(c for c in receipt["checks"] if c["id"] == 9)["evidence"])
+
     def test_adjective_is_not_a_rejected_literal(self):
         self._write("Можно ли менять журнал?", "Не меняй production changelog",
                     "\n### Шаг 1 Журнал\n\n- действие: описать production changelog\n- закрывает: claim-1\n")

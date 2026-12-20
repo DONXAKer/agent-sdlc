@@ -24,7 +24,7 @@ from sdlc_common import (  # noqa: E402
     ARTIFACTS_DIR, MANDATORY_GATES, NOT_READY_WORD, PLACEHOLDER, READY_WORD,
     claims_in, enabled, gate_configuration_errors, gate_rows, holes_in,
     plan_approved, preparation_checks, read, readiness_value, sha256,
-    verify_plan_external_api,
+    numbered_plan_steps, plan_cards, plan_without_fences, verify_plan_external_api,
 )
 import chunk_preconditions  # noqa: E402
 
@@ -262,7 +262,7 @@ FALSE_ASSIGN = re.compile(
 )
 STEP_HEADER = re.compile(r"(?m)^(?:###\s+Шаг\s+(\d+)\b[^\n]*|(\d+)\.\s+\S[^\n]*)")
 RESOLUTION_SECTION = re.compile(
-    r"(?ims)^##\s+Уточнения и разрешение расхождений\s*$.*?(?=^##\s+|\Z)")
+    r"(?ims)^##[ \t]+(?:Уточнения и разрешение расхождений|resolutions)[ \t]*$.*?(?=^##[ \t]+|\Z)")
 
 
 def _quoted_values(text: str) -> list[str]:
@@ -454,7 +454,10 @@ def _proposes_forbidden_action(literal: str, text: str) -> bool:
 def _literal_windows(literal: str, text: str):
     escaped = re.escape(literal)
     pattern = rf"(?:«{escaped}»|\"{escaped}\"|`{escaped}`|(?<![\w.-]){escaped}(?![\w.-]))"
-    for line in text.splitlines():
+    # Объедини мягкие переносы внутри абзаца. Сохрани границы пунктов и полей.
+    soft_break = r"(?<![\n\\])(?<!  )\n[ \t]*(?![ \t\r\n]|[-*+]\s|\d+[.)]\s|[#|>])"
+    paragraphs = re.sub(soft_break, " ", text.replace("\r\n", "\n"))
+    for line in paragraphs.splitlines():
         for match in re.finditer(pattern, line, re.I):
             yield line[max(0, match.start() - 48):match.end() + 48]
 
@@ -496,13 +499,24 @@ def plan_regions(plan: str) -> list[tuple[str, str]]:
     return regions
 
 
+def chosen_step_text(plan: str) -> str:
+    """Извлеки действие и контракт карточек либо содержимое нумерованных шагов."""
+    visible = plan_without_fences(RESOLUTION_SECTION.sub("\n", plan or ""))
+    cards = plan_cards(visible)
+    if cards:
+        return "\n".join(
+            field for card in cards for field in re.findall(
+                r"(?im)^-[ \t]+(?:действие|контракт|action|contract):[ \t]*(.*(?:\n[ \t]+[^\n]+)*)", card))
+    return "\n".join(re.sub(r"^\d+\.\s*", "", text) for _, text in numbered_plan_steps(visible))
+
+
 def plan_respects_answers(clarification: str | None, plan: str) -> tuple[bool, str]:
     """Шаги/исключения/проверки не противоречат ответам; выбранные литералы отражены."""
     answers = clarification_answers(clarification)
     if not answers:
         return True, "ответов с проверяемыми полями нет"
     conflicts: list[str] = []
-    plan_scan = RESOLUTION_SECTION.sub("\n", plan or "")
+    step_text = chosen_step_text(plan)
     for fact in answers:
         constraints = answer_constraints(fact["question"], fact["answer"])
         chosen, rejected = constraints["chosen"], constraints["rejected"]
@@ -519,9 +533,9 @@ def plan_respects_answers(clarification: str | None, plan: str) -> tuple[bool, s
                     conflicts.append(
                         f"{fact['id']} ↔ {label}: запрещённое действие над «{lit}»")
         for lit in chosen:
-            if not _literal_hit(lit, plan_scan):
+            if not _literal_hit(lit, _without_negated_uses(lit, step_text)):
                 conflicts.append(
-                    f"{fact['id']}: выбранное «{lit}» не отражено в плане")
+                    f"{fact['id']}: выбранное «{lit}» не отражено в действии или контракте шага")
     if conflicts:
         # стабильный порядок, без дублей
         uniq = list(dict.fromkeys(conflicts))
@@ -746,6 +760,13 @@ def check_run2(intent: str, gates: str, plan: str, exploration: str | None,
         "name": "Внешний API плана сверен с версией зависимости",
         "ok": api_ok,
         "evidence": api_ev,
+    })
+    path_errors = chunk_preconditions.plan_path_errors(root, plan)
+    checks.append({
+        "id": 12,
+        "name": "Создание путей в карточках согласовано с files_to_touch",
+        "ok": not path_errors,
+        "evidence": "; ".join(path_errors) if path_errors else "операции согласованы",
     })
     return checks
 

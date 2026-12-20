@@ -10,20 +10,41 @@ import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
 from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, holes_in, patch_files, plan_approved, preparation_checks, read, size_explained
 from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
-from sdlc_common import plan_step_text, uses_numbered_v6_steps, verify_plan_external_api
+from sdlc_common import plan_cards, plan_step_text, plan_without_fences, uses_numbered_v6_steps, verify_plan_external_api
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
 SUPERSEDED_DIR = 'superseded'
 
 
+def plan_path_errors(root, plan):
+    """Сверь отметку создания в карточке с операцией того же пути до одобрения и prepare."""
+    operations = {}
+    for path, operation in planned_paths(plan, root):
+        operations.setdefault(path, set()).add(operation)
+    errors = []
+    created = set()
+    for card in plan_cards(plan_without_fences(plan)):
+        for raw, kind in re.findall(r'(?im)^- файл:[ \t]*(.+?)[ \t]+\((новый|существующий)\)[ \t]*$', card):
+            name = raw.strip().strip('`')
+            declared = operations.get(name, set())
+            if kind.casefold() == 'новый':
+                created.add(name)
+                if declared != {'[new]'}:
+                    errors.append(f'Карточка объявляет новый путь {name}. Укажи [new] в files_to_touch для этого пути.')
+            elif name not in created and '[new]' in declared:
+                errors.append(f'Карточка объявляет существующий путь {name}, а files_to_touch указывает [new].')
+            elif not declared:
+                errors.append(f'Путь карточки {name} отсутствует в files_to_touch.')
+    return errors
+
+
 def branch_errors(root, intent, plan):
     if not plan.startswith('<!-- sdlc-template: plan v7 -->') or not (root / '.git').exists():
         return []
-    rc, dirs, _ = git_run(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], root)
-    paths = dirs.splitlines()
-    if rc or len(paths) != 2 or paths[0] != paths[1]:
-        return ['Для витка нужен основной каталог репозитория без дополнительного worktree']
+    rc, top, _ = git_run(['rev-parse', '--show-toplevel'], root)
+    if rc or not top.strip() or Path(top.rstrip()).resolve() != root.resolve():
+        return ['Выбери корень текущего рабочего дерева Git']
     expected = re.search(r'(?m)^- \*\*Ветка витка:\*\*[ \t]*`?([^\s`]+)', intent)
     rc, branch, _ = git_run(['symbolic-ref', '--quiet', '--short', 'HEAD'], root)
     if rc or not expected or branch.strip() in ('main', 'master') or branch.strip() != expected[1]:
@@ -273,6 +294,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     problems = [f'{name}: {detail}' for ok, name, detail in
                 preparation_checks(intent, plan, readiness, contour(intent) == 'мелкий') if not ok]
     problems.extend(branch_errors(root, intent, plan))
+    problems.extend(plan_path_errors(root, plan))
     api_ok, api_ev = verify_plan_external_api(root, plan)
     if not api_ok:
         problems.append(api_ev)
@@ -414,6 +436,8 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
               'initial_diff_sha256': snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')),
               'contour': contour(read(d / 'intent.md', '')),
               'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if (root / '.git').is_file():
+        record['worktree_root'] = str(root.resolve())
     if selected_step:
         record['selected_step'] = selected_step
     if amend:
@@ -477,6 +501,12 @@ def errors(root, d, n, expected_hash=None, historical=False):
         rec = json.loads(raw)
         if expected_hash is not None and snapshot_base.digest(raw) != expected_hash:
             return ['Квитанция изменена после записи evidence']
+        if 'worktree_root' in rec and not historical:
+            if rec['worktree_root'] != str(root.resolve()):
+                return ['Квитанция создана в другом рабочем дереве']
+            problems = branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
+            if problems:
+                return problems
         if (rec.get('tool') != 'attempt-evidence.py prepare' or rec.get('status') != 'ready'
                 or rec.get('slug') != d.name or rec.get('chunk') != int(n)):
             return ['Недопустимая квитанция предусловий']

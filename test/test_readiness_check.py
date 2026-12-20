@@ -329,6 +329,23 @@ class ReadinessRun2Tests(unittest.TestCase):
             self.assertIn(key, receipt["inputs"])
         self.assertTrue((self.d / ".plan-approval-stamp.json").is_file())
 
+    def test_new_card_requires_same_operation_in_table(self):
+        for kind, marker, expected in (("новый", "", 1), ("существующий", "[new] ", 1), ("новый", "[new] ", 0)):
+            (self.d / ".plan-approval-stamp.json").unlink(missing_ok=True)
+            plan = PLAN_OK.replace("1. Принять ключ", "### Шаг 1 — хранение\n- файл: `src/app/store.py` (существующий)\n"
+                                   f"### Шаг 2 — ключ\n- файл: `src/app/handler.py` ({kind})\n- действие: Принять ключ")
+            plan = plan.replace("2. Конфликт тел", "### Шаг 3 — повтор\n- файл: `src/app/handler.py` (существующий)\n- действие: Конфликт тел")
+            plan = plan.replace("| ключ |", f"| {marker}ключ |")
+            (self.d / "plan.md").write_text(plan, encoding="utf-8")
+            proc = run_tool(self.root, "R-1", "--run", "2")
+            self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+            receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+            check = next(c for c in receipt["checks"] if c["id"] == 12)
+            self.assertEqual(check["ok"], expected == 0)
+            if expected:
+                self.assertIn("src/app/handler.py", check["evidence"])
+                self.assertIn("[new]", check["evidence"])
+
     def test_strip_approval_not_ready(self):
         plan = PLAN_OK.replace(
             "- **Одобрение:** Владелец · 2026-12-18",
@@ -455,11 +472,27 @@ class PlanRespectsAnswersTests(unittest.TestCase):
         (self.d / "plan.md").write_text(PLAN_OK + plan_extra, encoding="utf-8")
 
     def test_numeric_threshold_reflected(self):
-        self._write("Какой порог повтора?", "`90`", "\nИспользовать порог `90`.\n")
+        self._write("Какой порог повтора?", "`90`", "\n### Шаг 3 — порог\n- действие: использовать порог `90`.\n")
         proc = run_tool(self.root, "R-1", "--run", "2")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
         self.assertTrue(next(c for c in receipt["checks"] if c["id"] == 9)["ok"])
+
+    def test_chosen_method_or_parameter_must_reach_a_step(self):
+        for literal in ("Adapter.open(Session)", "retryLimit", "90"):
+            for field, expected in (("", 1), ("проверка", 1), ("действие", 0), ("контракт", 0)):
+                with self.subTest(literal=literal, field=field):
+                    (self.d / ".plan-approval-stamp.json").unlink(missing_ok=True)
+                    step = f"### Шаг 3 — настройка\n- {field}: применить `{literal}`\n" if field else ""
+                    self._write(f"Что выбрать: `{literal}` или `oldValue`?", f"`{literal}`",
+                                f"\n{step}## resolutions\n- ответ-1: `{literal}`\n")
+                    proc = run_tool(self.root, "R-1", "--run", "2")
+                    self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+                    receipt = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+                    check = next(c for c in receipt["checks"] if c["id"] == 9)
+                    self.assertEqual(check["ok"], expected == 0, proc.stdout + proc.stderr)
+                    if expected:
+                        self.assertIn(literal, check["evidence"])
 
     def test_numeric_threshold_missing_fails(self):
         self._write("Какой порог повтора?", "`90`")
@@ -608,6 +641,13 @@ class PlanRespectsAnswersTests(unittest.TestCase):
                     "\n### Шаг 1 Путь\n\n- действие: использовать `legacyPath`\n- закрывает: claim-1\n")
         proc = run_tool(self.root, "R-1", "--run", "2")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_soft_wrap_preserves_neutral_description(self):
+        self._write("Какой путь брать?", "`legacyPath` не использовать",
+                    "\n### Шаг 1 Путь\n\n- действие: описать\n  `legacyPath`\n"
+                    "- контракт: описать \n  `legacyPath`\n- закрывает: claim-1\n")
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_approach_and_neutral_description_are_distinguished(self):
         self._write("Какой путь брать?", "`legacyPath` не использовать",

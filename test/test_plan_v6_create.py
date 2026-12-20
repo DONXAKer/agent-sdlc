@@ -42,6 +42,22 @@ V7 = '''<!-- sdlc-template: plan v7 -->
 
 
 class PlanV6CreateTests(fixtures.ContextEvidenceTests):
+    def test_new_card_without_marker_blocks_prepare_before_receipt(self):
+        from chunk_preconditions import receipt_path
+        self.plan.write_text(V7.format(base=self.base, action='создать').replace(
+            '- файл: constraint.sql', '- файл: `constraint.sql` (новый)'), encoding='utf-8')
+        (self.d / 'intent.md').write_text(
+            '- **Ветка витка:** sdlc/T-1\n**Контур:** мелкий\n| claim-1 | Ответ | Проверить ответ |\n',
+            encoding='utf-8')
+        self.git('checkout', '-b', 'sdlc/T-1')
+        self.snapshot()
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Карточка объявляет новый путь constraint.sql. Укажи [new] в files_to_touch',
+                      result.stdout + result.stderr)
+        self.assertFalse(receipt_path(self.d, 1).exists())
+        self.assertFalse((self.root / 'constraint.sql').exists())
+
     def write_journal(self):
         (self.d / 'chunk-1-journal.md').write_text(
             '**Подтвердил:** Оператор\nВыбранный шаг: 1\nмиграция плана не требуется\n## Попытки\n',

@@ -486,6 +486,7 @@ def main() -> int:
         watch_execution_owner(sys.stdin.buffer)
     if not re.fullmatch(r'[\w.-]+', a.slug) or a.slug in ('.', '..'):
         raise ValueError('Недопустимый slug')
+    snapshot_base.safe_path(root, f'{ARTIFACTS_DIR}/{a.slug}')
     if a.mode == 'amend-readiness':
         if a.n < 1:
             raise ValueError('Недопустимый номер chunk')

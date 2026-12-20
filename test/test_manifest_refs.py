@@ -12,7 +12,7 @@ TOOL = ROOT / "implementations/claude-code/skills/sdlc-verify/tools/manifest-ref
 
 def run_tool(root, manifest, *extra):
     proc = subprocess.run(
-        [sys.executable, str(TOOL), str(root), str(manifest), *extra],
+        [sys.executable, str(TOOL), str(root), *([str(manifest)] if manifest else []), *extra],
         capture_output=True, text=True, encoding="utf-8")
     return proc.returncode, json.loads(proc.stdout)
 
@@ -96,6 +96,73 @@ class ManifestRefsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertLessEqual(len(result["files"]), 3)
         self.assertTrue(result["unsupported"])
+
+    def test_explicit_migrations_precede_candidates_or_stop_before_delivery(self):
+        (self.root / "master.xml").write_text(
+            '<root><include file="batch.xml"/><include file="batch.xml"/></root>', encoding="utf-8")
+        (self.root / "batch.xml").write_text('<root><sqlFile path="required.sql"/></root>', encoding="utf-8")
+        (self.root / "required.sql").write_text("select 1;", encoding="utf-8")
+        (self.root / "optional.sql").write_text("select 2;", encoding="utf-8")
+        for limit in (2, 3, 4):
+            with self.subTest(limit=limit):
+                code, result = run_tool(self.root, "master.xml", "--pack", "--limit", str(limit),
+                                        "--candidate", "optional.sql")
+                if limit == 2:
+                    self.assertEqual(code, 1)
+                    self.assertNotIn("sources", result)
+                    self.assertIn("required.sql: превышен лимит", str(result["unsupported"]))
+                else:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["sources"]["required.sql"], "select 1;")
+                    self.assertEqual("optional.sql" in result["sources"], limit == 4)
+
+    def test_review_requires_explored_sources_at_the_same_revision(self):
+        for source, content in (("TestBase.java", "static final Store shared = Store.start();"),
+                                ("settings.ini", "retry = true"), (".env.example", "RETRY=true")):
+            with self.subTest(source=source):
+                (self.root / source).write_text(content, encoding="utf-8")
+                (self.root / "api.txt").write_text("storage 1.2.3 Store.open()", encoding="utf-8")
+                inputs = ("--source", source, "--source", "api.txt")
+                code, result = run_tool(self.root, None, "--pack", *inputs)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["sources"][source], content)
+                self.assertIn("Store.open()", result["sources"]["api.txt"])
+                package = self.root / "review.json"
+                for actual, expected in ((None, 1), ("устаревшая редакция", 1), (content, 0)):
+                    delivered = dict(result["sources"])
+                    if actual is None:
+                        del delivered[source]
+                    else:
+                        delivered[source] = actual
+                    package.write_text(json.dumps({"sources": delivered}), encoding="utf-8")
+                    code, review = run_tool(self.root, None, "--review", str(package), *inputs)
+                    self.assertEqual(code, expected, review)
+                    if expected:
+                        self.assertIn(source, str(review["unsupported"]))
+
+    def test_repeat_review_requires_procedure_in_selected_step(self):
+        source = "static final Store shared = Store.start();"
+        (self.root / "TestBase.java").write_text(source, encoding="utf-8")
+        (self.root / "review.json").write_text(json.dumps({"sources": {"TestBase.java": source}}), encoding="utf-8")
+        command = "- проверка: run-test --twice из . · ожидаемо: совпадают ID процесса и контейнера"
+        for check, expected in (("", 1), ("- проверка: запустить дважды", 1),
+                                (command.replace(" и контейнера", ""), 1), (command, 0)):
+            with self.subTest(check=check):
+                plan = f"### Шаг 1 — подготовка\n{command}\n### Шаг 2 — повтор\n{check}\n"
+                (self.root / "plan.md").write_text(plan, encoding="utf-8")
+                code, result = run_tool(self.root, None, "--review", "review.json", "--source", "TestBase.java",
+                                        "--repeat-step", "plan.md", "2")
+                self.assertEqual(code, expected, result)
+                if expected:
+                    self.assertIn("Шаг 2", str(result["unsupported"]))
+
+    def test_pack_does_not_transfer_private_sources_from_include(self):
+        (self.root / ".env").write_text("private-value", encoding="utf-8")
+        (self.root / "master.xml").write_text('<root><include file=".env"/></root>', encoding="utf-8")
+        code, result = run_tool(self.root, "master.xml", "--pack")
+        self.assertEqual(code, 1)
+        self.assertNotIn("sources", result)
+        self.assertNotIn("private-value", str(result))
 
 
 if __name__ == "__main__":

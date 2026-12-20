@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,38 @@ class ContextEvidenceTests(unittest.TestCase):
         locator = self.d / f'locator-{n}.md'
         locator.write_text('Точка правки: app.py, answer.\n', encoding='utf-8')
         return self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', n, '--locator', locator.name, env=env)
+
+    def test_prepare_in_selected_worktree(self):
+        primary = self.root
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp) / 'selected'
+            self.git('worktree', 'add', '-b', 'sdlc/selected', str(checkout))
+            shutil.copytree(primary / '.sdlc', checkout / '.sdlc')
+            self.root = checkout
+            self.d = checkout / '.sdlc/T-1'
+            self.plan = self.d / 'plan.md'
+            self.plan.write_text('<!-- sdlc-template: plan v7 -->\n' + self.plan.read_text(encoding='utf-8'),
+                                 encoding='utf-8')
+            intent = self.d / 'intent.md'
+            intent.write_text('- **Ветка витка:** sdlc/selected\n' + intent.read_text(encoding='utf-8'),
+                              encoding='utf-8')
+            self.snapshot()
+            receipt = chunk_preconditions.receipt_path(self.d, 1)
+            self.git('switch', '-c', 'sdlc/other')
+            denied = self.prepare()
+            self.assertIn('ветку задачи', denied.stdout + denied.stderr)
+            self.assertFalse(receipt.exists())
+            self.git('switch', 'sdlc/selected')
+            result = self.prepare()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            original = receipt.read_bytes()
+            self.assertEqual(json.loads(original)['worktree_root'], str(checkout.resolve()))
+            self.assertEqual(chunk_preconditions.errors(checkout, self.d, 1), [])
+            self.assertNotEqual(self.prepare().returncode, 0)
+            self.assertEqual(receipt.read_bytes(), original)
+            self.assertFalse(chunk_preconditions.receipt_path(primary / '.sdlc/T-1', 1).exists())
+            (self.d / '.chunk-1-baseline.json').write_bytes(b'{}')
+            self.assertTrue(chunk_preconditions.errors(checkout, self.d, 1))
 
     def test_prepare_checks_approval_and_planned_size_before_receipt(self):
         self.snapshot()

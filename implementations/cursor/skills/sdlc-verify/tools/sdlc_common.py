@@ -453,7 +453,12 @@ def project_dependency_versions(root):
             project = ET.parse(pom).getroot()
         except ET.ParseError:
             project = ET.Element("project")
-        for dependency in project.findall("{*}dependencies/{*}dependency"):
+        dependencies = project.findall("{*}dependencies/{*}dependency")
+        for profile in project.findall("{*}profiles/{*}profile"):
+            active = profile.findtext("{*}activation/{*}activeByDefault", "")
+            if active.strip().lower() == "true":
+                dependencies.extend(profile.findall("{*}dependencies/{*}dependency"))
+        for dependency in dependencies:
             artifact = dependency.findtext("{*}artifactId", "").strip()
             version = dependency.findtext("{*}version", "").strip()
             if artifact and version:
@@ -1310,10 +1315,9 @@ def process_cwd(cwd):
     path = Path(cwd).expanduser()
     if not path.is_absolute():
         path = Path.cwd() / path
-    resolved = path.resolve()
-    if not resolved.is_dir():
-        raise ValueError(f"Рабочая папка процесса недоступна: {resolved}")
-    return str(resolved)
+    if not path.is_dir():
+        raise ValueError(f"Рабочая папка процесса недоступна: {path}")
+    return str(path)
 
 
 def run_shell(cmd: str, cwd, env=None):
@@ -1334,6 +1338,11 @@ def run_shell(cmd: str, cwd, env=None):
 def _run_process(command, cwd, env, use_shell=False, executable=None):
     workdir = process_cwd(cwd)
     kwargs = {"cwd": workdir, "shell": use_shell, "env": env}
+    if os.name == "nt":
+        # При перенаправлении в канал Python по умолчанию использует системную кодировку Windows.
+        child_env = dict(os.environ if env is None else env)
+        child_env.setdefault("PYTHONIOENCODING", "utf-8")
+        kwargs["env"] = child_env
     if executable is not None:
         kwargs["executable"] = executable
     if _execution_cancelled is None:

@@ -2,6 +2,8 @@
 """Собери транзитивные ссылки changelog/manifest до файлов миграций.
 
   python manifest-refs.py <корень> <manifest> [--limit N]
+  python manifest-refs.py <корень> [<manifest> ...] --pack [--source путь] [--candidate путь]
+  python manifest-refs.py <корень> [<manifest> ...] --review пакет.json [--source путь]
 
 Печатает JSON: files, missing, unsupported, cycles.
 Обход не выходит за корень проекта и останавливается на лимите файлов.
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -63,9 +66,13 @@ class Walker:
         self.unsupported = []
         self.cycles = []
         self.seen = set()
+        self.active = set()
 
     def walk(self, start: Path):
-        self._visit(start.resolve(), relative_to_changelog=True)
+        self._visit(start.resolve())
+        return self.result()
+
+    def result(self):
         return {
             "files": self.files,
             "missing": self.missing,
@@ -79,24 +86,33 @@ class Walker:
         except ValueError:
             return str(path)
 
-    def _visit(self, path: Path, relative_to_changelog: bool):
+    def _visit(self, path: Path):
+        key = path.resolve()
+        if key in self.active:
+            add_unique(self.cycles, self._rel(path))
+            return
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.active.add(key)
+        try:
+            self._read_path(path)
+        finally:
+            self.active.remove(key)
+
+    def _read_path(self, path: Path):
         if len(self.files) >= self.limit:
             add_unique(self.unsupported, f"{self._rel(path)}: превышен лимит обхода {self.limit}")
             return
         if not inside_root(self.root, path):
             add_unique(self.unsupported, f"{path}: путь вне корня проекта")
             return
-        key = str(path.resolve()) if path.exists() else str(path)
-        if key in self.seen:
-            add_unique(self.cycles, self._rel(path) if path.exists() else str(path))
-            return
-        self.seen.add(key)
         if not path.exists():
             add_unique(self.missing, self._rel(path) if inside_root(self.root, path) else str(path))
             return
         if path.is_dir():
             for child in sorted(p for p in path.iterdir() if p.is_file()):
-                self._visit(child, relative_to_changelog=True)
+                self._visit(child)
             return
         add_unique(self.files, self._rel(path))
         suffix = path.suffix.lower()
@@ -114,7 +130,7 @@ class Walker:
         target = resolve_ref(self.root, current, raw, relative_to_changelog)
         if directory and target.exists() and target.is_file():
             directory = False
-        self._visit(target, relative_to_changelog=True)
+        self._visit(target)
 
     def _walk_xml(self, path: Path):
         tree = ET.parse(path)
@@ -195,17 +211,100 @@ class Walker:
                     self._follow(path, item, relative)
 
 
+def check_repeat_step(root, repeat):
+    """Проверь наличие процедуры. Ревьюер сверяет её с тестовым исходником."""
+    from sdlc_common import plan_step_text
+
+    plan, number = repeat
+    step = plan_step_text((root / plan).read_text(encoding="utf-8-sig"), int(number))
+    check = re.search(r"(?im)^- проверка:[ \t]*(.+?) из (.+?) · ожидаемо:[ \t]*(.+)$", step)
+    if check and "‹" not in check[0] and all(part.strip(" `\t") for part in check.groups()):
+        expected = check[3].casefold()
+        if "процесс" in expected and "контейнер" in expected:
+            return
+    raise ValueError(f"Шаг {number}: укажи команду двух запусков и ожидаемое совпадение идентификаторов процесса и контейнера")
+
+
+def source_pack(root, args, result):
+    """Сначала зарезервируй обязательные файлы. Сверь переданные ревьюеру тексты с проектом."""
+    for raw in args.source:
+        path = (root / raw).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            add_unique(result["missing"], raw)
+            continue
+        name = path.relative_to(root).as_posix()
+        if name not in result["files"] and len(result["files"]) >= args.limit:
+            add_unique(result["unsupported"], f"{name}: превышен лимит пакета {args.limit}")
+        else:
+            add_unique(result["files"], name)
+    if result["unsupported"] or result["missing"] or result["cycles"]:
+        return
+    for raw in args.candidate:
+        if len(result["files"]) >= args.limit:
+            break
+        path = (root / raw).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            add_unique(result["files"], path.relative_to(root).as_posix())
+    sources = {}
+    for name in result["files"]:
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            add_unique(result["missing"], name)
+            continue
+        filename = path.name.casefold()
+        private_env = (filename == ".env" or filename.startswith(".env.")) and filename not in {
+            ".env.example", ".env.sample", ".env.template",
+        }
+        if private_env or any(part.casefold() == ".git" for part in path.relative_to(root).parts):
+            add_unique(result["unsupported"], f"{name}: закрытый источник")
+            continue
+        sources[name] = path.read_text(encoding="utf-8-sig")
+    if args.review:
+        package = json.loads((root / args.review).read_text(encoding="utf-8-sig"))
+        delivered = package.get("sources") if isinstance(package, dict) else None
+        if not isinstance(delivered, dict):
+            raise ValueError("В пакете не найден словарь sources")
+        for name, text in sources.items():
+            if name not in delivered:
+                add_unique(result["unsupported"], f"{name}: источник не передан на ревью")
+            elif delivered[name] != text:
+                add_unique(result["unsupported"], f"{name}: передана другая редакция источника")
+        if args.repeat_step:
+            check_repeat_step(root, args.repeat_step)
+    elif not result["missing"] and not result["unsupported"]:
+        result["sources"] = sources
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root")
-    parser.add_argument("manifest")
+    parser.add_argument("manifest", nargs="*")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--pack", action="store_true")
+    modes.add_argument("--review", metavar="JSON")
+    parser.add_argument("--repeat-step", nargs=2, metavar=("PLAN", "N"))
+    parser.add_argument("--source", action="append", default=[])
+    parser.add_argument("--candidate", action="append", default=[])
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
-    start = Path(args.manifest)
-    if not start.is_absolute():
-        start = (root / start).resolve()
-    result = Walker(root, args.limit).walk(start)
+    if not args.manifest and not args.source:
+        parser.error("Укажи manifest или обязательный источник")
+    if args.source and not (args.pack or args.review):
+        parser.error("--source требует --pack или --review")
+    if args.candidate and not args.pack:
+        parser.error("--candidate требует --pack")
+    if args.repeat_step and not args.review:
+        parser.error("--repeat-step требует --review")
+    walker = Walker(root, args.limit)
+    for name in args.manifest:
+        walker.walk(root / name)
+    result = walker.result()
+    if args.pack or args.review:
+        try:
+            source_pack(root, args, result)
+        except (OSError, UnicodeError, ValueError) as error:
+            add_unique(result["unsupported"], str(error))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["missing"] or result["unsupported"] or result["cycles"] else 0
 

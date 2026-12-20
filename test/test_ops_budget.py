@@ -47,6 +47,10 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         return json.loads(run.stdout)
 
+    def test_cli_failure_keeps_utf8_diagnostic(self):
+        with self.assertRaisesRegex(AssertionError, 'Недопустимый адрес попытки'):
+            self.cli(None, slug='../invalid')
+
     def test_runtime_session_is_automatic_and_not_the_most_recent(self):
         chats = self.folder/'.qwen/projects/fixture/chats'
         chats.mkdir(parents=True)

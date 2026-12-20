@@ -65,6 +65,18 @@ class PlanApiEvidenceTests(fixtures.ContextEvidenceTests):
             '</dependencies></project>', encoding='utf-8')
         self.assertFalse(verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))[0])
 
+    def test_maven_default_profile_only(self):
+        (self.root / 'requirements.txt').unlink()
+        for active, expected in (('true', True), ('false', False)):
+            with self.subTest(active=active):
+                (self.root / 'pom.xml').write_text(
+                    '<project xmlns="http://maven.apache.org/POM/4.0.0"><profiles><profile>'
+                    f'<id>sample</id><activation><activeByDefault>{active}</activeByDefault></activation>'
+                    '<dependencies><dependency><artifactId>storelib</artifactId><version>1.2.3</version>'
+                    '</dependency></dependencies></profile></profiles></project>', encoding='utf-8')
+                ok, evidence = verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))
+                self.assertEqual(ok, expected, evidence)
+
     def test_missing_method_is_unverified(self):
         plan = self.plan_with('demo.Store.missing()').replace('open()', 'missing()')
         ok, evidence = verify_plan_external_api(self.root, plan)

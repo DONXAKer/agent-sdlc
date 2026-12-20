@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'implementations/claude-code/skills/sdlc-verify/tools'))
-from sdlc_common import MANDATORY_GATES, preparation_checks, profile_gate_errors, task_profile
+from sdlc_common import MANDATORY_GATES, preparation_checks, process_cwd, profile_gate_errors, task_profile
 sys.path.insert(0, str(ROOT))
 from test import test_snapshot_base as fixtures
 from test.test_issue_regressions import flow
@@ -20,6 +20,13 @@ from gate_evidence import directory, errors
 
 
 class TaskProfiles(unittest.TestCase):
+    def test_process_cwd_preserves_project_paths(self):
+        project = Path.cwd()
+        self.assertEqual(Path(process_cwd(project)), project)
+        self.assertEqual(Path(process_cwd('test')), project / 'test')
+        with self.assertRaises(ValueError):
+            process_cwd(project / 'missing-working-directory')
+
     def test_bugfix_and_legacy_acceptance_rows(self):
         row = '| claim-1 | Пустой запрос отклонён | Проверить код ответа |'
         readiness = '**Вердикт прогона 1:** готова\n**Вердикт прогона 2:** готова'

@@ -32,11 +32,28 @@ SIGNATURE = re.compile(r"\b(?:void|fn|def|func|public|private|static|async)\b.*?
 JAVA_ANNOTATION = re.compile(r"^\s*@\w")
 JAVA_METHOD = re.compile(r"^\s*[\w$.<>?,\[\] \t]+[ \t]+(\w+)\s*\(")
 JAVA_ANNOTATION_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|[()]')
+JAVA_LINE_TOKEN = re.compile(JAVA_ANNOTATION_TOKEN.pattern + r"|/\*.*?\*/|@[\w$.]+")
 JUNIT_TAG = re.compile(r"^\s*@(?:org\.junit\.jupiter\.api\.)?Tag\b")
 
 
 def annotation_balance(text):
-    return sum({"(": 1, ")": -1}.get(token, 0) for token in JAVA_ANNOTATION_TOKEN.findall(text))
+    return sum({"(": 1, ")": -1}.get(token, 0) for token in JAVA_LINE_TOKEN.findall(text))
+
+
+def junit_annotation(text):
+    """Проверь аннотации верхнего уровня, пропуская аргументы и комментарии."""
+    if not JAVA_ANNOTATION.match(text):
+        return False
+    depth = 0
+    for token in JAVA_LINE_TOKEN.finditer(text):
+        value = token.group()
+        if value == "(":
+            depth += 1
+        elif value == ")":
+            depth -= 1
+        elif depth == 0 and JAVA_JUNIT_TEST.match(value):
+            return True
+    return False
 
 
 def junit_declaration(added, index):
@@ -49,7 +66,7 @@ def junit_declaration(added, index):
         cursor = index + direction
         while 0 <= cursor < len(added):
             other_path, other_line, other_text = added[cursor]
-            if other_path != path or other_line != line + cursor - index or JAVA_JUNIT_TEST.match(other_text):
+            if other_path != path or other_line != line + cursor - index or junit_annotation(other_text):
                 break
             cursor += direction
             if not other_text.strip():
@@ -120,7 +137,7 @@ def junit_tags(java_lines, added_positions):
                     body.append(part)
                     balance += annotation_balance(part)
                 cursor += 1
-            if JAVA_JUNIT_TEST.match(text):
+            if junit_annotation(text):
                 test_at = annotation_at
             if JUNIT_TAG.match(text) and any(
                 (path, line + offset) in added_positions for offset in range(cursor - annotation_at)
@@ -156,7 +173,7 @@ def main() -> int:
     without, unknown, mapping = [], [], {}
     junit_mapped = set()
     for i, (path, ln, text) in enumerate(added):
-        junit = path.endswith(".java") and JAVA_JUNIT_TEST.match(text)
+        junit = path.endswith(".java") and junit_annotation(text)
         m = DECL.search(text)
         if not (m or junit):
             continue

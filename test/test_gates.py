@@ -345,6 +345,10 @@ class UntrackedTests(Base):
 class TestsClaimsTests(Base):
     def test_junit_checks_each_changed_tag_within_its_method(self):
         for lines, expected in (
+            (['-@Test', '+@Tag("claim-1") @Test', ' void existing() {}'], 0),
+            (['-@Test', '+@Tag("claim-1") /* ( */ @Test', ' void existing() {}'], 0),
+            (['-@Test', '+@Test @Tag("claim-1")', ' void existing() {}'], 0),
+            (['-@Test', '+@Tag("claim-9") @Test', ' void existing() {}'], 1),
             (['+@Tag("claim-1")', '+@Tag("claim-9")', ' @Test', ' void existing() {}'], 1),
             ([' @Tag(', '-    "label"', '+    "claim-9"', ' )', ' @Test', ' void existing() {}'], 1),
             ([' @Test', ' // Комментарий', '+@Tag("claim-1")', ' void existing() {}'], 0),

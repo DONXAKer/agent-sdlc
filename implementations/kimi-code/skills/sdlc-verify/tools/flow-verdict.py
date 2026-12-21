@@ -30,7 +30,7 @@ from sdlc_common import (  # noqa: E402  — константы и разбор:
     ACTIONS, AXES, CHUNK_FILES, CHUNK_LINES, CONSTANTS, DEFAULT_BUDGET as _DEFAULT_BUDGET,
     MANDATORY_GATES as MANDATORY_FALLBACK, PLACEHOLDER, attempt_nums as _attempt_nums, claims_in as _claims_in,
     plan_approved, approval_line, size_explained, gate_configuration_errors, patch_files, DIFF_GIT, unquote_git_path, preparation_checks,
-    readiness_verdict, readiness_ok, diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
+    readiness_verdict, readiness_ok, diffstat, content_diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
     chunk_assignments, deferred_claim_chunks, describes_multiple_chunks, plan_cards,
     enabled as switch_enabled, gate_rows, dictionary_value, command_of, tests_match_patch,
     strip_literal_spans, holes_in, git_run,
@@ -1748,9 +1748,12 @@ def check_flow(root: Path, slug: str, at: str = "handoff") -> int:
                     if (chunk_diff['path'] != f'chunk-{m.group(1)}-attempt-{m.group(2)}-chunk.patch'
                             or snapshot_base.digest(raw) != chunk_diff['sha256']):
                         raise ValueError('Патч chunk изменён')
-                    stat = diffstat(raw.decode('utf-8', errors='surrogateescape'))
-                    if stat != chunk_diff['diffstat']:
+                    raw_text = raw.decode('utf-8', errors='surrogateescape')
+                    raw_stat = diffstat(raw_text)
+                    if raw_stat != chunk_diff['diffstat']:
                         raise ValueError('Размер chunk не совпадает с патчем')
+                    # Сырой патч закрепляет байты. Ориентир размера считает фактическую дельту текста.
+                    stat = content_diffstat(raw_text)
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     v.fail(f'размер {ev.name} подтверждён', str(error), 'восстанови свидетельства; не переписывай историю')
             by_chunk.setdefault(int(m.group(1)), {})[int(m.group(2))] = (stat, bool(chunk_diff))

@@ -1486,6 +1486,72 @@ def diffstat(patch: str):
     }
 
 
+def _text_lines(text: str):
+    """Строки для размера: LF, CRLF и одиночный CR считаются одной границей строки."""
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    return normalized.split("\n") if normalized else []
+
+
+def _line_delta(removed, added):
+    import difflib
+    old = _text_lines("\n".join(removed))
+    new = _text_lines("\n".join(added))
+    plus = minus = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes():
+        if tag == "replace":
+            minus += i2 - i1
+            plus += j2 - j1
+        elif tag == "delete":
+            minus += i2 - i1
+        elif tag == "insert":
+            plus += j2 - j1
+    return plus, minus
+
+
+def content_diffstat(patch: str):
+    """Размер по фактической дельте текста. Сырой патч и его счётчики не меняются."""
+    raw = diffstat(patch)
+    files, cur, in_header = [], None, False
+    # split('\n'), а не splitlines(): одиночный CR внутри строки патча — содержимое файла.
+    for ln in (patch or "").split("\n"):
+        if ln.endswith("\r") and not ln.startswith(("+", "-", " ")):
+            ln = ln[:-1]
+        m = DIFF_GIT.match(ln)
+        if m:
+            b = m.group(3) if m.group(3) is not None else m.group(4)
+            cur = {"path": unquote_git_path(b or ""), "removed": [], "added": []}
+            files.append(cur)
+            in_header = True
+            continue
+        if cur is None:
+            continue
+        if in_header:
+            if ln.startswith("@@"):
+                in_header = False
+            elif ln.startswith("+++ "):
+                tgt = ln[4:].strip()
+                if tgt != "/dev/null" and (tgt.startswith("b/") or tgt.startswith('"b/')):
+                    cur["path"] = unquote_git_path(tgt)[2:] if not tgt.startswith('"') else unquote_git_path(tgt)[2:]
+            continue
+        if ln.startswith("@@") or ln.startswith("\\"):
+            continue
+        if ln.startswith("+"):
+            cur["added"].append(ln[1:])
+        elif ln.startswith("-"):
+            cur["removed"].append(ln[1:])
+    measured = {item["path"]: _line_delta(item["removed"], item["added"]) for item in files}
+    per_file = {}
+    added = deleted = 0
+    for path, info in raw["per_file"].items():
+        plus, minus = measured.get(path, (info["added"], info["deleted"]))
+        added += plus
+        deleted += minus
+        per_file[path] = {**info, "added": plus, "deleted": minus}
+    return {**raw, "added": added, "deleted": deleted, "per_file": per_file}
+
+
 # кэш-мусор — тот же список, что в junk-names.sh репозитория методологии (install.sh, run-e2e.sh):
 # нетракованный .pyc в проекте без .gitignore — не работа chunk'а и не тестовый файл
 JUNK_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", "node_modules"}

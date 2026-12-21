@@ -866,16 +866,23 @@ def nested_input(digest: str | None) -> dict | None:
 
 def compatible_inputs(run: int, intent: str, gates: str, plan: str,
                       exploration: str | None, clarification: str | None) -> dict:
+    """Совместимая схема входа читателя: только артефакты, реально записанные в витке.
+
+    Отсутствующий необязательный артефакт не получает ключа со значением null:
+    проектный читатель проверяет «ключ в inputs → читать файл и сверять хэш»,
+    и null-ключ заставляет его открывать несуществующий файл (FileNotFoundError).
+    Отсутствие ключа читатель трактует как «цели сверки нет».
+    """
     inputs = {
         "intent.md": nested_input(sha256(intent)),
         "gates.md": nested_input(sha256(gates)),
     }
     if run == 2:
         inputs["plan.md"] = nested_input(sha256(plan))
-        inputs["exploration-report.md"] = nested_input(
-            sha256(exploration) if exploration is not None else None)
-        inputs["clarification-report.md"] = nested_input(
-            sha256(clarification) if clarification is not None else None)
+        if exploration is not None:
+            inputs["exploration-report.md"] = nested_input(sha256(exploration))
+        if clarification is not None:
+            inputs["clarification-report.md"] = nested_input(sha256(clarification))
     return inputs
 
 

@@ -356,6 +356,28 @@ class ReadinessRun2Tests(unittest.TestCase):
         self.assertEqual(named["inputs"]["plan.md"]["sha256"], dotted["inputs"]["plan_sha256"])
         self.assertEqual(named["inputs"]["gates.md"]["sha256"], dotted["inputs"]["gates_sha256"])
 
+    def test_run2_omits_absent_optional_inputs_not_null(self):
+        """#351: отсутствующий необязательный артефакт не даёт null-ключа —
+        проектный читатель вида `if key in inputs: read(key).sha256` падает на null."""
+        (self.d / "clarification-report.md").unlink()
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        intent = (self.d / "intent.md").read_text(encoding="utf-8")
+        digest = hashlib.sha256(
+            intent.encode("utf-8", errors="surrogateescape")).hexdigest()
+        named = json.loads(
+            (self.d / f"readiness-run-2-{digest[:12]}.json").read_text(encoding="utf-8"))
+        self.assertEqual(named["verdict"], "готова")
+        # обязательные и присутствующие ключи — словари {sha256: …}
+        for key in ("intent.md", "plan.md", "gates.md", "exploration-report.md"):
+            self.assertIsInstance(named["inputs"][key], dict, key)
+            self.assertIn("sha256", named["inputs"][key])
+        # отсутствующий необязательный — ключа нет (не null)
+        self.assertNotIn("clarification-report.md", named["inputs"])
+        # ни одно значение inputs не null — иначе читатель откроет несуществующий файл
+        for key, value in named["inputs"].items():
+            self.assertIsNotNone(value, key)
+
     def test_new_card_requires_same_operation_in_table(self):
         for kind, marker, expected in (("новый", "", 1), ("существующий", "[new] ", 1), ("новый", "[new] ", 0)):
             (self.d / ".plan-approval-stamp.json").unlink(missing_ok=True)

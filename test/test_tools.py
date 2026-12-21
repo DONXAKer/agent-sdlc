@@ -6,6 +6,7 @@
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -157,19 +158,21 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual([r["status"] for r in rows if r["gate"] == "Тесты"], ["ok"])
 
     def test_interpreter_script_path_is_checked(self):
-        # `python` есть в PATH, но скрипт относителен к чужому каталогу — это missing, не ok
-        self.write_gates("python tools/gates/scope.py outside . s p")
+        # интерпретатор есть в PATH, но скрипт относителен к чужому каталогу — это missing, не ok
+        py = next((name for name in ("python", "python3") if shutil.which(name)), None)
+        self.assertIsNotNone(py, "нужен python или python3 в PATH")
+        self.write_gates(f"{py} tools/gates/scope.py outside . s p")
         rows = self.mod.preflight(self.root, "этап 6")
         row = next(r for r in rows if r["gate"] == "Тесты")
         self.assertEqual(row["status"], "missing")
         self.assertIn("скрипт", row["detail"])
         # существующий скрипт от корня — ok; абсолютный путь — ok; `-m модуль` — ok
         (self.root / "run_tests.py").write_text("", encoding="utf-8")
-        self.write_gates("python run_tests.py")
+        self.write_gates(f"{py} run_tests.py")
         self.assertEqual(next(r for r in self.mod.preflight(self.root, "этап 6") if r["gate"] == "Тесты")["status"], "ok")
-        self.write_gates(f"python {EVIDENCE.as_posix()} verify . s 1 1")
+        self.write_gates(f"{py} {EVIDENCE.as_posix()} verify . s 1 1")
         self.assertEqual(next(r for r in self.mod.preflight(self.root, "этап 6") if r["gate"] == "Тесты")["status"], "ok")
-        self.write_gates("python -m unittest discover")
+        self.write_gates(f"{py} -m unittest discover")
         self.assertEqual(next(r for r in self.mod.preflight(self.root, "этап 6") if r["gate"] == "Тесты")["status"], "ok")
 
     def test_no_backtick_command_is_reported_not_green(self):

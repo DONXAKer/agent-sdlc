@@ -857,6 +857,53 @@ def write_receipt(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def nested_input(digest: str | None) -> dict | None:
+    """Совместимая схема: inputs.<имя>.sha256."""
+    if digest is None:
+        return None
+    return {"sha256": digest}
+
+
+def compatible_inputs(run: int, intent: str, gates: str, plan: str,
+                      exploration: str | None, clarification: str | None) -> dict:
+    inputs = {
+        "intent.md": nested_input(sha256(intent)),
+        "gates.md": nested_input(sha256(gates)),
+    }
+    if run == 2:
+        inputs["plan.md"] = nested_input(sha256(plan))
+        inputs["exploration-report.md"] = nested_input(
+            sha256(exploration) if exploration is not None else None)
+        inputs["clarification-report.md"] = nested_input(
+            sha256(clarification) if clarification is not None else None)
+    return inputs
+
+
+def compatible_receipt_name(run: int, intent: str) -> str:
+    """Именованная квитанция переходного периода: readiness-run-N-<intent[:12]>.json."""
+    return f"readiness-run-{run}-{sha256(intent)[:12]}.json"
+
+
+def write_compatible_receipt(directory: Path, slug: str, run: int, verdict: str,
+                             intent: str, gates: str, plan: str,
+                             exploration: str | None, clarification: str | None,
+                             checks: list[dict]) -> Path:
+    """Пишет квитанцию прежней схемы рядом с точечной .readiness-run-N.json."""
+    payload = {
+        "tool": TOOL,
+        "version": VERSION,
+        "slug": slug,
+        "run": run,
+        "verdict": verdict,
+        "generated_at": utc_now(),
+        "inputs": compatible_inputs(run, intent, gates, plan, exploration, clarification),
+        "checks": checks,
+    }
+    path = directory / compatible_receipt_name(run, intent)
+    write_receipt(path, payload)
+    return path
+
+
 def load_artifacts(root: Path, slug: str, run: int):
     d = root / ARTIFACTS_DIR / slug
     gates = read(root / ARTIFACTS_DIR / "gates.md", "")
@@ -951,6 +998,8 @@ def main(argv=None) -> int:
     else:
         # квитанция с вердиктом «не готова» — без статуса успеха
         write_receipt(receipt_path, receipt)
+    compatible_path = write_compatible_receipt(
+        d, slug, args.run, verdict, intent, gates, plan, exploration, clarification, checks)
 
     if args.json:
         print(json.dumps(receipt, ensure_ascii=False, indent=2))
@@ -958,6 +1007,7 @@ def main(argv=None) -> int:
         failed = [c for c in checks if not c["ok"]]
         print(f"прогон {args.run}: {verdict}")
         print(f"квитанция: {receipt_path}")
+        print(f"совместимая квитанция: {compatible_path}")
         for c in failed:
             print(f"  ❌ {c['id']}. {c['name']}: {c['evidence']}")
         if ok:

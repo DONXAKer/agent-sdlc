@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -113,6 +114,14 @@ class ReadinessRun1Tests(unittest.TestCase):
         self.assertIn("Человеческая часть", readiness)
         self.assertIn("**Ответ человека (необходимое):**", readiness)
         self.assertIn("Плейсхолдеров `‹…›` не осталось", readiness)
+        digest = hashlib.sha256(
+            (self.d / "intent.md").read_text(encoding="utf-8").encode(
+                "utf-8", errors="surrogateescape")).hexdigest()
+        compat = json.loads(
+            (self.d / f"readiness-run-1-{digest[:12]}.json").read_text(encoding="utf-8"))
+        self.assertEqual(compat["slug"], "R-1")
+        self.assertEqual(compat["inputs"]["intent.md"]["sha256"], digest)
+        self.assertEqual(compat["verdict"], "готова")
         sys.path.insert(0, str(REPO / "implementations" / "claude-code" / "skills" / "sdlc-verify" / "tools"))
         try:
             from sdlc_common import holes_in
@@ -328,6 +337,24 @@ class ReadinessRun2Tests(unittest.TestCase):
                     "exploration_sha256", "clarification_sha256"):
             self.assertIn(key, receipt["inputs"])
         self.assertTrue((self.d / ".plan-approval-stamp.json").is_file())
+
+    def test_run2_writes_named_compatible_receipt(self):
+        proc = run_tool(self.root, "R-1", "--run", "2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        intent = (self.d / "intent.md").read_text(encoding="utf-8")
+        digest = hashlib.sha256(
+            intent.encode("utf-8", errors="surrogateescape")).hexdigest()
+        dotted = json.loads((self.d / ".readiness-run-2.json").read_text(encoding="utf-8"))
+        named_path = self.d / f"readiness-run-2-{digest[:12]}.json"
+        self.assertTrue(named_path.is_file(), named_path.name)
+        named = json.loads(named_path.read_text(encoding="utf-8"))
+        self.assertEqual(dotted["inputs"]["intent_sha256"], digest)
+        self.assertNotIn("slug", dotted)
+        self.assertEqual(named["slug"], "R-1")
+        self.assertEqual(named["verdict"], "готова")
+        self.assertEqual(named["inputs"]["intent.md"]["sha256"], digest)
+        self.assertEqual(named["inputs"]["plan.md"]["sha256"], dotted["inputs"]["plan_sha256"])
+        self.assertEqual(named["inputs"]["gates.md"]["sha256"], dotted["inputs"]["gates_sha256"])
 
     def test_new_card_requires_same_operation_in_table(self):
         for kind, marker, expected in (("новый", "", 1), ("существующий", "[new] ", 1), ("новый", "[new] ", 0)):

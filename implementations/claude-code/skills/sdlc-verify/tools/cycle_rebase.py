@@ -36,7 +36,7 @@ def _patch_paths(patch_text: str) -> set[str]:
     return {item['path'] for item in patch_files(patch_text) if item.get('path')}
 
 
-def _apply_check(root, base, patch: bytes):
+def _apply_check(root, base, patch: bytes, *, tree=False):
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, 'GIT_INDEX_FILE': str(Path(tmp) / 'index')}
         read_tree = subprocess.run(
@@ -45,11 +45,17 @@ def _apply_check(root, base, patch: bytes):
         if read_tree.returncode:
             raise ValueError('Не удалось прочитать дерево базы для проверки патча')
         applied = subprocess.run(
-            ['git', '-c', 'core.quotepath=false', 'apply', '--cached', '--check', '-'],
+            ['git', '-c', 'core.quotepath=false', 'apply', '--cached',
+             *([] if tree else ['--check']), '-'],
             cwd=root, env=env, input=patch, capture_output=True)
         if applied.returncode:
             detail = (applied.stderr or applied.stdout).decode('utf-8', errors='replace').strip()
             raise ValueError('Патч не применяется к указанной базе' + (f': {detail}' if detail else ''))
+        if tree:
+            result = subprocess.run(['git', 'ls-files', '--stage', '-z'], cwd=root, env=env, capture_output=True)
+            if result.returncode:
+                raise ValueError('Не удалось прочитать результат применения патча')
+            return result.stdout
 
 
 def _copy_cycle(source: Path, dest: Path):
@@ -140,13 +146,16 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
     patch_hash = _digest_bytes(patch_raw)
     if evidence.get('diff_sha256') != patch_hash:
         raise ValueError('Хэш патча попытки не совпадает с evidence')
+    if receipt.get('status') != 'ready' or (
+            evidence.get('preconditions', {}).get('receipt_sha256') != _digest_bytes(receipt_raw)):
+        raise ValueError('Исходная квитанция не подтверждена evidence попытки')
     if receipt.get('base', {}).get('kind') not in (None, 'git') and receipt.get('base', {}).get('kind') != 'git':
         raise ValueError('Исходная квитанция закреплена не на Git-базе')
 
     old_base = _full_sha(root, (evidence.get('base') or {}).get('id') or evidence.get('base_sha')
                          or (receipt.get('base') or {}).get('id'))
     plan_base = _full_sha(root, snapshot_base.load(root, source)[0]['id'])
-    if old_base != plan_base:
+    if old_base != plan_base or receipt.get('base', {}).get('id') != old_base:
         raise ValueError('База плана не совпадает с базой попытки')
 
     head = _full_sha(root, 'HEAD')
@@ -169,7 +178,7 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
     _apply_check(root, old_base, patch_raw)
     _apply_check(root, old_base, repair_raw)
     try:
-        _apply_check(root, target_base, patch_raw)
+        expected_tree = _apply_check(root, target_base, patch_raw, tree=True)
     except ValueError as error:
         overlap = sorted(_patch_paths(patch_raw.decode('utf-8', errors='surrogateescape'))
                          & _patch_paths(repair_patch))
@@ -193,6 +202,16 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
     leaked = sorted(current_paths & repair_paths)
     if leaked:
         raise ValueError('Отдельный коммит новой базы попал в diff задачи: ' + ', '.join(leaked))
+    if _apply_check(root, target_base, current.encode('utf-8', errors='surrogateescape'),
+                    tree=True) != expected_tree:
+        raise ValueError('Рабочее дерево отличается от перенесённого патча задачи')
+    source_tree = chunk_preconditions.load_tree(root, source, chunk, rec=receipt)
+    rebase_tree = snapshot_base.project_files(root, git_special=True, d=source)
+    for path in task_paths:
+        if path in source_tree:
+            rebase_tree[path] = source_tree[path]
+        else:
+            rebase_tree.pop(path, None)
 
     source_hashes = {
         'receipt': _digest_bytes(receipt_raw),
@@ -202,6 +221,9 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
     }
 
     try:
+        if receipt_path.read_bytes() != receipt_raw or evidence_path.read_bytes() != evidence_raw \
+                or patch_path.read_bytes() != patch_raw:
+            raise ValueError('Исходные receipts, patch или evidence изменились во время перехода')
         _copy_cycle(source, dest)
         new_plan = _replace_base(read(dest / 'plan.md', ''), target_base)
         (dest / 'plan.md').write_text(new_plan, encoding='utf-8')
@@ -234,7 +256,7 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
         current_new = regenerate_diff(root, target_base, canonical=True, d=dest)
         receipt_new = chunk_preconditions.create(
             root, dest, chunk, locator.name, current_new,
-            lambda: None, profile=profile, rebase=True)
+            lambda: None, profile=profile, rebase_tree=rebase_tree)
         receipt_new['rebase'] = {
             'path': 'rebase-receipt.json',
             'sha256': _digest_bytes((dest / 'rebase-receipt.json').read_bytes()),
@@ -252,7 +274,4 @@ def rebase_cycle(root, source_slug, chunk, attempt, new_slug, new_base=None, rea
             shutil.rmtree(dest)
         raise
 
-    if receipt_path.read_bytes() != receipt_raw or evidence_path.read_bytes() != evidence_raw \
-            or patch_path.read_bytes() != patch_raw:
-        raise ValueError('Исходные receipts, patch или evidence изменились во время перехода')
     return receipt_new

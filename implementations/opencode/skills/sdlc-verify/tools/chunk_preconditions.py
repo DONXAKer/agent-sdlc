@@ -9,8 +9,8 @@ from pathlib import Path
 import snapshot_base
 from sdlc_common import profile_gate_errors, task_profile
 from sdlc_common import ARTIFACTS_DIR, CHUNK_FILES, artifact_targets, defect_class_catalog, files_to_touch, holes_in, patch_files, plan_approved, preparation_checks, read, size_explained
-from sdlc_common import CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
-from sdlc_common import plan_cards, plan_step_text, plan_without_fences, uses_numbered_v6_steps, verify_plan_external_api
+from sdlc_common import CARD_PLAN_MARKERS, CHUNK_LINES, chunk_assignments, deferred_claim_chunks, git_run, planned_paths
+from sdlc_common import card_operation, plan_cards, plan_step_text, plan_without_fences, uses_numbered_v6_steps, verify_plan_external_api
 
 PREPARE_VERSION = 2
 PROJECT_BLOB_STORE = '.chunk-blobs'
@@ -18,20 +18,6 @@ SUPERSEDED_DIR = 'superseded'
 
 
 CARD_FILE_RE = re.compile(r'(?im)^- файл:[ \t]*(.+?)(?:[ \t]+\((новый|существующий)\))?[ \t]*$')
-CARD_OP_RE = re.compile(r'(?im)^-[ \t]+(?:операция|operation):[ \t]*([^\n]+)$')
-WRITE_OPS = {'изменение', 'создание', 'change', 'create'}
-READ_OPS = {'чтение', 'read'}
-CREATE_OPS = {'создание', 'create'}
-
-
-def card_operation(card):
-    match = CARD_OP_RE.search(card)
-    if not match:
-        return None
-    value = match.group(1).strip().casefold()
-    if value in READ_OPS | WRITE_OPS:
-        return 'чтение' if value in READ_OPS else ('создание' if value in CREATE_OPS else 'изменение')
-    return 'неизвестно'
 
 
 def plan_path_errors(root, plan):
@@ -86,7 +72,7 @@ def plan_path_errors(root, plan):
 
 
 def branch_errors(root, intent, plan):
-    if not plan.startswith('<!-- sdlc-template: plan v7 -->') or not (root / '.git').exists():
+    if not plan.startswith(CARD_PLAN_MARKERS) or not (root / '.git').exists():
         return []
     rc, top, _ = git_run(['rev-parse', '--show-toplevel'], root)
     if rc or not top.strip() or Path(top.rstrip()).resolve() != root.resolve():
@@ -327,7 +313,7 @@ def history_files(d, n):
 
 
 def create(root, d, n, locator, current_diff, capture_baseline, profile=None, amend=False, owner=None, reason=None,
-           rebase=False):
+           rebase_tree=None, transfer_metadata=None):
     target = receipt_path(d, n)
     if amend:
         if not (target.is_file() or target.is_symlink()):
@@ -400,9 +386,9 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
         # Санкционированная замена квитанции допускает уже написанный код: проверка «пути
         # плана изменены до квитанции» относится к нетронутому дереву и для --amend снимается.
         touched = {record['path'] for record in patch_files(current_diff)}
-        if touched & planned and not amend and not rebase:
+        if touched & planned and not amend and rebase_tree is None:
             raise ValueError('До квитанции уже изменены пути плана; порядок не доказан. Сохрани отклонение в журнале')
-    else:
+    elif rebase_tree is None:
         previous = [path for path in d.glob(f'chunk-{int(n) - 1}-attempt-*-evidence.json')
                     if re.fullmatch(rf'chunk-{int(n) - 1}-attempt-\d+-evidence\.json', path.name)]
         if not previous:
@@ -423,7 +409,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     for name, operation in path_operations:
         if any(char in name for char in '*?['):
             raise ValueError(f'Укажи точный путь плана: {name}')
-        if amend or rebase:
+        if amend or rebase_tree is not None:
             # Код chunk уже написан — проверки «путь ещё не занят / уже существует»
             # относятся к нетронутому дереву и не применимы к замене квитанции или переносу базы.
             continue
@@ -483,6 +469,8 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
               'initial_diff_sha256': snapshot_base.digest(current_diff.encode('utf-8', errors='surrogateescape')),
               'contour': contour(read(d / 'intent.md', '')),
               'recorded_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    if transfer_metadata is not None:
+        record['transfer'] = transfer_metadata
     if (root / '.git').is_file():
         record['worktree_root'] = str(root.resolve())
     if selected_step:
@@ -512,7 +500,10 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
         tree = {}
         blobs = project_blob_store(root)
         blobs.mkdir(exist_ok=True)
-        for name, (data, mode) in snapshot_base.project_files(root, git_special=base['kind'] == 'git', d=d).items():
+        files = rebase_tree
+        if files is None:
+            files = snapshot_base.project_files(root, git_special=base['kind'] == 'git', d=d)
+        for name, (data, mode) in files.items():
             digest = snapshot_base.digest(data)
             blob = blobs / digest
             if blob.exists() or blob.is_symlink():

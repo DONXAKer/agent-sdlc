@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sdlc_common import (  # noqa: E402  — константы и разбор: один источник на все инструменты
-    ACTIONS, AXES, CHUNK_FILES, CHUNK_LINES, CONSTANTS, DEFAULT_BUDGET as _DEFAULT_BUDGET,
+    ACTIONS, AXES, CARD_PLAN_MARKERS, CHUNK_FILES, CHUNK_LINES, CONSTANTS, DEFAULT_BUDGET as _DEFAULT_BUDGET,
     MANDATORY_GATES as MANDATORY_FALLBACK, PLACEHOLDER, attempt_nums as _attempt_nums, claims_in as _claims_in,
     plan_approved, approval_line, size_explained, gate_configuration_errors, patch_files, DIFF_GIT, unquote_git_path, preparation_checks,
     readiness_verdict, readiness_ok, diffstat, content_diffstat, defect_class_catalog, defect_class_name, axis_outcome_kind,
@@ -75,7 +75,7 @@ PASSED_FIELD = re.compile(r'\*\*passed:\*\*[ \t]*([^\n]*)')
 ACCEPT_VERB_THEN_NAME = re.compile(
     r'^- \*\*Приёмка:\*\*\s*принял(?:а|и)?\s+[^\n·]+\s*·\s*\d{4}-\d{2}-\d{2}\s*$', re.M | re.I)
 ACCEPT_NAME_THEN_VERB = re.compile(
-    r'^- \*\*Приёмка:\*\*\s*(?!не\b)[^\n·]+?\s+принял(?:а|и)?\s*·\s*\d{4}-\d{2}-\d{2}\s*$', re.M | re.I)
+    r'^- \*\*Приёмка:\*\*[ \t]*(?![^\n·]*\bне\b)[^\n·]+?[ \t]+принял(?:а|и)?[ \t]*·[ \t]*\d{4}-\d{2}-\d{2}[ \t]*$', re.M | re.I)
 
 
 def passed_field(text):
@@ -675,7 +675,7 @@ def progress_errors(d, handoff, state=None, *, tree_ok=None):
 
 
 def uses_progress(d):
-    return (read(d / 'plan.md') or '').startswith('<!-- sdlc-template: plan v7 -->')
+    return (read(d / 'plan.md') or '').startswith(CARD_PLAN_MARKERS)
 
 
 def multi_chunk_context(d, plan, reports=()):

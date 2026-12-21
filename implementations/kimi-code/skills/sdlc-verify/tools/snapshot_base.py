@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import zlib
 from pathlib import Path, PurePosixPath
@@ -91,7 +92,7 @@ def safe_path(root, name, follow=True):
     return target
 
 
-def create(root, d):
+def create(root, d, git_base=None, planned_paths=(), new_paths=()):
     plan_path = d / 'plan.md'
     plan = read(plan_path, '')
     if kind_of(plan) != 'snapshot':
@@ -101,6 +102,33 @@ def create(root, d):
         raise ValueError('База уже создана или попытки начаты; создай новый виток')
     files = project_files(root, d=d)
     manifest = {'version': 1, 'kind': 'snapshot', 'files': {}, 'artifact_targets': artifact_targets(root, d)}
+    if git_base is not None:
+        rc, output, _ = git_run(['rev-parse', '--verify', f'{git_base}^{{commit}}'], root)
+        if rc:
+            raise ValueError('Новая Git-база не существует')
+        commit = output.strip()
+        manifest['git_base'] = commit
+        for name in sorted(set(planned_paths)):
+            safe_path(root, name)
+            rc, entry, _ = git_run(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', name], root)
+            if rc:
+                raise ValueError(f'Не удалось проверить путь новой Git-базы: {name}')
+            if not entry:
+                if name not in new_paths:
+                    raise ValueError(f'Путь плана отсутствует в новой Git-базе: {name}')
+                files.pop(name, None)
+                continue
+            header, separator, listed_path = entry.partition('\t')
+            fields = header.split()
+            if (not separator or listed_path.rstrip('\0') != name or len(fields) != 3
+                    or fields[0] not in ('100644', '100755') or fields[1] != 'blob'):
+                raise ValueError(f'Плановый путь не является обычным файлом в новой Git-базе: {name}')
+            if name in new_paths:
+                raise ValueError(f'Новый путь уже существует в Git-базе: {name}')
+            blob = subprocess.run(['git', 'cat-file', 'blob', fields[2]], cwd=root, capture_output=True)
+            if blob.returncode:
+                raise ValueError(f'Не удалось прочитать файл новой Git-базы: {name}')
+            files[name] = (blob.stdout, 0o755 if fields[0] == '100755' else 0o644)
     # Временный каталог находится рядом: rename публикует только полный снимок.
     with tempfile.TemporaryDirectory(dir=d, prefix='.snapshot-') as tmp:
         staging = Path(tmp) / 'base'

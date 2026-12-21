@@ -39,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_evidence
 from sdlc_common import (  # noqa: E402
-    ARTIFACTS_DIR, AXES, DEFAULT_BUDGET, PLACEHOLDER, PLAN_V7, attempt_nums, base_sha_of, enabled_gates,
+    ARTIFACTS_DIR, AXES, DEFAULT_BUDGET, PLACEHOLDER, CARD_PLAN_MARKERS, attempt_nums, base_sha_of, enabled_gates,
     command_of, git_out, plan_step_text, read,
 )
 
@@ -155,7 +155,7 @@ def step_context(d, number):
             links.add(row[0].split('-')[1])
     lines = [card]
     definitions = flow['claim_definitions'](read(d / 'intent.md', ''))
-    if plan.startswith(PLAN_V7) and (not ids or not ids.issubset(definitions)):
+    if plan.startswith(CARD_PLAN_MARKERS) and (not ids or not ids.issubset(definitions)):
         raise ValueError('Проверь связь шага с приёмочным листом')
     if ids and not ids.issubset(definitions):
         raise ValueError('Проверь связь шага с приёмочным листом')
@@ -230,7 +230,7 @@ def fill(stage: str, root: Path, slug: str, n: str, k: str, run: str) -> str:
         else:
             t = replace_row(t, "| ‹гейт› | ‹этап› |", [])
         selected = claims(intent)
-        if plan.startswith('<!-- sdlc-template: plan v7 -->'):
+        if plan.startswith(CARD_PLAN_MARKERS):
             flow = runpy.run_path(str(HERE / 'flow-verdict.py'))
             local_plan, local_intent = flow['chunk_context'](d, int(n))
             ids, errors = flow['claims_for_chunk'](local_plan, int(n), flow['claims_in'](local_intent),

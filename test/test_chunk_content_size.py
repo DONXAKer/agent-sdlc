@@ -26,6 +26,23 @@ def full_replace(path, old_lines, new_lines):
 
 
 class ChunkContentSizeTests(OpenIssueTests):
+    def test_explicit_refusal_is_not_human_acceptance(self):
+        self.assertFalse(flow.acceptance_recorded('- **Приёмка:** Иван не принял · 2026-12-21'))
+        self.assertTrue(flow.acceptance_recorded('- **Приёмка:** Иван принял · 2026-12-21'))
+
+    def test_moves_and_empty_lines_count(self):
+        patch = ('diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n'
+                 '@@ -1,3 +1,4 @@\n-same\n middle\n+same\n+\n last\n')
+        result = content_diffstat(patch)
+        self.assertEqual((result['added'], result['deleted']), (2, 1))
+
+    def test_repeated_full_replace_only_counts_changed_middle(self):
+        old = ['same'] * 10_000
+        new = list(old)
+        new[5000] = 'changed'
+        result = content_diffstat(full_replace('repeat.txt', old, new))
+        self.assertEqual((result['added'], result['deleted']), (1, 1))
+
     def test_full_replace_counts_actual_lines(self):
         old = [f'line {n}' for n in range(30)]
         new = list(old)

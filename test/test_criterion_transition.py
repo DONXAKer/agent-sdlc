@@ -53,6 +53,18 @@ class CriterionTransitionTests(unittest.TestCase):
         self.assertFalse(report['ok'])
         self.assertTrue(any('связи с критерием' in item or 'первичное свидетельство' in item for item in report['problems']))
 
+    def test_claim_binding_uses_exact_evidence(self):
+        for anchor in ('claim-2', 'claim-10'):
+            with self.subTest(anchor=anchor):
+                result = criterion_transition.validate_transition(record(evidence=[{'anchor': anchor}]))
+                self.assertFalse(result['ok'])
+
+    def test_procedure_requires_command_input_and_expectation(self):
+        invalid = record(reason='expected_run', procedure='command')
+        valid = record(reason='expected_run', procedure='command: pytest; input: candidate; expected: pass')
+        self.assertFalse(criterion_transition.validate_transition(invalid)['ok'])
+        self.assertTrue(criterion_transition.validate_transition(valid)['ok'])
+
     def test_manual_and_git_require_open_handoff_and_human_confirmation(self):
         open_manual = criterion_transition.validate_transition(record(
             reason='manual_observation', observation='', evidence=[], handoff_open=True))

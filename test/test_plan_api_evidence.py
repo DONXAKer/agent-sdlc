@@ -101,6 +101,40 @@ class PlanApiEvidenceTests(fixtures.ContextEvidenceTests):
         ok, evidence = verify_plan_external_api(self.root, plan)
         self.assertTrue(ok, evidence)
 
+    def test_java_source_call_does_not_require_external_evidence(self):
+        source = self.root / 'src/main/java/demo/Internal.java'
+        source.parent.mkdir(parents=True)
+        source.write_text('package demo; class Internal {}', encoding='utf-8')
+        self.assertTrue(verify_plan_external_api(self.root, self.plan_with('demo.Internal.run()', evidence=False))[0])
+
+    def test_maven_resolves_dependency_property(self):
+        (self.root / 'requirements.txt').unlink()
+        (self.root / 'pom.xml').write_text(
+            '<project><properties><store.version>1.2.3</store.version></properties><dependencies>'
+            '<dependency><artifactId>storelib</artifactId><version>${store.version}</version></dependency>'
+            '</dependencies></project>', encoding='utf-8')
+        self.assertTrue(verify_plan_external_api(self.root, self.plan_with('demo.Store.open()'))[0])
+
+    def test_nested_type_and_variable_argument(self):
+        index_path = self.root / 'api-index.json'
+        if not index_path.is_file():
+            index_path = self.root / '.sdlc/project/api-index.json'
+        index = json.loads(index_path.read_text(encoding='utf-8'))
+        index['storelib']['types']['demo.Store.Entry'] = {
+            'constructors': ['()'], 'methods': ['open(Config)'],
+        }
+        index_path.write_text(json.dumps(index), encoding='utf-8')
+        for expression, signature in [('new demo.Store.Entry()', '()'),
+                                      ('demo.Store.Entry.open(config)', 'open(Config)')]:
+            plan = self.plan_with(expression, evidence=False) + (
+                '\n## Внешний API\n| Версия | FQN | Сигнатура | Источник |\n|---|---|---|---|\n'
+                f'| 1.2.3 | demo.Store.Entry | {signature} | api-index.json |\n'
+            )
+            result = verify_plan_external_api(self.root, plan)
+            self.assertTrue(result[0], result)
+        self.assertFalse(verify_plan_external_api(
+            self.root, self.plan_with('demo.Store.Entry.missing()', evidence=False))[0])
+
 
 if __name__ == '__main__':
     unittest.main()

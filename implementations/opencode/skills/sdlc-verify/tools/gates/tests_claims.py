@@ -154,6 +154,23 @@ def junit_tags(java_lines, added_positions):
             yield path, line, ids, host
 
 
+def junit_tags_in_candidate(root, java_lines, added_positions):
+    """Восстанови блок аннотаций из проверяемого файла, если диапазона патча не хватило."""
+    for path, line, ids, host in junit_tags(java_lines, added_positions):
+        declaration = (java_lines[host[0]][1], host[1]) if host else None
+        if declaration is None:
+            candidate = (root / path).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                lines = read(candidate, "").splitlines()
+                visible = [(number, value) for file, number, value in java_lines if file == path]
+                if all(0 < number <= len(lines) and lines[number - 1] == value for number, value in visible):
+                    full = [(path, number, value) for number, value in enumerate(lines, start=1)]
+                    declaration = next(((full[match[3][0]][1], match[3][1])
+                                        for match in junit_tags(full, {(path, line)})
+                                        if match[1] == line and match[3]), None)
+        yield path, line, ids, declaration
+
+
 def main() -> int:
     if len(sys.argv) != 4:
         print(__doc__)
@@ -204,20 +221,20 @@ def main() -> int:
             continue
         for cid in sorted(ids):
             if junit:
-                junit_mapped.add((java_positions[path, ln], cid))
+                junit_mapped.add((path, ln, cid))
             if cid not in intent_claims:
                 unknown.append(f"{path}:{ln} — {name} → {cid} нет в задаче")
             mapping.setdefault(cid, []).append(name)
     added_positions = {(path, line) for path, line, _ in added}
-    for path, ln, ids, host in junit_tags(java_lines, added_positions):
-        if not host:
+    for path, ln, ids, declaration in junit_tags_in_candidate(root, java_lines, added_positions):
+        if not declaration:
             without.append(f"{path}:{ln} — тег без декларации теста")
             continue
-        test_at, name = host
+        test_line, name = declaration
         for cid in sorted(ids):
-            if (test_at, cid) in junit_mapped:
+            if (path, test_line, cid) in junit_mapped:
                 continue
-            junit_mapped.add((test_at, cid))
+            junit_mapped.add((path, test_line, cid))
             if cid not in intent_claims:
                 unknown.append(f"{path}:{ln} — {name} → {cid} нет в задаче")
             mapping.setdefault(cid, []).append(name)

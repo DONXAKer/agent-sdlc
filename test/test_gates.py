@@ -418,6 +418,19 @@ class TestsClaimsTests(Base):
             self.assertEqual(rc, expected, out)
             self.assertEqual("existing" in out, index == 3, out)
 
+    def test_junit_tag_with_annotation_longer_than_patch_context(self):
+        path = 'src/test/java/XTest.java'
+        before = ['@Test', '@DisplayName(', '    "один"', '    + "два"', '    + "три"',
+                  '    + "четыре"', ')', 'void existing() {}']
+        after = [*before[:-1], '@Tag("claim-2")', before[-1]]
+        source = self.root / path
+        source.parent.mkdir(parents=True)
+        source.write_text('\n'.join(after) + '\n', encoding='utf-8')
+        changed = self.write_patch({path: (before, after)})
+        rc, _, out = run('tests_claims.py', self.root, 'S-1', changed)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('existing', out)
+
     def test_junit_tag_after_test_annotation(self):
         p = self.write_patch({"src/test/java/XTest.java": (["x"], ["x", "@Test", "@Tag(\"claim-2\")",
                                                                      "void replayReturnsFirst() {", "}"])})

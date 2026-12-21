@@ -101,13 +101,14 @@ from sdlc_common import (  # noqa: E402
 import snapshot_base
 import chunk_preconditions
 import cycle_rebase
+import cycle_transfer
 import gate_evidence
-from sdlc_common import execution_lock, require_execution_owner, watch_execution_owner
+from sdlc_common import CARD_PLAN_MARKERS, execution_lock, planned_paths, require_execution_owner, watch_execution_owner
 import profile_guard
 
 TOOL = "attempt-evidence.py"
-VERSION = 3
-CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "prepare-amend", "rebase-cycle", "run-gate", "snapshot", "verify", "write")
+VERSION = 4
+CAPABILITIES = ("amend-readiness", "baseline", "compare", "git", "preflight", "prepare", "prepare-amend", "rebase-cycle", "run-gate", "snapshot", "snapshot-git-base", "transfer", "verify", "write")
 
 
 def write_bytes_text(path: Path, text: str):
@@ -192,7 +193,7 @@ def record_attempt(d, n, k, record):
     """Заполни только механическую строку. Существующую запись оператора сохраняй."""
     journal = d / f'chunk-{n}-journal.md'
     if (not journal.is_file() or journal.is_symlink()
-            or not read(d / 'plan.md', '').startswith('<!-- sdlc-template: plan v7 -->')):
+            or not read(d / 'plan.md', '').startswith(CARD_PLAN_MARKERS)):
         return
     text = journal.read_text(encoding='utf-8')
     table = re.search(r'(?m)^## Попытки[ \t]*\n\s*(?:^\|[^\n]*\|[ \t]*(?:\n|$))+', text)
@@ -471,6 +472,7 @@ def main() -> int:
     b.add_argument("root"); b.add_argument("slug"); b.add_argument("n")
     s = sub.add_parser('snapshot')
     s.add_argument('root'); s.add_argument('slug')
+    s.add_argument('--git-base', help='Коммит для исходных версий плановых файлов')
     p = sub.add_parser('prepare')
     p.add_argument('root'); p.add_argument('slug'); p.add_argument('n'); p.add_argument('--locator', required=True)
     p.add_argument('--amend', action='store_true',
@@ -478,6 +480,10 @@ def main() -> int:
                         'связывает новую через supersedes')
     p.add_argument('--owner', help='Владелец решения о замене квитанции (требуется с --amend)')
     p.add_argument('--reason', help='Причина замены квитанции (требуется с --amend)')
+    p.add_argument('--transfer-from', help='Slug исходного витка для переноса в снимок')
+    p.add_argument('--source-chunk', type=int, default=None)
+    p.add_argument('--source-attempt', type=int, default=None)
+    p.add_argument('--new-git-base', help='Git-база, закреплённая в снимке')
     r = sub.add_parser('rebase-cycle', help='Перенеси непринятый chunk на новую Git-базу')
     r.add_argument('root'); r.add_argument('slug'); r.add_argument('n'); r.add_argument('k')
     r.add_argument('--new-slug', required=True)
@@ -548,13 +554,31 @@ def main() -> int:
                 print(f'Отличия рабочего дерева от Git HEAD: {len(snapshot_status.splitlines())} путей')
                 paths = diffstat(current)['paths']
                 print(f'Изменения относительно снимка: {len(paths)} путей' + (': ' + ', '.join(paths) if paths else ''))
+            transferred_tree = transfer_metadata = None
+            if a.transfer_from:
+                if (a.amend or int(a.n) != 1 or a.source_attempt is None or a.source_attempt < 1
+                        or (a.source_chunk is not None and a.source_chunk < 1) or not a.new_git_base
+                        or not re.fullmatch(r'[\w.-]+', a.transfer_from)
+                        or a.transfer_from in ('.', '..', a.slug)):
+                    raise ValueError('Перенос требует другой исходный виток, исходную попытку, Git-базу и первый chunk')
+                transferred_tree, transfer_metadata = cycle_transfer.prepare_transfer(
+                    root, a.transfer_from, a.source_chunk or 1, a.source_attempt, a.slug, 1, a.new_git_base)
+            elif any(value is not None for value in (a.source_chunk, a.source_attempt, a.new_git_base)):
+                raise ValueError('Параметры исходной попытки требуют --transfer-from')
             receipt = chunk_preconditions.create(root, d, a.n, a.locator, current,
                                                  lambda: baseline_mode(root, a.slug, a.n, snapshot_status),
-                                                 profile=profile, amend=a.amend, owner=a.owner, reason=a.reason)
+                                                 profile=profile, amend=a.amend, owner=a.owner, reason=a.reason,
+                                                 rebase_tree=transferred_tree, transfer_metadata=transfer_metadata)
         print(json.dumps(receipt, ensure_ascii=False))
         return 0
     if a.mode == 'snapshot':
-        print(json.dumps({'kind': 'snapshot', 'id': snapshot_base.create(root, root / ARTIFACTS_DIR / a.slug)}))
+        d = root / ARTIFACTS_DIR / a.slug
+        paths = list(planned_paths(read(d / 'plan.md', ''), root)) if a.git_base else []
+        with execution_lock(snapshot_base.safe_path(root, '.sdlc/.gate-run.lock')):
+            snapshot_id = snapshot_base.create(root, d, git_base=a.git_base,
+                                               planned_paths=[name for name, _ in paths],
+                                               new_paths={name for name, op in paths if op == '[new]'})
+        print(json.dumps({'kind': 'snapshot', 'id': snapshot_id}))
         return 0
     if a.mode == "write":
         if a.force and a.resume:

@@ -44,6 +44,17 @@ class PlanFileOperationTests(unittest.TestCase):
         errors = chunk_preconditions.plan_path_errors(self.root, text)
         self.assertTrue(any('[new]' in item for item in errors), errors)
 
+    def test_read_only_card_does_not_grant_write_scope(self):
+        text = plan(
+            '### Шаг 1 — Прочитать\n- файл: source.py (существующий)\n- операция: чтение\n'
+            '- chunk: 1\n- оценка строк: 0\n- закрывает: нет\n'
+            '### Шаг 2 — Изменить\n- файл: app.py (существующий)\n- операция: изменение\n'
+            '- chunk: 1\n- оценка строк: 2\n- закрывает: claim-1\n',
+            [('app.py', 'изменить')],
+        ).replace('plan v7', 'plan v8')
+        self.assertEqual(chunk_preconditions.plan_path_errors(self.root, text), [])
+        self.assertEqual(chunk_preconditions.chunk_assignments(text)[1]['paths'], {'app.py'})
+
     def test_api_constraint_keeps_implementation_write(self):
         text = plan(
             '### Шаг 1 — Изменить алгоритм без изменения API\n'

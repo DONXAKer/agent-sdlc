@@ -30,6 +30,13 @@ PLAN_OK = '''### Шаг 1 — Задать timeout
 
 
 class DecisionScopeTests(unittest.TestCase):
+    def test_incomplete_or_differently_cased_scope_is_rejected(self):
+        for link in ('ответ-1', 'ответ-1 · область: BILLING.TIMEOUT · редакция: 1'):
+            plan = PLAN_OK.replace('ответ-1 · область: billing.timeout · редакция: 1', link)
+            self.assertFalse(decision_scope.check_links(V2, plan)['ok'])
+        missing_quote = V2.replace('1 | timeout = 8 s | ничего', '1 | | ничего')
+        self.assertFalse(decision_scope.check_links(missing_quote, PLAN_OK)['ok'])
+
     def test_same_wording_does_not_transfer_across_scopes(self):
         plan = PLAN_OK.replace('решение: ответ-1 · область: billing.timeout',
                                'решение: ответ-1 · область: catalog.timeout')

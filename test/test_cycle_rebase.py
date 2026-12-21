@@ -119,6 +119,58 @@ class CycleRebaseTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('До квитанции уже изменены пути плана', result.stderr + result.stdout)
 
+    def test_rebase_rejects_changed_content_with_same_paths(self):
+        self.commit_independent()
+        (self.root / 'app.py').write_text('answer = 999\n', encoding='utf-8')
+        result = self.rebase()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('отличается от перенесённого патча задачи', result.stderr + result.stdout)
+
+    def test_rebase_rejects_changed_source_receipt(self):
+        self.commit_independent()
+        receipt = json.loads(self.source_receipt)
+        receipt['status'] = 'invalid'
+        (self.d / '.chunk-1-preconditions.json').write_text(json.dumps(receipt), encoding='utf-8')
+        result = self.rebase()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('квитанция не подтверждена evidence', result.stderr + result.stdout)
+
+    def test_rebase_preserves_preparation_tree_for_second_chunk(self):
+        (self.d / 'chunk-2-journal.md').write_text('Подготовка.', encoding='utf-8')
+        prepared = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-1', 2, '--locator', 'locator.md')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        (self.root / 'app.py').write_text('answer = 3\n', encoding='utf-8')
+        attempt = self.tool('attempt-evidence.py', 'write', self.root, 'T-1', 2, 1, '--tests-cmd', 'git --version')
+        self.assertEqual(attempt.returncode, 0, attempt.stdout + attempt.stderr)
+        self.commit_independent()
+        result = self.tool('attempt-evidence.py', 'rebase-cycle', self.root, 'T-1', 2, 1,
+                           '--new-slug', 'T-2', '--reason', 'независимое изменение базы')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        attempt = self.tool('attempt-evidence.py', 'write', self.root, 'T-2', 2, 1, '--tests-cmd', 'git --version')
+        self.assertEqual(attempt.returncode, 0, attempt.stdout + attempt.stderr)
+        patch = (self.root / '.sdlc/T-2/chunk-2-attempt-1-chunk.patch').read_text(encoding='utf-8')
+        self.assertIn('-answer = 2', patch)
+        self.assertIn('+answer = 3', patch)
+
+    def test_snapshot_transfer_cli_preserves_patch(self):
+        new_base = self.commit_independent()
+        target = self.root / '.sdlc/T-2'
+        target.mkdir()
+        for name in ('intent.md', 'readiness.md', 'locator.md', 'chunk-1-journal.md'):
+            (target / name).write_bytes((self.d / name).read_bytes())
+        plan = (self.d / 'plan.md').read_text(encoding='utf-8')
+        (target / 'plan.md').write_text(plan.replace(self.base, new_base).replace(
+            'Вид базы:** git', 'Вид базы:** snapshot'), encoding='utf-8')
+        result = self.tool('attempt-evidence.py', 'snapshot', self.root, 'T-2', '--git-base', new_base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.tool('attempt-evidence.py', 'prepare', self.root, 'T-2', 1, '--locator', 'locator.md',
+                           '--transfer-from', 'T-1', '--source-attempt', 1, '--new-git-base', new_base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write(slug='T-2')
+        patch = (target / 'chunk-1-attempt-1-chunk.patch').read_text(encoding='utf-8')
+        self.assertIn('-answer = 1', patch)
+        self.assertIn('+answer = 2', patch)
+
     def test_unrelated_history_is_rejected(self):
         self.git('checkout', '--orphan', 'other')
         self.git('add', '-A')

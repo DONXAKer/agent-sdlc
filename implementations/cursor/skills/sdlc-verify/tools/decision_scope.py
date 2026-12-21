@@ -56,11 +56,11 @@ def parse_decisions(text: str | None) -> dict:
         raw_id = row.get('id') or row.get('#') or ''
         scope = (row.get('область') or '').strip()
         revision = (row.get('редакция') or '').strip()
-        quote = (row.get('цитата') or row.get('исходная цитата') or answer).strip()
+        quote = (row.get('цитата') or row.get('исходная цитата') or '').strip()
         decision_id = raw_id if ID_RE.fullmatch(raw_id) else ''
-        if result['version'] < 2 or not decision_id or not scope or not revision:
+        if result['version'] < 2 or not decision_id or not scope or not revision.isdigit() or not quote:
             result['gaps'].append(
-                f'строка «{question}» не имеет однозначной связи ID/область/редакция')
+                f'строка «{question}» не имеет однозначной связи ID/область/редакция/цитата')
             if not decision_id:
                 continue
         result['decisions'].append({
@@ -120,7 +120,7 @@ def plan_links(plan: str) -> list[dict]:
 def check_links(clarification: str | None, plan: str, current_revision: int | None = None) -> dict:
     parsed = parse_decisions(clarification)
     links = plan_links(plan)
-    problems = []
+    problems = list(parsed['gaps']) if parsed['version'] >= 2 else []
     decisions = {item['id'].casefold(): item for item in parsed['decisions']}
     for link in links:
         for ref in link['refs']:
@@ -128,7 +128,9 @@ def check_links(clarification: str | None, plan: str, current_revision: int | No
             if decision is None:
                 problems.append(f"{ref['id']} ↔ шаг {link['step']}: решение отсутствует")
                 continue
-            if decision['scope'] and ref['scope'] and decision['scope'].casefold() != ref['scope'].casefold():
+            if parsed['version'] >= 2 and (not ref['scope'] or ref['revision'] is None):
+                problems.append(f"{ref['id']} ↔ шаг {link['step']}: укажи область и редакцию решения")
+            if decision['scope'] and ref['scope'] and decision['scope'] != ref['scope']:
                 problems.append(
                     f"{ref['id']} ↔ шаг {link['step']}: область «{ref['scope']}» не совпадает с «{decision['scope']}»")
             if current_revision and decision['revision'] and decision['revision'] != current_revision:
@@ -148,20 +150,6 @@ def check_links(clarification: str | None, plan: str, current_revision: int | No
                 if expected['value'] in link['text'] and expected['value'] not in link['action']:
                     problems.append(
                         f"{ref['id']} ↔ шаг {link['step']}: верное число есть только в описании")
-    # одинаковая формулировка не переносит согласие между областями
-    by_answer = {}
-    for item in parsed['decisions']:
-        by_answer.setdefault(item['answer'].casefold(), []).append(item)
-    for link in links:
-        for ref in link['refs']:
-            decision = decisions.get(ref['id'].casefold())
-            if not decision:
-                continue
-            twins = [item for item in by_answer.get(decision['answer'].casefold(), [])
-                     if item['id'] != decision['id'] and item['scope'] and item['scope'] != decision['scope']]
-            if twins and ref['scope'] and ref['scope'].casefold() != decision['scope'].casefold():
-                problems.append(
-                    f"{ref['id']} ↔ шаг {link['step']}: согласие не переносится на другую область")
     return {
         'ok': not problems,
         'readable': True,

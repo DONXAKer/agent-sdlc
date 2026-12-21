@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -52,8 +53,10 @@ def _has_procedure(record: dict) -> bool:
     procedure = record.get('procedure')
     if isinstance(procedure, dict):
         return all(_text(procedure.get(key)) for key in ('command', 'input', 'expected'))
-    text = _text(procedure)
-    return bool(text) and ('команда' in text.casefold() or 'command' in text.casefold() or '→' in text)
+    fields = re.fullmatch(
+        r'(?:команда|command):\s*(.+?)[;\n]\s*(?:вход|input):\s*(.+?)[;\n]\s*'
+        r'(?:ожидание|expected):\s*(.+)', _text(procedure), re.I)
+    return bool(fields and all(part.strip() for part in fields.groups()))
 
 
 def _claim_linked(record: dict) -> bool:
@@ -61,14 +64,20 @@ def _claim_linked(record: dict) -> bool:
     evidence = record.get('evidence') or []
     if not claim or not isinstance(evidence, list) or not evidence:
         return False
+    identifier = re.compile(rf'(?<![\w-]){re.escape(claim)}(?![\w-])')
     for item in evidence:
         if isinstance(item, dict):
-            blob = ' '.join(_text(item.get(key)) for key in ('claim_id', 'anchor', 'path'))
+            declared = _text(item.get('claim_id'))
+            if declared:
+                if declared == claim:
+                    return True
+                continue
+            blob = _text(item.get('anchor'))
         else:
             blob = _text(item)
-        if claim in blob:
+        if identifier.search(blob):
             return True
-    return _text(record.get('observation')).find(claim) >= 0
+    return False
 
 
 def validate_transition(record: dict | None) -> dict:

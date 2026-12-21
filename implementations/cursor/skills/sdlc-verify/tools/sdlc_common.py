@@ -155,6 +155,7 @@ def plan_cards(plan):
 
 
 PLAN_V7 = '<!-- sdlc-template: plan v7 -->'
+CARD_PLAN_MARKERS = (PLAN_V7, '<!-- sdlc-template: plan v8 -->')
 PLAN_V6 = '<!-- sdlc-template: plan v6 -->'
 
 
@@ -177,7 +178,7 @@ def numbered_plan_steps(plan):
 
 def uses_numbered_v6_steps(plan):
     visible = plan_without_fences(plan)
-    if (plan or '').startswith(PLAN_V7):
+    if (plan or '').startswith(CARD_PLAN_MARKERS):
         return False
     if re.search(r'(?m)^### Шаг [1-9]\d*[ \t]+', visible):
         return False
@@ -188,7 +189,7 @@ def plan_step_text(plan, number):
     """Выбери карточку v7 или нумерованный текстовый шаг v6 без правки плана."""
     visible = plan_without_fences(plan)
     cards = re.findall(rf'(?ms)^### Шаг {int(number)}[ \t]+.*?(?=^#{{1,3}} |\Z)', visible)
-    if (plan or '').startswith(PLAN_V7) or cards:
+    if (plan or '').startswith(CARD_PLAN_MARKERS) or cards:
         if len(cards) != 1:
             raise ValueError('Нужна одна карточка выбранного шага')
         return cards[0].strip()
@@ -266,6 +267,17 @@ def parse_line_estimate(raw):
     raise ValueError('проверь оценку числа изменённых строк')
 
 
+def card_operation(card):
+    match = re.search(r'(?im)^-[ \t]+(?:операция|operation):[ \t]*([^\n]+)$', card)
+    if not match:
+        return None
+    names = {'read': 'чтение', 'change': 'изменение', 'create': 'создание'}
+    value = match.group(1).strip().casefold()
+    if value in names.values():
+        return value
+    return names.get(value, 'неизвестно')
+
+
 def chunk_assignments(plan):
     """Прочитай пути, оценку строк и claims из карточек с явным номером chunk."""
     cards = plan_cards(plan)
@@ -287,13 +299,15 @@ def chunk_assignments(plan):
         except ValueError:
             raise ValueError(f'Карточка {index}: проверь номер chunk и оценку числа изменённых строк') from None
         path = re.sub(r'[ \t]+\((?:новый|существующий)\)$', '', field('файл')).strip('`')
-        if path not in planned:
+        reading = card_operation(card) == 'чтение'
+        if not reading and path not in planned:
             raise ValueError(f'Карточка {index}: путь «{path}» отсутствует в files_to_touch')
         closure = field('закрывает')
         if not re.fullmatch(r'нет|claim-\d+(?:\s*,\s*claim-\d+)*\.?', closure):
             raise ValueError(f'Карточка {index}: укажи «закрывает: нет» или список claim-ID')
         group = chunks.setdefault(int(number), {'paths': set(), 'lines': 0, 'claims': set()})
-        group['paths'].add(path)
+        if not reading:
+            group['paths'].add(path)
         group['lines'] += lines
         group['claims'].update(claims_in(closure))
     if max(chunks) != len(chunks):
@@ -429,19 +443,54 @@ def _v6_size_cause(reason):
     return False
 
 
-API_CALL = re.compile(
-    r"\b([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w+)(?:#|\.)([A-Za-z_]\w*)\s*\(([^)]*)\)")
-API_CTOR = re.compile(
-    r"\bnew\s+([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w+)\s*\(([^)]*)\)")
+API_TYPE = r"[a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w*(?:\.[A-Z]\w*)*"
+API_CALL = re.compile(rf"\b({API_TYPE})(?:#|\.)([A-Za-z_]\w*)\s*\(([^)]*)\)")
+API_CTOR = re.compile(rf"\bnew\s+({API_TYPE})\s*\(([^)]*)\)")
 
 
 def plan_external_apis(plan):
     found = []
+    constructors = list(API_CTOR.finditer(plan or ""))
     for match in API_CALL.finditer(plan or ""):
-        found.append((match.group(1), f"{match.group(2)}({match.group(3).strip()})"))
-    for match in API_CTOR.finditer(plan or ""):
+        if not any(item.start() <= match.start() < item.end() for item in constructors):
+            found.append((match.group(1), f"{match.group(2)}({match.group(3).strip()})"))
+    for match in constructors:
         found.append((match.group(1), f"({match.group(2).strip()})"))
     return list(dict.fromkeys(found))
+
+
+def _resolve_pom_property(value, properties):
+    seen = set()
+    pattern = re.compile(r"\$\{([^{}]+)\}")
+    while value not in seen:
+        seen.add(value)
+        resolved = pattern.sub(lambda match: properties.get(match.group(1), match.group()), value)
+        if resolved == value or len(resolved) > 4096:
+            break
+        value = resolved
+    return value
+
+
+def _local_java_type(root, fqn):
+    parts = fqn.split(".")
+    outer = next(index for index, part in enumerate(parts) if part[0].isupper())
+    relative = Path(*parts[:outer], parts[outer] + ".java")
+    return any(path.is_file() for path in Path(root).glob(f"**/src/*/java/{relative.as_posix()}"))
+
+
+def _api_signature_shape(signature):
+    name, _, args = signature.partition("(")
+    args = args.removesuffix(")").strip()
+    depth = 0
+    arity = int(bool(args))
+    for char in args:
+        if char in "<([{":
+            depth += 1
+        elif char in ">)]}":
+            depth -= 1
+        elif char == "," and not depth:
+            arity += 1
+    return name, arity
 
 
 def project_dependency_versions(root):
@@ -454,15 +503,22 @@ def project_dependency_versions(root):
         except ET.ParseError:
             project = ET.Element("project")
         dependencies = project.findall("{*}dependencies/{*}dependency")
+        properties = {}
+        for element in project.findall("{*}properties/*"):
+            properties[element.tag.rsplit("}", 1)[-1]] = (element.text or "").strip()
+        for key in ("groupId", "artifactId", "version"):
+            properties[f"project.{key}"] = project.findtext(f"{{*}}{key}", "").strip()
         for profile in project.findall("{*}profiles/{*}profile"):
             active = profile.findtext("{*}activation/{*}activeByDefault", "")
             if active.strip().lower() == "true":
                 dependencies.extend(profile.findall("{*}dependencies/{*}dependency"))
+                for element in profile.findall("{*}properties/*"):
+                    properties[element.tag.rsplit("}", 1)[-1]] = (element.text or "").strip()
         for dependency in dependencies:
             artifact = dependency.findtext("{*}artifactId", "").strip()
             version = dependency.findtext("{*}version", "").strip()
             if artifact and version:
-                versions[artifact] = version
+                versions[artifact] = _resolve_pom_property(version, properties)
     for name in ("build.gradle", "build.gradle.kts"):
         path = root / name
         if path.is_file():
@@ -530,7 +586,8 @@ def _indexed_api_dependencies(index, version, fqn, signature):
 
 def verify_plan_external_api(root, plan):
     """Сверь предложенный внешний API с версией зависимости и первичным свидетельством."""
-    proposed = plan_external_apis(plan)
+    proposed = [(fqn, signature) for fqn, signature in plan_external_apis(plan)
+                if not _local_java_type(root, fqn)]
     evidence = plan_api_evidence(plan)
     if not proposed and not evidence:
         return True, "внешний API в плане не заявлен"
@@ -539,7 +596,9 @@ def verify_plan_external_api(root, plan):
     problems = []
     evidenced = {(row["fqn"], row["signature"]) for row in evidence}
     for fqn, signature in proposed:
-        if (fqn, signature) not in evidenced:
+        alternatives = {candidate for name, candidate in evidenced if name == fqn
+                        and _api_signature_shape(candidate) == _api_signature_shape(signature)}
+        if (fqn, signature) not in evidenced and len(alternatives) != 1:
             problems.append(f"{fqn} {signature}: не проверен")
     for row in evidence:
         fqn, signature = row["fqn"], row["signature"]
@@ -563,7 +622,7 @@ def size_explained(plan):
     field = re.search(rf"^[ \t]*(?:[-*] +)?(?:\*\*)?{label}\**[ \t]*[:—–-]\**[ \t]*(.+)$", text, re.I | re.M)
     section = re.search(rf"^#{{2,6}} +{label}[ \t]*\n(.*?)(?=^#|\Z)", text, re.I | re.M | re.S)
     v6 = (plan or "").startswith(PLAN_V6)
-    v7 = (plan or "").startswith(PLAN_V7)
+    v7 = (plan or "").startswith(CARD_PLAN_MARKERS)
     for match in (field, section):
         reason = match.group(1) if match else ""
         if v6:
@@ -1486,18 +1545,24 @@ def diffstat(patch: str):
     }
 
 
-def _text_lines(text: str):
-    """Строки для размера: LF, CRLF и одиночный CR считаются одной границей строки."""
-    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    if normalized.endswith("\n"):
-        normalized = normalized[:-1]
-    return normalized.split("\n") if normalized else []
+def _patch_text_lines(lines):
+    return [part for line in lines for part in line.removesuffix("\r").split("\r")]
 
 
 def _line_delta(removed, added):
     import difflib
-    old = _text_lines("\n".join(removed))
-    new = _text_lines("\n".join(added))
+    old = _patch_text_lines(removed)
+    new = _patch_text_lines(added)
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    while len(old) > start and len(new) > start and old[-1] == new[-1]:
+        old.pop()
+        new.pop()
+    old, new = old[start:], new[start:]
+    # При большой непохожей замене сохрани верхнюю оценку без квадратичного поиска.
+    if len(old) * len(new) > 1_000_000:
+        return len(new), len(old)
     plus = minus = 0
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes():
         if tag == "replace":
@@ -1521,7 +1586,7 @@ def content_diffstat(patch: str):
         m = DIFF_GIT.match(ln)
         if m:
             b = m.group(3) if m.group(3) is not None else m.group(4)
-            cur = {"path": unquote_git_path(b or ""), "removed": [], "added": []}
+            cur = {"path": unquote_git_path(b or ""), "blocks": []}
             files.append(cur)
             in_header = True
             continue
@@ -1535,13 +1600,22 @@ def content_diffstat(patch: str):
                 if tgt != "/dev/null" and (tgt.startswith("b/") or tgt.startswith('"b/')):
                     cur["path"] = unquote_git_path(tgt)[2:] if not tgt.startswith('"') else unquote_git_path(tgt)[2:]
             continue
-        if ln.startswith("@@") or ln.startswith("\\"):
+        if ln.startswith("@@") or ln.startswith(" "):
+            if cur["blocks"] and any(cur["blocks"][-1]):
+                cur["blocks"].append(([], []))
             continue
+        if not ln.startswith(("+", "-")):
+            continue
+        if not cur["blocks"]:
+            cur["blocks"].append(([], []))
         if ln.startswith("+"):
-            cur["added"].append(ln[1:])
-        elif ln.startswith("-"):
-            cur["removed"].append(ln[1:])
-    measured = {item["path"]: _line_delta(item["removed"], item["added"]) for item in files}
+            cur["blocks"][-1][1].append(ln[1:])
+        else:
+            cur["blocks"][-1][0].append(ln[1:])
+    measured = {}
+    for item in files:
+        counts = [_line_delta(removed, added) for removed, added in item["blocks"]]
+        measured[item["path"]] = tuple(sum(count[i] for count in counts) for i in range(2))
     per_file = {}
     added = deleted = 0
     for path, info in raw["per_file"].items():

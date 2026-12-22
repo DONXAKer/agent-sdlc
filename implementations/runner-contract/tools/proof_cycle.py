@@ -1,5 +1,6 @@
 """Проверка записей C. Запуск из каталога витка с доверенными свидетельствами."""
 import argparse
+import re
 import os
 import tempfile
 import hashlib
@@ -38,6 +39,26 @@ def validate(state, root):
     for c in claims:
         require(all(isinstance(c.get(k), str) and c[k].strip() for k in ("observationInterface", "action")),
                 "Укажите интерфейс и действие для " + c["id"])
+    deps = contract.get("dependencies", [])
+    require(isinstance(deps, list) and len(deps) <= 16, "Неверный список зависимостей")
+    dep_ids = set()
+    for dep in deps:
+        require(isinstance(dep, dict) and isinstance(dep.get("id"), str) and isinstance(dep.get("type"), str)
+                and isinstance(dep.get("version"), str), "Неполное объявление зависимости")
+        version = dep["version"]
+        require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", dep["id"]) is not None
+                and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", dep["type"]) is not None
+                and dep["id"] not in dep_ids, "Неверный или повторный идентификатор зависимости")
+        dep_ids.add(dep["id"])
+        require(0 < len(version) <= 128 and version.strip() == version and " " not in version
+                and not any(ch.isspace() or ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in version)
+                and version.lower() != "latest" and not version.lower().endswith(":latest") and version != "*",
+                "Версия зависимости не закреплена")
+        if "port" in dep:
+            require(type(dep["port"]) is int and 1 <= dep["port"] <= 65535, "Неверный порт зависимости")
+        for field in ("readiness", "cleanup"):
+            if field in dep:
+                require(isinstance(dep[field], str) and dep[field].strip() and len(dep[field]) <= 500, "Пустое описание зависимости")
     allowed = set(contract["allowed"])
     require(not allowed.intersection(contract["protected"]), "Конфликт области записи")
     for path in allowed:
@@ -113,6 +134,30 @@ def validate(state, root):
                 if step >= 6:
                     require(result[key]["passed"] is True, "Проверка не пройдена")
         require(set(state["gates"]) >= {"scope", "secrets", "regression", "antiBypass", "project"}, "Нет гейтов")
+        profile = contract.get("verificationProfile")
+        require(profile in (None, "independent-v1"), "Неизвестный профиль")
+        if profile:
+            coverage = contract.get("coverage", {})
+            require(set(coverage) == ids and all(isinstance(lines, list) and lines and all(
+                isinstance(s, str) and s.strip() and s in contract["task"] for s in lines)
+                for lines in coverage.values()), "Неполное покрытие задачи")
+            checks = contract.get("protectedChecks")
+            require(isinstance(checks, list) and checks and set(checks) <= set(contract["protected"]),
+                    "Нет защищённых проверок")
+            seen = set()
+            for kind in ("regression", "compatibility"):
+                ref = state["gates"].get(kind)
+                require(ref, "Нет отдельного гейта " + kind)
+                evidence(ref, rev)
+                rows = json.loads((root / ref["path"]).read_text(encoding="utf-8"))
+                require(isinstance(rows, list) and rows and all(
+                    row["kind"] == kind and row["passed"] is True for row in rows), "Проверка не пройдена")
+                require([row["command"] for row in rows] == [g["command"] for g in contract[kind]],
+                        "Команды не совпали")
+                for row in rows:
+                    cmd = row["command"].strip()
+                    require(cmd and cmd not in seen and "/opt/proof/check" not in cmd, "Повтор проверки")
+                    seen.add(cmd)
         for gate in state["gates"].values():
             evidence(gate, rev)
             require(step == 5 or gate["passed"] is True, "Гейт не пройден")

@@ -56,6 +56,16 @@ class ProofTest(unittest.TestCase):
         path.write_text(json.dumps(value))
         ref["sha256"] = tools["digest"](path)
 
+    def test_dependencies(self):
+        dep = dict(id="db", type="postgres", version="16", port=5432)
+        self.s["contract"]["dependencies"] = [dep]
+        validate(self.s, self.root)
+        for bad in (None, [dict(dep, port=None)], [dict(dep, port=65536)],
+                    [dict(dep, version=" 16")], [dict(dep, readiness=" ")], [dict(dep, cleanup=None)]):
+            self.s["contract"]["dependencies"] = bad
+            with self.assertRaises(ValueError):
+                validate(self.s, self.root)
+
     def test_duplicate_scenarios_in_all_versions(self):
         for ref in self.s["controls"]["format"].values():
             pair = json.loads((self.root / ref["path"]).read_text())
@@ -77,6 +87,25 @@ class ProofTest(unittest.TestCase):
                 validate(self.s, self.root)
         self.store(ref, original)
         del self.s["review"]["claims"]["format"]["openEvidence"]
+        with self.assertRaises(ValueError):
+            validate(self.s, self.root)
+
+    def test_independent_receipts(self):
+        contract = self.s["contract"]
+        contract.update(verificationProfile="independent-v1", coverage={"format": [contract["task"]]},
+                        protectedChecks=["rules.md"])
+        for kind in ("regression", "compatibility"):
+            command = "check-" + kind
+            contract[kind] = [dict(name=kind, command=command)]
+            p = self.root / (kind + ".json")
+            p.write_text(json.dumps([dict(kind=kind, command=command, passed=True, output="OK")]))
+            self.s["gates"][kind] = dict(path=p.name, sha256=tools["digest"](p), passed=True, revision="new")
+        validate(self.s, self.root)
+        contract["coverage"] = {}
+        with self.assertRaises(ValueError):
+            validate(self.s, self.root)
+        contract["coverage"] = {"format": [contract["task"]]}
+        self.s["gates"]["regression"] = self.s["gates"]["compatibility"]
         with self.assertRaises(ValueError):
             validate(self.s, self.root)
 

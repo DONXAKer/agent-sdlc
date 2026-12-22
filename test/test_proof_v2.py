@@ -92,7 +92,7 @@ class ProofTest(unittest.TestCase):
 
     def test_independent_receipts(self):
         contract = self.s["contract"]
-        contract.update(verificationProfile="independent-v1", coverage={"format": [contract["task"]]},
+        contract.update(verificationProfile="independent-v1", coverage={"format": ["описание формата"]},
                         protectedChecks=["rules.md"])
         for kind in ("regression", "compatibility"):
             command = "check-" + kind
@@ -104,10 +104,34 @@ class ProofTest(unittest.TestCase):
         contract["coverage"] = {}
         with self.assertRaises(ValueError):
             validate(self.s, self.root)
-        contract["coverage"] = {"format": [contract["task"]]}
+        contract["coverage"] = {"format": ["описание формата"]}
         self.s["gates"]["regression"] = self.s["gates"]["compatibility"]
         with self.assertRaises(ValueError):
             validate(self.s, self.root)
+
+    def test_coverage_rejects_whole_task_and_requires_uncovered(self):
+        contract = self.s["contract"]
+        contract["task"] = "Уточнить описание формата. Сохранить чтение старых файлов."
+        contract.update(verificationProfile="independent-v1", coverage={"format": [contract["task"]]},
+                        protectedChecks=["rules.md"])
+        for kind in ("regression", "compatibility"):
+            command = "check-" + kind
+            contract[kind] = [dict(name=kind, command=command)]
+            p = self.root / (kind + ".json")
+            p.write_text(json.dumps([dict(kind=kind, command=command, passed=True, output="OK")]))
+            self.s["gates"][kind] = dict(path=p.name, sha256=tools["digest"](p), passed=True, revision="new")
+        with self.assertRaisesRegex(ValueError, "Цитирование всей задачи"):
+            validate(self.s, self.root)
+        contract["coverage"] = {"format": ["описание формата"]}
+        with self.assertRaisesRegex(ValueError, "вне покрытия"):
+            validate(self.s, self.root)
+        contract["uncovered"] = ["Сохранить чтение старых файлов."]
+        validate(self.s, self.root)
+        contract["persistence"] = dict(model="guide.md", codec="codec.md", roundTrip="check-compatibility")
+        with self.assertRaisesRegex(ValueError, "Сериализатор вне снимка"):
+            validate(self.s, self.root)
+        contract["files"] = ["codec.md"]
+        validate(self.s, self.root)
 
     def test_steps(self):
         for index, step in enumerate(tools["STEPS"]):

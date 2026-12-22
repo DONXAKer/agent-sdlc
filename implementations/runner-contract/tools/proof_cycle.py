@@ -138,9 +138,28 @@ def validate(state, root):
         require(profile in (None, "independent-v1"), "Неизвестный профиль")
         if profile:
             coverage = contract.get("coverage", {})
+            task = contract["task"]
             require(set(coverage) == ids and all(isinstance(lines, list) and lines and all(
-                isinstance(s, str) and s.strip() and s in contract["task"] for s in lines)
+                isinstance(s, str) and s.strip() and s in task for s in lines)
                 for lines in coverage.values()), "Неполное покрытие задачи")
+            fragments = [s.strip() for lines in coverage.values() for s in lines]
+            sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", task.strip()) if part.strip()]
+            require(not (len(sentences) > 1 and any(item == task.strip() for item in fragments)),
+                    "Цитирование всей задачи не считается покрытием")
+            uncovered = contract.get("uncovered", [])
+            require(isinstance(uncovered, list) and all(isinstance(s, str) and s.strip() and s in task for s in uncovered),
+                    "Неверный список непокрытых требований")
+            mapped = fragments + [s.strip() for s in uncovered]
+            require(all(any(sentence in item or item in sentence for item in mapped) for sentence in sentences if len(sentence) >= 12),
+                    "Есть требования или инварианты вне покрытия")
+            persistence = contract.get("persistence")
+            if persistence is not None:
+                require(isinstance(persistence, dict) and all(isinstance(persistence.get(k), str) and persistence[k].strip()
+                        for k in ("model", "codec", "roundTrip")), "Неполное объявление персистентности")
+                paths = set(contract.get("allowed", [])) | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
+                require(persistence["model"] in paths and persistence["codec"] in paths, "Сериализатор вне снимка")
+                commands = [g.get("command") for kind in ("regression", "compatibility") for g in contract.get(kind, [])]
+                require(persistence["roundTrip"] in commands, "Нет проверки round-trip")
             checks = contract.get("protectedChecks")
             require(isinstance(checks, list) and checks and set(checks) <= set(contract["protected"]),
                     "Нет защищённых проверок")

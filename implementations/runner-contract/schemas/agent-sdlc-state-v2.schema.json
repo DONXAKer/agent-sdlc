@@ -44,10 +44,14 @@
             "type": "object",
             "required": [
               "id",
+              "observationInterface",
+              "action",
               "expected",
               "status"
             ],
             "properties": {
+              "observationInterface": {"type": "string", "minLength": 1},
+              "action": {"type": "string", "minLength": 1},
               "status": {
                 "enum": [
                   "UNVERIFIED",

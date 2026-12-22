@@ -34,6 +34,10 @@ def validate(state, root):
             "Нужны уникальные идентификаторы")
     require(contract["task"].strip() and all(c["expected"].strip() and c["status"] in STATUS for c in claims),
             "Проверь задачу и требования")
+    by_id = {c["id"]: c for c in claims}
+    for c in claims:
+        require(all(isinstance(c.get(k), str) and c[k].strip() for k in ("observationInterface", "action")),
+                "Укажите интерфейс и действие для " + c["id"])
     allowed = set(contract["allowed"])
     require(not allowed.intersection(contract["protected"]), "Конфликт области записи")
     for path in allowed:
@@ -51,21 +55,45 @@ def validate(state, root):
         if revision is not None:
             require(ref["revision"] == revision, "Чужая редакция")
 
+    samples = {}
+    def observe(cid, channel, value, revision, passed):
+        claim = by_id[cid]
+        require(value.get("interface") == claim["observationInterface"] and value.get("action") == claim["action"]
+                and value.get("expected") == claim["expected"], "Не подтверждён интерфейс, действие или результат " + cid)
+        require(value.get("scenario") == channel and value.get("revision") == revision and revision
+                and value.get("actual") is not None and type(passed) is bool and value.get("passed") is passed,
+                "Нет наблюдения сценария или версии " + cid)
+        inputs = value.get("inputs")
+        require(isinstance(inputs, dict) and inputs, "Нет входов " + cid)
+        actual_inputs = {k:v for k,v in inputs.items() if k not in ("id","scenario","scenarioId","channel")}
+        require(actual_inputs and samples.setdefault((cid, channel), canonical(actual_inputs)) == canonical(actual_inputs),
+                "Входы отличаются от контрольных " + cid)
+        if channel == "hidden":
+            require(samples[(cid,"open")] != canonical(actual_inputs), "Повтор открытого сценария " + cid)
+
     if step >= 1:
         require(set(state["evidencePlan"]) == ids and all(p["procedure"].strip() for p in state["evidencePlan"].values()),
                 "Неполный план доказательств")
     if step >= 2:
         require(set(state["controls"]) == ids, "Неполные контроли")
-        for pair in state["controls"].values():
+        for cid, pair in state["controls"].items():
             for kind in ("good", "bad"):
                 evidence(pair[kind])
+                control = load(root / pair[kind]["path"])
+                for channel in ("open", "hidden"):
+                    observe(cid, channel, control[channel], pair[kind]["revision"], kind == "good")
                 require(pair[kind]["passed"] is (kind == "good"), "Контроль не различает дефект")
             require(pair["good"]["sha256"] != pair["bad"]["sha256"], "Контроли совпали")
     if step >= 3:
         base = state["baseline"]
         require(set(base["results"]) == ids and base["revision"].strip(), "Неполная база")
-        for ref in base["results"].values():
+        for cid, ref in base["results"].items():
             evidence(ref, base["revision"])
+            record = load(root / ref["path"])
+            observe(cid, "open", record["openObservation"], base["revision"], record["open"])
+            if "hidden" in record:
+                observe(cid, "hidden", record["hiddenObservation"], base["revision"], record["hidden"])
+            require(ref["passed"] is (record["open"] and record.get("hidden", False)), "Нет подтверждения базы " + cid)
     if step >= 4:
         rev = state["candidate"]["revision"]
         paths = set(state["candidate"]["paths"])
@@ -78,9 +106,10 @@ def validate(state, root):
                     "База не подтверждена")
     if step >= 5:
         require(set(state["evidence"]) == ids, "Нет результатов")
-        for result in state["evidence"].values():
+        for cid, result in state["evidence"].items():
             for key in ("open", "hidden"):
                 evidence(result[key], rev)
+                observe(cid, key, load(root / result[key]["path"]), rev, result[key]["passed"])
                 if step >= 6:
                     require(result[key]["passed"] is True, "Проверка не пройдена")
         require(set(state["gates"]) >= {"scope", "secrets", "regression", "antiBypass", "project"}, "Нет гейтов")
@@ -92,6 +121,12 @@ def validate(state, root):
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
                 review["revision"] == rev and set(review["claims"]) == ids, "Неверное ревью")
         if step >= 7:
+            for cid, finding in review["claims"].items():
+                require(by_id[cid]["observationInterface"] in finding["reason"], "Ревью не указало интерфейс " + cid)
+                for channel in ("open", "hidden"):
+                    observed = load(root / state["evidence"][cid][channel]["path"])
+                    require(canonical(parse(finding.get(channel + "Evidence", "null"))) ==
+                            canonical({k:observed[k] for k in ("inputs","actual")}), "Ревью не разобрало наблюдение " + cid)
             require(all(c["status"] == "PROVEN" for c in claims) and
                     all(v["approved"] is True and v["reason"].strip() for v in review["claims"].values()),
                     "Остались открытые требования")
@@ -108,11 +143,19 @@ def validate(state, root):
 
 
 def load(path):
+    return parse(path.read_text(encoding="utf8"))
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def parse(text):
     def unique(pairs):
         data = dict(pairs)
         require(len(data) == len(pairs), "Повтор ключа в JSON")
         return data
-    return json.loads(path.read_text(encoding="utf8"), object_pairs_hook=unique)
+    return json.loads(text, object_pairs_hook=unique)
 
 
 def transition(old, state, root):

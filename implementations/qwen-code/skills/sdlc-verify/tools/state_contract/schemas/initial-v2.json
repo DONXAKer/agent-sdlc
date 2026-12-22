@@ -13,6 +13,8 @@
     "claims": [
       {
         "id": "format",
+        "observationInterface": "document",
+        "action": "Прочитать описание формата",
         "expected": "Описание совпадает с правилами",
         "status": "UNVERIFIED"
       }

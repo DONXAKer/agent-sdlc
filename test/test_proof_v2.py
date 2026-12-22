@@ -29,9 +29,56 @@ class ProofTest(unittest.TestCase):
                  attempts=[dict(inputs="original",hypothesis="Уточнение",revision="new")],
                  evidence={"format":dict(open=ref("open"),hidden=ref("hidden"))},
                  gates={k:ref(k) for k in ("project","scope","secrets","regression","antiBypass")},
-                 review=dict(revision="new",reviewer="other",claims={"format":dict(approved=True,reason="Сверено")}),
+                 review=dict(revision="new",reviewer="other",claims={"format":dict(approved=True,reason="Сверено через document")}),
                  decision=dict(**ref("owner"),approved=True,reason="Согласовано"),
                  application=dict(**ref("applied"),base="old"))
+
+        claim = s["contract"]["claims"][0]
+        for kind in ("good", "bad", "candidate"):
+            pair = {}
+            for channel in ("open", "hidden"):
+                observation = dict(interface=claim["observationInterface"], action=claim["action"],
+                                   expected=claim["expected"], scenario=channel, revision="new",
+                                   inputs={"line": 1 if channel == "open" else 2}, actual=kind, passed=kind!="bad")
+                if kind == "candidate":
+                    self.store(s["evidence"]["format"][channel], observation)
+                    s["review"]["claims"]["format"][channel+"Evidence"] = json.dumps(
+                        {k: observation[k] for k in ("inputs", "actual")})
+                pair[channel] = observation
+            if kind == "bad":
+                self.store(s["baseline"]["results"]["format"],
+                           dict(open=False, openObservation=dict(pair["open"],revision="old")))
+            if kind != "candidate":
+                self.store(s["controls"]["format"][kind], pair)
+
+    def store(self, ref, value):
+        path = self.root / ref["path"]
+        path.write_text(json.dumps(value))
+        ref["sha256"] = tools["digest"](path)
+
+    def test_duplicate_scenarios_in_all_versions(self):
+        for ref in self.s["controls"]["format"].values():
+            pair = json.loads((self.root / ref["path"]).read_text())
+            pair["hidden"]["inputs"] = {"line":1, "scenarioId":"different"}
+            self.store(ref, pair)
+        ref = self.s["evidence"]["format"]["hidden"]
+        value = json.loads((self.root / ref["path"]).read_text())
+        value["inputs"] = {"line":1, "scenarioId":"different"}
+        self.store(ref, value)
+        with self.assertRaisesRegex(ValueError, "Повтор открытого сценария"):
+            validate(self.s, self.root)
+
+    def test_observation(self):
+        ref = self.s["evidence"]["format"]["hidden"]
+        original = json.loads((self.root / ref["path"]).read_text())
+        for patch in ({"interface":"db"}, {"inputs":{"line":1, "scenarioId":"changed"}}, {"revision":"old"}):
+            self.store(ref, dict(original, **patch))
+            with self.assertRaises(ValueError):
+                validate(self.s, self.root)
+        self.store(ref, original)
+        del self.s["review"]["claims"]["format"]["openEvidence"]
+        with self.assertRaises(ValueError):
+            validate(self.s, self.root)
 
     def test_steps(self):
         for index, step in enumerate(tools["STEPS"]):

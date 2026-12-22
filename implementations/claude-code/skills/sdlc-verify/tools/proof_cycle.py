@@ -1,0 +1,196 @@
+"""Проверка записей C. Запуск из каталога витка с доверенными свидетельствами."""
+import argparse
+import os
+import tempfile
+import hashlib
+import json
+from pathlib import Path
+
+VERSION = "agent-sdlc/state/v2"
+STEPS = "contract evidencePlan controls baseline candidate checks review verified approved applied".split()
+STATUS = "UNVERIFIED PROVEN REFUTED INCONCLUSIVE BLOCKED_ENV NEEDS_DECISION".split()
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validate(state, root):
+    require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
+    step = STEPS.index(state["step"])
+    require(isinstance(state["attempts"], list) and type(state["budget"]["limit"]) is int,
+            "Нужны список попыток и целый лимит")
+    contract = state["contract"]
+    require(contract["author"].strip() and isinstance(contract["allowed"], list)
+            and isinstance(contract["protected"], list), "Нет автора или списка путей")
+    claims = contract["claims"]
+    ids = {c["id"] for c in claims}
+    require(ids and len(ids) == len(claims) and all(isinstance(i, str) and i.strip() for i in ids),
+            "Нужны уникальные идентификаторы")
+    require(contract["task"].strip() and all(c["expected"].strip() and c["status"] in STATUS for c in claims),
+            "Проверь задачу и требования")
+    allowed = set(contract["allowed"])
+    require(not allowed.intersection(contract["protected"]), "Конфликт области записи")
+    for path in allowed:
+        require(path and all(x not in ("", ".", "..") for x in path.split("/")) and not Path(path).is_absolute() and ".." not in Path(path).parts and "\\" not in path
+                and ":" not in path and path.split("/")[0] not in (".git", ".sdlc"), "Недопустимый путь")
+    attempts = state["attempts"]
+    require(0 < state["budget"]["limit"] and len(attempts) <= state["budget"]["limit"], "Исчерпан бюджет")
+    require(len({(a["inputs"], a["hypothesis"].strip()) for a in attempts}) == len(attempts),
+            "Повтор гипотезы без изменения входов")
+
+    def evidence(ref, revision=None):
+        path = (root / ref["path"]).resolve()
+        require(not Path(ref["path"]).is_absolute() and path.is_relative_to(root.resolve()) and path.is_file() and digest(path) == ref["sha256"],
+                "Недостоверное свидетельство")
+        if revision is not None:
+            require(ref["revision"] == revision, "Чужая редакция")
+
+    if step >= 1:
+        require(set(state["evidencePlan"]) == ids and all(p["procedure"].strip() for p in state["evidencePlan"].values()),
+                "Неполный план доказательств")
+    if step >= 2:
+        require(set(state["controls"]) == ids, "Неполные контроли")
+        for pair in state["controls"].values():
+            for kind in ("good", "bad"):
+                evidence(pair[kind])
+                require(pair[kind]["passed"] is (kind == "good"), "Контроль не различает дефект")
+            require(pair["good"]["sha256"] != pair["bad"]["sha256"], "Контроли совпали")
+    if step >= 3:
+        base = state["baseline"]
+        require(set(base["results"]) == ids and base["revision"].strip(), "Неполная база")
+        for ref in base["results"].values():
+            evidence(ref, base["revision"])
+    if step >= 4:
+        rev = state["candidate"]["revision"]
+        paths = set(state["candidate"]["paths"])
+        require(rev.strip() and paths <= allowed, "Кандидат вне границ")
+        if paths:
+            require(attempts and attempts[-1]["hypothesis"].strip() and attempts[-1]["revision"] == rev
+                    and rev != base["revision"], "Нет гипотезы или новой редакции")
+        else:
+            require(rev == base["revision"] and all(r["passed"] is True for r in base["results"].values()),
+                    "База не подтверждена")
+    if step >= 5:
+        require(set(state["evidence"]) == ids, "Нет результатов")
+        for result in state["evidence"].values():
+            for key in ("open", "hidden"):
+                evidence(result[key], rev)
+                if step >= 6:
+                    require(result[key]["passed"] is True, "Проверка не пройдена")
+        require(set(state["gates"]) >= {"scope", "secrets", "regression", "antiBypass", "project"}, "Нет гейтов")
+        for gate in state["gates"].values():
+            evidence(gate, rev)
+            require(step == 5 or gate["passed"] is True, "Гейт не пройден")
+    if step >= 6:
+        review = state["review"]
+        require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
+                review["revision"] == rev and set(review["claims"]) == ids, "Неверное ревью")
+        if step >= 7:
+            require(all(c["status"] == "PROVEN" for c in claims) and
+                    all(v["approved"] is True and v["reason"].strip() for v in review["claims"].values()),
+                    "Остались открытые требования")
+    if step >= 8:
+        decision = state["decision"]
+        require(decision["approved"] is True and decision["revision"] == rev and decision["reason"].strip(),
+                "Нет одобрения владельца")
+        evidence(decision, rev)
+    if step >= 9:
+        result = state["application"]
+        require(result["base"] == base["revision"] and result["passed"] is True, "Конфликт применения")
+        evidence(result, rev)
+    return step
+
+
+def load(path):
+    def unique(pairs):
+        data = dict(pairs)
+        require(len(data) == len(pairs), "Повтор ключа в JSON")
+        return data
+    return json.loads(path.read_text(encoding="utf8"), object_pairs_hook=unique)
+
+
+def transition(old, state, root):
+    before = validate(old, root)
+    step = validate(state, root)
+    def fixed(s):
+        contract = dict(s["contract"])
+        contract["claims"] = [{k:v for k,v in c.items() if k != "status"} for c in contract["claims"]]
+        return contract
+    require(state["attempts"] == old["attempts"] or len(state["attempts"]) == len(old["attempts"]) + 1,
+            "Разрешена только одна новая попытка за переход")
+    require(fixed(old) == fixed(state) and old["budget"]["limit"] == state["budget"]["limit"]
+            and old["attempts"] == state["attempts"][:len(old["attempts"])], "Изменены границы или история")
+    retry = step == 4 and 5 <= before <= 6 and len(state["attempts"]) > len(old["attempts"])
+    require(step == before + 1 or retry, "Недопустимый переход")
+    for key in ("evidencePlan", "controls", "baseline", "candidate", "evidence", "gates", "review", "decision"):
+        if key in old and (not retry or key in ("evidencePlan", "controls", "baseline")):
+            require(old[key] == state.get(key), "Изменена предыдущая запись " + key)
+    if step == 4:
+        require(not any(k in state for k in ("evidence", "gates", "review", "decision", "application")),
+                "Перед проверкой новой редакции удалите результаты предыдущей")
+    if step != 4:
+        require(state["attempts"] == old["attempts"], "Изменены попытки вне подготовки кандидата")
+
+
+def report(state):
+    lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
+    for claim in state["contract"]["claims"]:
+        lines.append("- " + claim["id"] + " · " + claim["status"] + " · " + claim["expected"])
+    for key in ("candidate", "evidence", "gates", "review", "decision", "application", "budget", "usage"):
+        if key in state:
+            lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("state", type=Path)
+    parser.add_argument("--previous", type=Path)
+    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--advance", action="store_true")
+    args = parser.parse_args()
+    state = load(args.state)
+    root = args.state.parent.resolve()
+    step = validate(state, root)
+    if args.previous:
+        require(args.previous.parent.resolve() == root, "Файлы должны находиться в одном витке")
+        old = load(args.previous)
+        transition(old, state, root)
+    if args.advance:
+        target = root / "state.json"
+        require(not target.is_symlink() and args.state.resolve() != target, "Нужен отдельный входной файл")
+        lock = root / ".proof-lock"
+        lock.open("x").close()
+        try:
+            if args.previous:
+                require(args.previous.resolve() == target and load(target) == old, "Изменено текущее состояние")
+                history = root / "history"
+                require(not history.is_symlink(), "Недопустимая история")
+                history.mkdir(exist_ok=True)
+                snapshot = history / (digest(target) + ".json")
+                if not snapshot.exists():
+                    with snapshot.open("xb") as stream:
+                        stream.write(target.read_bytes())
+                require(digest(snapshot) == digest(target), "Повреждена история")
+            else:
+                require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
+                        "Уже существует виток или пропущен контракт")
+            with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf8", delete=False) as tmp:
+                json.dump(state, tmp, ensure_ascii=False, indent=2)
+            os.replace(tmp.name, target)
+        finally:
+            lock.unlink()
+    print(report(state) if args.report else STEPS[step])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        raise SystemExit(f"Состояние C отклонено: {exc}")

@@ -1,0 +1,25 @@
+{
+  "schema_version": "agent-sdlc/state/v2",
+  "step": "contract",
+  "contract": {
+    "task": "Уточнить описание формата",
+    "allowed": [
+      "guide.md"
+    ],
+    "protected": [
+      "rules.md"
+    ],
+    "author": "author",
+    "claims": [
+      {
+        "id": "format",
+        "expected": "Описание совпадает с правилами",
+        "status": "UNVERIFIED"
+      }
+    ]
+  },
+  "attempts": [],
+  "budget": {
+    "limit": 3
+  }
+}

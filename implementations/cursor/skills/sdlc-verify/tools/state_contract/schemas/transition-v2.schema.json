@@ -1,0 +1,48 @@
+{
+  "$id": "agent-sdlc/transition/v2",
+  "type": "object",
+  "required": [
+    "from",
+    "to",
+    "reason",
+    "inputs"
+  ],
+  "properties": {
+    "from": {
+      "enum": [
+        "contract",
+        "evidencePlan",
+        "controls",
+        "baseline",
+        "candidate",
+        "checks",
+        "review",
+        "verified",
+        "approved",
+        "applied"
+      ]
+    },
+    "to": {
+      "enum": [
+        "contract",
+        "evidencePlan",
+        "controls",
+        "baseline",
+        "candidate",
+        "checks",
+        "review",
+        "verified",
+        "approved",
+        "applied"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inputs": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

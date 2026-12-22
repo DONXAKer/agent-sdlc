@@ -141,7 +141,13 @@
     "implementations/codex/skills/sdlc-verify/tools/runtime_protocol.py",
     "implementations/codex/skills/sdlc-run/references/profiles/guided.md",
     "implementations/codex/skills/sdlc-run/references/implementation-contract.md",
-    "implementations/codex/skills/sdlc-run/references/runtime-verification.md"
+    "implementations/codex/skills/sdlc-run/references/runtime-verification.md",
+    "implementations/codex/skills/sdlc-run/references/archive/v1/SDLC.md",
+    "implementations/codex/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/codex/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/codex/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/codex/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json",
+    "implementations/codex/skills/sdlc-run/references/archive/v1/run.md"
   ],
   "cursor": [
     "implementations/cursor/README.md",
@@ -234,7 +240,13 @@
     "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/transition-history-compatibility-v1.schema.json",
     "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/transition-v1.schema.json",
     "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/verify-review-v1.schema.json",
-    "implementations/cursor/skills/sdlc-verify/tools/verification_runs.py"
+    "implementations/cursor/skills/sdlc-verify/tools/verification_runs.py",
+    "implementations/cursor/skills/sdlc-run/references/archive/v1/SDLC.md",
+    "implementations/cursor/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/cursor/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json",
+    "implementations/cursor/skills/sdlc-run/references/archive/v1/run.md"
   ],
   "kimi-code": [
     "implementations/kimi-code/README.md",
@@ -328,7 +340,13 @@
     "implementations/kimi-code/skills/sdlc-verify/tools/runtime_protocol.py",
     "implementations/kimi-code/skills/sdlc-run/references/profiles/guided.md",
     "implementations/kimi-code/skills/sdlc-run/references/implementation-contract.md",
-    "implementations/kimi-code/skills/sdlc-run/references/runtime-verification.md"
+    "implementations/kimi-code/skills/sdlc-run/references/runtime-verification.md",
+    "implementations/kimi-code/skills/sdlc-run/references/archive/v1/SDLC.md",
+    "implementations/kimi-code/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/kimi-code/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/kimi-code/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/kimi-code/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json",
+    "implementations/kimi-code/skills/sdlc-run/references/archive/v1/run.md"
   ],
   "claude-code": [
     "implementations/claude-code/skills/sdlc-verify/tools/chunk_preconditions.py",
@@ -420,7 +438,13 @@
     "implementations/claude-code/skills/sdlc-verify/references/review-workflow.md",
     "implementations/claude-code/skills/sdlc-verify/references/profiles/guided.md",
     "implementations/claude-code/skills/sdlc-verify/references/implementation-contract.md",
-    "implementations/claude-code/skills/sdlc-verify/references/runtime-verification.md"
+    "implementations/claude-code/skills/sdlc-verify/references/runtime-verification.md",
+    "implementations/claude-code/skills/sdlc-run/SKILL.md",
+    "implementations/claude-code/skills/sdlc-verify/references/archive/v1/SDLC.md",
+    "implementations/claude-code/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/claude-code/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/claude-code/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/claude-code/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json"
   ],
   "opencode": [
     "implementations/opencode/README.md",
@@ -523,7 +547,13 @@
     "implementations/opencode/skills/sdlc-verify/tools/runtime_protocol.py",
     "implementations/opencode/skills/sdlc-run/references/profiles/guided.md",
     "implementations/opencode/skills/sdlc-run/references/implementation-contract.md",
-    "implementations/opencode/skills/sdlc-run/references/runtime-verification.md"
+    "implementations/opencode/skills/sdlc-run/references/runtime-verification.md",
+    "implementations/opencode/skills/sdlc-run/references/archive/v1/SDLC.md",
+    "implementations/opencode/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/opencode/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/opencode/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/opencode/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json",
+    "implementations/opencode/skills/sdlc-run/references/archive/v1/run.md"
   ],
   "qwen-code": [
     "implementations/qwen-code/README.md",
@@ -617,6 +647,12 @@
     "implementations/qwen-code/skills/sdlc-verify/tools/runtime_protocol.py",
     "implementations/qwen-code/skills/sdlc-run/references/profiles/guided.md",
     "implementations/qwen-code/skills/sdlc-run/references/implementation-contract.md",
-    "implementations/qwen-code/skills/sdlc-run/references/runtime-verification.md"
+    "implementations/qwen-code/skills/sdlc-run/references/runtime-verification.md",
+    "implementations/qwen-code/skills/sdlc-run/references/archive/v1/SDLC.md",
+    "implementations/qwen-code/skills/sdlc-verify/tools/proof_cycle.py",
+    "implementations/qwen-code/skills/sdlc-verify/tools/state_contract/schemas/agent-sdlc-state-v2.schema.json",
+    "implementations/qwen-code/skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json",
+    "implementations/qwen-code/skills/sdlc-verify/tools/state_contract/schemas/initial-v2.json",
+    "implementations/qwen-code/skills/sdlc-run/references/archive/v1/run.md"
   ]
 }

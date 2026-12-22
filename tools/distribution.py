@@ -204,6 +204,13 @@ def generated(root):
                  'transition-history-compatibility-v1.schema.json'):
         desired[tools / 'state_contract/schemas' / name] = canonical_bytes(root / contract / 'schemas' / name)
     # Инструменты Claude Code остаются первоисточником общей реализации.
+    desired[tools / 'proof_cycle.py'] = canonical_bytes(root / contract / 'tools/proof_cycle.py')
+    for name in ('agent-sdlc-state-v2.schema.json', 'transition-v2.schema.json'):
+        desired[tools / 'state_contract/schemas' / name] = canonical_bytes(root / contract / 'schemas' / name)
+    desired[tools / 'state_contract/schemas/initial-v2.json'] = canonical_bytes(root / 'templates/initial-v2.json')
+    for variant, stage in ((CLAUDE, 'verify'), (CODEX, 'run')):
+        desired[variant / f'skills/sdlc-{stage}/references/archive/v1/SDLC.md'] = canonical_bytes(root / 'archive/v1/SDLC.md')
+    desired[CODEX / 'skills/sdlc-run/references/archive/v1/run.md'] = canonical_bytes(root / 'archive/v1/run.md')
     tool_files = selected_files(root, inventory(root)['shared_tools'], desired)
     tool_files.update({p: data for p, data in desired.items() if p.is_relative_to(tools)})
     for path, data in tool_files.items():

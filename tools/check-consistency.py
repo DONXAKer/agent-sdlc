@@ -50,6 +50,14 @@ ROOT = Path(__file__).resolve().parent.parent
 IMPL = ROOT / "implementations" / "claude-code"
 C = json.loads((ROOT / "sdlc-constants.json").read_text(encoding="utf-8"))
 failures = []
+current = (ROOT / "SDLC.md").read_text(encoding="utf-8")
+contract = (ROOT / "implementation-contract.md").read_text(encoding="utf-8")
+schema = json.loads((ROOT / "implementations/runner-contract/schemas/agent-sdlc-state-v2.schema.json").read_text(encoding="utf-8"))
+if schema["$id"] not in contract or "Маршрут C" not in current:
+    failures.append("Сверь контракт v2 и основную методологию")
+for status in schema["properties"]["contract"]["properties"]["claims"]["items"]["properties"]["status"]["enum"]:
+    if status not in contract:
+        failures.append("Не описан статус C " + status)
 
 
 def fail(where, what):
@@ -57,6 +65,9 @@ def fail(where, what):
 
 
 def read(rel):
+    # Прежние словари и таблицы продолжают действовать для витков v1.
+    if rel in ("SDLC.md", "implementation-contract.md"):
+        rel = "archive/v1/" + rel
     return (ROOT / rel).read_text(encoding="utf-8")
 
 
@@ -92,7 +103,7 @@ WORDS = {1: "одна", 2: "две", 3: "три", 4: "четыре", 5: "пят�
 COUNT = {1: "один", 2: "два", 3: "три", 4: "четыре", 5: "пять", 6: "шесть"}
 
 # --- 1. SDLC.md: перечень гейтов ------------------------------------------------------------
-sdlc = read("SDLC.md")
+sdlc = read("archive/v1/SDLC.md")
 rows = table_rows(sdlc, "| Гейт | Где отчитывается | Можно выключить |")
 if rows is None:
     fail("SDLC.md", "таблица перечня гейтов не найдена")
@@ -137,7 +148,7 @@ if "## Классы дефектов проекта" not in ex_text:
     fail("example/gates.md", "нет секции «Классы дефектов проекта» из шаблона")
 
 # --- 3. Оси ----------------------------------------------------------------------------------
-AXES_CONSUMERS = ["SDLC.md",
+AXES_CONSUMERS = ["archive/v1/SDLC.md",
                   "implementations/claude-code/agents/sdlc-reviewer.md",
                   "implementations/claude-code/skills/sdlc-plan/SKILL.md",
                   "implementations/claude-code/skills/sdlc-explore/SKILL.md"]

@@ -701,8 +701,8 @@ class PlanSymbolTypePlacementTests(unittest.TestCase):
               'а не второе имя типа в том же файле.')
 
     def test_rule_present_in_canon_reference_copies_and_plan_skill(self):
-        canon = [ROOT / 'SDLC.md',
-                 *(ROOT / 'implementations').glob('*/skills/*/references/SDLC.md')]
+        canon = [ROOT / 'archive/v1/SDLC.md',
+                 *(ROOT / 'implementations').glob('*/skills/*/references/archive/v1/SDLC.md')]
         for path in canon:
             with self.subTest(path=path):
                 self.assertIn(self.MARKER, path.read_text(encoding='utf-8'))

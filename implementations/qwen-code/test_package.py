@@ -20,7 +20,8 @@ for skill in skills:
     text = skill.read_text(encoding='utf-8')
     assert text.startswith('---\n')
     assert 'description:' in text.split('---', 2)[1]
-    reference = 'process-quality.md' if skill.parent.name in ('sdlc-seed', 'sdlc-retro') else 'SDLC.md'
+    reference = 'process-quality.md' if skill.parent.name in ('sdlc-seed', 'sdlc-retro') else (
+        'SDLC.md' if skill.parent.name == 'sdlc-run' else 'archive/v1/SDLC.md')
     assert '../sdlc-run/references/' + reference in text
     assert 'Общий контракт Qwen Code' in text
     assert '/sdlc-' in text

@@ -67,7 +67,7 @@ class DistributionTests(unittest.TestCase):
         for name in ('templates', 'implementations'):
             shutil.copytree(ROOT / name, self.root / name,
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.zip'))
-        for name in (*distribution.GUIDES, 'stage-roles.json', 'sdlc-constants.json', 'install.sh', 'junk-names.sh', 'distribution-files.json'):
+        for name in (*distribution.GUIDES, 'archive/v1/SDLC.md', 'archive/v1/run.md', 'stage-roles.json', 'sdlc-constants.json', 'install.sh', 'junk-names.sh', 'distribution-files.json'):
             (self.root / name).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(ROOT / name, self.root / name)
         distribution.sync(self.root)

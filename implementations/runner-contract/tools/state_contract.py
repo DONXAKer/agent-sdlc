@@ -27,6 +27,10 @@ TRANSITION_VERSION = "agent-sdlc/transition/v1"
 HISTORY_VERSION = "agent-sdlc/transition-history-compatibility/v1"
 VALIDATOR_VERSION = "agent-sdlc/state-contract-validator/v2"
 # Явный реестр версий схем: неизвестная версия отклоняется, а не угадывается.
+PROOF_SCHEMAS = {
+    "agent-sdlc/state/v2": "agent-sdlc-state-v2.schema.json",
+    "agent-sdlc/transition/v2": "transition-v2.schema.json",
+}
 SCHEMA_FILES = {
     STATE_VERSION: "agent-sdlc-state-v1.schema.json",
     REVIEW_VERSION: "verify-review-v1.schema.json",
@@ -778,6 +782,7 @@ def main():
         elif args.command == "list-versions":
             print(json.dumps({
                 "validator": VALIDATOR_VERSION,
+                "proof_cycle": {"tool": "proof_cycle.py", "schemas": PROOF_SCHEMAS},
                 "schemas": {version: SCHEMA_FILES[version] for version in sorted(SCHEMA_FILES)},
                 "evidence_schema": EVIDENCE_SCHEMA_FILE,
                 "operations": OPERATIONS,

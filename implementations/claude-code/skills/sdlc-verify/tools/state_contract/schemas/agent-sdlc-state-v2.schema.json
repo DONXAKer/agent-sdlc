@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-sdlc/state/v2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "step",
+    "contract",
+    "budget",
+    "attempts"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "agent-sdlc/state/v2"
+    },
+    "step": {
+      "enum": [
+        "contract",
+        "evidencePlan",
+        "controls",
+        "baseline",
+        "candidate",
+        "checks",
+        "review",
+        "verified",
+        "approved",
+        "applied"
+      ]
+    },
+    "contract": {
+      "type": "object",
+      "required": [
+        "task",
+        "claims",
+        "allowed",
+        "protected",
+        "author"
+      ],
+      "properties": {
+        "claims": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "expected",
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "UNVERIFIED",
+                  "PROVEN",
+                  "REFUTED",
+                  "INCONCLUSIVE",
+                  "BLOCKED_ENV",
+                  "NEEDS_DECISION"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "attempts": {
+      "type": "array"
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "limit"
+      ],
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "evidencePlan",
+              "controls",
+              "baseline",
+              "candidate",
+              "checks",
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "evidencePlan"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "controls",
+              "baseline",
+              "candidate",
+              "checks",
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "controls"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "baseline",
+              "candidate",
+              "checks",
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "baseline"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "candidate",
+              "checks",
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "candidate"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "checks",
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "evidence",
+          "gates"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "review",
+              "verified",
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "review"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "approved",
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "decision"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "step": {
+            "enum": [
+              "applied"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "application"
+        ]
+      }
+    }
+  ]
+}

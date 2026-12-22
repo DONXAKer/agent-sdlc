@@ -72,7 +72,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
     def test_reviewers_require_resolved_dependency_api_evidence(self):
         rule = 'разрешённой проектом'
         sources = [
-            ROOT / 'SDLC.md',
+            ROOT / 'archive/v1/SDLC.md',
             ROOT / 'review-workflow.md',
             ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
             ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
@@ -90,7 +90,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
 
     def test_chunk_review_defers_runtime_criteria_to_verify(self):
         sources = [
-            ROOT / 'SDLC.md',
+            ROOT / 'archive/v1/SDLC.md',
             ROOT / 'review-workflow.md',
             ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
             ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
@@ -105,7 +105,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
 
     def test_plan_can_allow_existing_test_infrastructure_changes(self):
         sources = [
-            ROOT / 'SDLC.md',
+            ROOT / 'archive/v1/SDLC.md',
             ROOT / 'templates/plan.template.md',
             ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
             ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
@@ -118,7 +118,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
 
     def test_environment_failure_does_not_consume_implementation_attempt(self):
         sources = [
-            ROOT / 'SDLC.md',
+            ROOT / 'archive/v1/SDLC.md',
             ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
             ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
             ROOT / 'implementations/claude-code/skills/sdlc-verify/SKILL.md',
@@ -131,21 +131,21 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
                 self.assertIn('новых входов', text)
 
     def test_handoff_and_metrics_share_result_parsing(self):
-        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.assertIn('принял имя · дата', sdlc)
         self.assertIn('имя принял · дата', sdlc)
         self.assertIn('true / false', sdlc)
         self.assertIn('ожидание решения', sdlc)
 
     def test_operation_matrix_assigns_executor_for_seven_stages(self):
-        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         for fragment in ('Intent, Explore, Ask, Plan, Chunk, Verify и Handoff',
                          'Вычислимый результат', 'Смысловая оценка', 'Решение владельца',
                          'Модель не заменяет результат теста своим вердиктом'):
             self.assertIn(fragment, sdlc)
 
     def test_single_decision_protocol_distinguishes_unknown_and_format_error(self):
-        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         for fragment in ('Один вопрос модели задаёт одно проверяемое решение',
                          'запрос дополнительного источника', '`UNKNOWN`',
                          'ошибка формата',
@@ -154,7 +154,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
             self.assertIn(fragment, sdlc)
 
     def test_functional_roles_keep_separate_contexts(self):
-        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         for fragment in ('Аналитик', 'Исследователь', 'Читатель кода', 'Проектировщик',
                          'Программист', 'Тестировщик', 'Рецензент', 'Верификатор',
                          'Смена роли не создаёт независимое ревью',
@@ -162,7 +162,7 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
             self.assertIn(fragment, sdlc)
 
     def test_state_projection_keeps_traceable_identifiers(self):
-        sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         for fragment in ('типизированные факты', 'Сокращение не меняет смысл требования',
                          'Устаревший источник и неизвестный идентификатор отклоняются',
                          'Модель не обязана воспроизводить служебные поля'):

@@ -63,7 +63,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         for variant in ('codex', 'qwen-code'):
             with self.subTest(variant=variant):
                 skills = ROOT / 'implementations' / variant / 'skills'
-                run = (skills / 'sdlc-run/SKILL.md').read_text(encoding='utf-8')
+                run = (skills / 'sdlc-run/references/archive/v1/run.md').read_text(encoding='utf-8')
                 explore = (skills / 'sdlc-explore/SKILL.md').read_text(encoding='utf-8')
                 for clause in ('Явный выбор в текущем запросе имеет приоритет',
                                'новый свободный skills slug', 'не запускай Agent-SDLC Runner и runner-lite.py',
@@ -92,7 +92,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
                     self.assertIn(rule, skill)
 
     def test_content_preview_contract_is_shipped_in_all_handoff_skills(self):
-        manual = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        manual = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         section = manual.split('### Предпросмотр контента\n')[1].split('\n##', 1)[0]
         for clause in ('Покажи фактический предпросмотр владельцу, затем запроси решение',
                        'После правок покажи обновлённую редакцию', 'оставь приёмку открытой',
@@ -252,14 +252,14 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertEqual(approved.stdout.strip(), 'no')
 
     def test_terminal_escalation_transfers_same_slug_before_retro(self):
-        skill = (ROOT / 'implementations/codex/skills/sdlc-run/SKILL.md').read_text(encoding='utf-8')
+        skill = (ROOT / 'implementations/codex/skills/sdlc-run/references/archive/v1/run.md').read_text(encoding='utf-8')
         self.assertRegex(skill, r'`passed: false` и `action: escalate`[^\n]*`\$sdlc-handoff` для этого slug')
         self.assertIn('Ретроспективу запускай после сохранения handoff', skill)
         self.assertIn('При `action: retry` продолжай текущий chunk', skill)
 
     def test_stage_skills_follow_explicit_route_selected_by_sdlc_run(self):
         skills = ROOT / 'implementations/codex/skills'
-        run = (skills / 'sdlc-run/SKILL.md').read_text(encoding='utf-8')
+        run = (skills / 'sdlc-run/references/archive/v1/run.md').read_text(encoding='utf-8')
         self.assertIn('Явный выбор в текущем запросе имеет приоритет', run)
         self.assertIn('Передавай явный выбор маршрута и выбранный slug каждому этапному навыку', run)
         for stage in ('ask', 'chunk', 'explore', 'handoff', 'intent', 'plan', 'retro', 'seed', 'verify'):
@@ -941,7 +941,7 @@ class MethodologyPracticeTests(unittest.TestCase):
 
     def setUp(self):
         self.constants = json.loads((ROOT / 'sdlc-constants.json').read_text(encoding='utf-8'))
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.sdlc += '\n' + (ROOT / 'process-quality.md').read_text(encoding='utf-8')
         self.guided = (ROOT / 'profiles/guided.md').read_text(encoding='utf-8')
 
@@ -1032,7 +1032,7 @@ class BlockedEnvExternalCriterionTests(unittest.TestCase):
     """#100: blocked_env разрешён для обязательного критерия на подтверждённо недоступной внешней среде."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
 
     def test_mandatory_external_criterion_allows_blocked_env_with_full_diagnostics(self):
         for fragment in ('Ошибка кода и отсутствие среды требуют разных действий',
@@ -1048,7 +1048,7 @@ class PlanChecksVsProjectGatesTests(unittest.TestCase):
     """#83: проверки плана и проектные гейты — независимые обязательства; слабое звено роняет вердикт."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.plan = (ROOT / 'templates/plan.template.md').read_text(encoding='utf-8')
         self.example = (ROOT / 'example/plan-checks-and-gates.md').read_text(encoding='utf-8')
 
@@ -1082,7 +1082,7 @@ class TerminalEvidenceCheckSeparationTests(unittest.TestCase):
     """#84: терминальная проверка версии инструмента исключена из промпта управляемого Chunk."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
 
     def test_version_check_block_wrapped_in_runner_skip(self):
         block = ('<!-- runner:skip -->\n'
@@ -1132,7 +1132,7 @@ class FormVersionLiveFlowTests(unittest.TestCase):
 
     def setUp(self):
         self.claude = (ROOT / 'CLAUDE.md').read_text(encoding='utf-8')
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
 
     def test_both_canons_answer_what_happens_to_live_flow(self):
         for text in (self.claude, self.sdlc):
@@ -1182,7 +1182,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ('templates', 'implementations', 'example', 'profiles'):
+        for name in ('templates', 'implementations', 'example', 'profiles', 'archive/v1'):
             shutil.copytree(ROOT / name, self.root / name,
                             ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         (self.root / 'test').mkdir()
@@ -1358,7 +1358,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
         self.assertIn('нет запрета затирать требования', result.stdout)
 
     def test_canon_without_contract_agreement_rule_is_red(self):
-        canon = self.root / 'SDLC.md'
+        canon = self.root / 'archive/v1/SDLC.md'
         text = canon.read_text(encoding='utf-8')
         self.assertIn('контракт сначала согласовывается с реализацией', text)
         canon.write_text(text.replace('контракт сначала согласовывается с реализацией',
@@ -1389,7 +1389,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
         self.assertIn('profiles/guided.md', result.stdout)
 
     def test_inverted_canon_scenario_rule_is_red(self):
-        canon = self.root / 'SDLC.md'
+        canon = self.root / 'archive/v1/SDLC.md'
         text = canon.read_text(encoding='utf-8')
         phrase = 'один успешный сценарий составной claim не закрывает'
         self.assertIn(phrase, text)
@@ -1491,7 +1491,7 @@ class OneShotSchemaArtifactsTests(unittest.TestCase):
     """#127: разведка и план предлагают новый файл схемы, а не правку применённого артефакта."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.impls = sorted(p.name for p in (ROOT / 'implementations').iterdir() if (p / 'skills').is_dir())
 
     def test_canon_forbids_editing_applied_artifacts_in_explore_and_plan(self):
@@ -1517,7 +1517,7 @@ class StorageNamesFromEvidenceTests(unittest.TestCase):
     """#128: имена объектов хранилища в контракте шага — только из прочитанных свидетельств."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.impls = sorted(p.name for p in (ROOT / 'implementations').iterdir() if (p / 'skills').is_dir())
 
     def test_canon_bans_speculative_names_and_checks_them_before_approval(self):
@@ -1594,7 +1594,7 @@ class MandatoryScenarioTests(unittest.TestCase):
     """#129 и #130: составной claim раскладывается на обязательные сценарии; итог един для Verify и Handoff."""
 
     def setUp(self):
-        self.sdlc = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        self.sdlc = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.constants = json.loads((ROOT / 'sdlc-constants.json').read_text(encoding='utf-8'))
         self.impls = sorted(p.name for p in (ROOT / 'implementations').iterdir() if (p / 'skills').is_dir())
 
@@ -1719,7 +1719,7 @@ class BasisContractTests(unittest.TestCase):
         self.assertIn('затирать требования при пустом результате нельзя', text)
 
     def test_canon_requires_contract_agreement_before_bump_publication(self):
-        text = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        text = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.assertIn('машинночитаемый контракт', text)
         self.assertIn('контракт сначала согласовывается с реализацией', text)
         self.assertIn('До согласования опубликованной остаётся прежняя форма', text)
@@ -1895,7 +1895,7 @@ class CompactAcceptanceInputTests(unittest.TestCase):
     """#135: компактная входная форма описана каноном, нормализация — работа раннера, форма артефакта не меняется."""
 
     def test_canon_describes_both_input_forms_and_runner_normalization(self):
-        text = (ROOT / 'SDLC.md').read_text(encoding='utf-8')
+        text = (ROOT / 'archive/v1/SDLC.md').read_text(encoding='utf-8')
         self.assertIn('`ID | Проверка и критерий`', text)
         self.assertIn('Нормализация формы входа — работа раннера, не оператора', text)
         self.assertIn('повтор текста ячейки в двух полях готовой приёмкой не считается', text)
@@ -1910,7 +1910,7 @@ class CompactAcceptanceInputTests(unittest.TestCase):
         impls = sorted(p.name for p in (ROOT / 'implementations').iterdir() if (p / 'skills').is_dir())
         self.assertEqual(len(impls), 6)
         for impl in impls:
-            copies = list((ROOT / 'implementations' / impl).rglob('references/SDLC.md'))
+            copies = list((ROOT / 'implementations' / impl).rglob('references/archive/v1/SDLC.md'))
             self.assertTrue(copies, impl)
             for copy in copies:
                 with self.subTest(impl=impl, copy=str(copy)):

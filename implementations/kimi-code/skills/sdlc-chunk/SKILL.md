@@ -65,7 +65,7 @@ description: Выполни согласованное изменение. Пр�
 
 ## Общий контракт Kimi Code
 
-Открой раздел «5. CHUNK» в ${KIMI_SKILL_DIR}/../sdlc-run/references/SDLC.md. Загрузи форму текущего этапа из ${KIMI_SKILL_DIR}/../sdlc-verify/templates.
+Открой раздел «5. CHUNK» в ${KIMI_SKILL_DIR}/../sdlc-run/references/archive/v1/SDLC.md. Загрузи форму текущего этапа из ${KIMI_SKILL_DIR}/../sdlc-verify/templates.
 Пути ресурсов разрешай относительно файла навыка, а пути проекта передавай явно и заключай в кавычки.
 Служебные Python-инструменты находятся в ${KIMI_SKILL_DIR}/../sdlc-verify/tools. Сначала прочитай их справку и контракт аргументов.
 Источник состояния — .sdlc/<slug> целевого проекта. Не восстанавливай решения из памяти диалога.

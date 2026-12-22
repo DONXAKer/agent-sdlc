@@ -41,7 +41,7 @@ def minimal_state(version):
 class VersionRegistryTests(unittest.TestCase):
     def test_registry_covers_every_shipped_schema(self):
         shipped = {p.name for p in (CONTRACT / "schemas").glob("*.schema.json")}
-        registered = set(state_contract.SCHEMA_FILES.values()) | {state_contract.EVIDENCE_SCHEMA_FILE}
+        registered = set(state_contract.PROOF_SCHEMAS.values()) | set(state_contract.SCHEMA_FILES.values()) | {state_contract.EVIDENCE_SCHEMA_FILE}
         self.assertEqual(shipped, registered)
         for name in state_contract.SCHEMA_FILES.values():
             self.assertTrue((CONTRACT / "schemas" / name).is_file(), name)
@@ -151,7 +151,7 @@ class ContourFormTests(unittest.TestCase):
         self.assertIn("- **Контур:** полный / обычный / мелкий", lines)
 
     def test_sdlc_canon_names_three_machine_values(self):
-        text = (ROOT / "SDLC.md").read_text(encoding="utf-8")
+        text = (ROOT / "archive/v1/SDLC.md").read_text(encoding="utf-8")
         self.assertIn("сохраняет три значения: `мелкий`, `обычный` и `полный` (форма intent v8)", text)
         self.assertIn("дочитываются по прежним правилам; автоматической миграции нет", text)
 

@@ -22,6 +22,39 @@ Markdown и HTML строятся из состояния. Сохраняй пе
 В интерактивном режиме запусти `sdlc-retro` и проверь отчёт командой `python proof_cycle.py state.json --check-retro`.
 При сбое возобновляй только ретро. Не меняй решение владельца, историю применения и исходники. Повторная проверка готового A3 не переписывает историю. Отчёт не разрешает публикацию.
 
+## Схема контракта independent-v1
+
+Контракт профиля `independent-v1` содержит обязательные поля `task`, `claims`, `allowed`, `protected`, `author`, `verificationProfile`, `coverage`, `protectedChecks`, `regression`, `compatibility` и `independence`.
+Имя `writable` в тексте контракта означает тот же список путей, что `allowed` в JSON состояния. Список `files` задаёт контекст только для чтения. Путь в `files` или `protectedChecks` не даёт права записи.
+Необязательные поля: `create` — пути новых файлов, все входят в `allowed`; `requiredWritable` — пути, которые кандидат обязан изменить; `entryPoints` — пути снимка, через которые должен быть достижим эффект кандидата; `files`; `uncovered`; `persistence`; `dependencies`.
+В каждом `claims[]` обязательны непустые строки `id`, `observationInterface`, `action`, `expected` и объект `postcondition`. Для Runner с `independentChecks` поле `postcondition` имеет форму `{ "id": "<строка>" }`. В Python-состоянии допускается также `{ "file": "<путь>", "lines": [<номера>] }`.
+Каждое предложение `task` длиной от 12 знаков покрывается фрагментом в `coverage` или перечисляется в `uncovered`. Цитирование всей задачи целиком не считается покрытием.
+Списки команд `gates`, `regression` и `compatibility` не пересекаются. Команды `regression` и `compatibility` не содержат `/opt/proof/check`.
+`protectedChecks` непустой и не пересекается с областью записи.
+
+## Формат вызова и JSON ответа /opt/proof/check
+
+Команда: `/opt/proof/check <channel> <state>`, где `channel` — `open` или `hidden`, `state` — `good`, `bad` или `current`.
+Код выхода `0` означает выполненное измерение при любом `passed`. Ненулевой код означает сбой среды, а не отрицательный критерий.
+Стандартный вывод — JSON-объект, ключи которого совпадают с `claims[].id`, без постороннего текста.
+Если задан `action`, контроль формы `verifyControl` выполняется для каждого наблюдения, включая `open`/`hidden` базы и кандидата, а не только для `good`/`bad`.
+
+Пример успешного наблюдения одного критерия:
+
+```json
+{"format":{"interface":"document","action":"Прочитать описание формата","expected":"Описание совпадает с правилами","scenario":"open","inputs":{"sample":"open-a"},"actual":{"text":"ok"},"revision":"<sha>","passed":true,"outcome":"PASSED","failureKind":null,"testsExpected":1,"testsFound":1,"testsStarted":1,"testsCompleted":1,"testsSkipped":0,"testsFailed":0,"unexpectedFailures":0}}
+```
+
+Пример опровержения:
+
+```json
+{"format":{"interface":"document","action":"Прочитать описание формата","expected":"Описание совпадает с правилами","scenario":"open","inputs":{"sample":"open-a"},"actual":{"text":"нет"},"revision":"<sha>","passed":false,"outcome":"REFUTED","failureKind":"criterion","testsExpected":1,"testsFound":1,"testsStarted":1,"testsCompleted":1,"testsSkipped":0,"testsFailed":1,"unexpectedFailures":0,"failures":[{"failedCheck":"format-ok","trace":[{"id":"format-ok"}],"failedCriterion":"format","failedPhase":"postcondition"}]}}
+```
+
+Нормализованные `inputs` без ключей `id`, `scenario`, `scenarioId` и `channel` совпадают между `good`, `bad` и `current` одного канала и различаются между `open` и `hidden`.
+При `passed=false` запись содержит `outcome: "REFUTED"`, `failureKind: "criterion"`, `testsFailed > 0`, согласованные счётчики и дословно совпадающие `action` и `expected` критерия.
+Архив витка хранит `state.json`, свидетельства с SHA-256, A3 и при публикации — SHA принятого коммита, ветку и признак `pushVerified`.
+
 ## Профиль independent-v1
 
 В новых контрактах укажи `verificationProfile` со значением `independent-v1`.

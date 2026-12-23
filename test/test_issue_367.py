@@ -43,6 +43,16 @@ class Issue367Test(unittest.TestCase):
         (self.root / "retro-a3.md").write_text(a3("new"), encoding="utf8")
         tools["check_retro"](self.s, self.root)
 
+    def test_all_kits_require_retro_after_applied(self):
+        kits = ("claude-code", "codex", "cursor", "kimi-code", "opencode", "qwen-code")
+        for kit in kits:
+            run = (ROOT / "implementations" / kit / "skills/sdlc-run/SKILL.md").read_text(encoding="utf8")
+            retro = (ROOT / "implementations" / kit / "skills/sdlc-retro/SKILL.md").read_text(encoding="utf8")
+            self.assertIn("sdlc-retro", run)
+            self.assertIn("--check-retro", run)
+            self.assertIn("retro-a3.md", retro)
+            self.assertIn("candidate.revision", retro)
+
     def test_repeat_does_not_change_history_or_duplicate(self):
         path = self.root / "retro-a3.md"
         path.write_text(a3("new"), encoding="utf8")

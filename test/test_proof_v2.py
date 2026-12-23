@@ -168,7 +168,8 @@ class ProofTest(unittest.TestCase):
     def test_reject(self):
         for section,key,value in [("candidate","paths",["rules.md"]),("review","reviewer","author"),
                                   ("review","claims",{}),("decision","approved",False),("application","base","stale"),
-                                  ("application","passed",False),("decision","revision","other"),("budget","limit",0)]:
+                                  ("application","passed",False),("decision","revision","other"),("budget","limit",0),
+                                  ("decision","authorization",None)]:
             s = json.loads(json.dumps(self.s))
             s[section][key] = value
             with self.assertRaises(ValueError):

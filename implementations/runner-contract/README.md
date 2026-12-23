@@ -6,6 +6,7 @@
 Markdown и HTML строятся из состояния. Сохраняй первичные свидетельства отдельно с SHA-256.
 Версия перехода agent-sdlc/transition/v2. Запиши исходное и целевое состояние, основание и хеш входов.
 Используй общий инструмент proof_cycle.py из sdlc-verify/tools для проверки записи.
+Экспорт Java Runner C v2 для `proof_cycle.py --report` записывает `decision.revision`, `decision.evidence` и `decision.authorization.source` по хешу сохранённого файла решения оператора, а также `application.base` и `application.passed`. Источник решения не выдумывается: это тот же файл свидетельства. Без этих полей проверка архива отклоняется.
 
 Статусы требований — UNVERIFIED, PROVEN, REFUTED, INCONCLUSIVE, BLOCKED_ENV, NEEDS_DECISION.
 Только PROVEN закрывает требование. Для verified нужны все требования, гейты и независимое ревью.

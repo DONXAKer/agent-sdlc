@@ -12,6 +12,7 @@
 При смене кандидата сохрани историю попыток. Удали прежние evidence, gates, review, decision и application.
 Для проверки архива Runner распакуй ZIP и выполни `python <путь-к-proof_cycle.py> state.json --report`.
 Сохрани файлы свидетельств рядом с записью. Инструмент проверяет хеши и связь с редакцией.
+Для шага approved и applied запись содержит `decision.revision`, `decision.evidence` и `decision.authorization.source` с путём и SHA-256 файла решения владельца. Для applied нужны `application.base` и `application.passed`. Отсутствие или подмена источника решения отклоняются.
 Команда `state_contract.py list-versions` разделяет схемы v1 и схемы `proof_cycle.py`.
 
 ## Быстрый старт

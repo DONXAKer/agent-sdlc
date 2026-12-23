@@ -15,6 +15,9 @@ class ProofTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         s = self.s = json.loads((ROOT / "templates/initial-v2.json").read_text(encoding="utf8"))
+        # Прежний пакет C v2 без ссылки на исходные требования должен оставаться читаемым.
+        s["contract"].pop("sourceTextRef", None)
+        s["contract"].pop("seriesId", None)
         s["contract"]["claims"][0]["status"] = "PROVEN"
 
         def ref(name, passed=True, revision="new"):
@@ -40,7 +43,9 @@ class ProofTest(unittest.TestCase):
             for channel in ("open", "hidden"):
                 observation = dict(interface=claim["observationInterface"], action=claim["action"],
                                    expected=claim["expected"], scenario=channel, revision="new",
-                                   inputs={"line": 1 if channel == "open" else 2}, actual=kind, passed=kind!="bad")
+                                   inputs={"line": 1 if channel == "open" else 2}, actual=kind, passed=kind!="bad",
+                                   executedChecks=2, outcome="REFUTED" if kind == "bad" else "PASSED",
+                                   failureKind="criterion")
                 if kind == "candidate":
                     self.store(s["evidence"]["format"][channel], observation)
                     s["review"]["claims"]["format"][channel+"Evidence"] = json.dumps(
@@ -63,7 +68,7 @@ class ProofTest(unittest.TestCase):
         contract = state["contract"]
         if contract.get("verificationProfile") != "independent-v1":
             return
-        contract.setdefault("coverage", {"format": ["описание формата"]})
+        contract.setdefault("coverage", {"format": ["Уточнить описание формата"]})
         contract.setdefault("protectedChecks", ["rules.md"])
         for kind in ("regression", "compatibility"):
             if kind not in contract:
@@ -111,7 +116,7 @@ class ProofTest(unittest.TestCase):
 
     def test_independent_receipts(self):
         contract = self.s["contract"]
-        contract.update(verificationProfile="independent-v1", coverage={"format": ["описание формата"]},
+        contract.update(verificationProfile="independent-v1", coverage={"format": ["Уточнить описание формата"]},
                         protectedChecks=["rules.md"])
         for kind in ("regression", "compatibility"):
             command = "check-" + kind
@@ -123,7 +128,7 @@ class ProofTest(unittest.TestCase):
         contract["coverage"] = {}
         with self.assertRaises(ValueError):
             validate(self.s, self.root)
-        contract["coverage"] = {"format": ["описание формата"]}
+        contract["coverage"] = {"format": ["Уточнить описание формата"]}
         self.s["gates"]["regression"] = self.s["gates"]["compatibility"]
         with self.assertRaises(ValueError):
             validate(self.s, self.root)
@@ -141,7 +146,7 @@ class ProofTest(unittest.TestCase):
             self.s["gates"][kind] = dict(path=p.name, sha256=tools["digest"](p), passed=True, revision="new")
         with self.assertRaisesRegex(ValueError, "Цитирование всей задачи"):
             validate(self.s, self.root)
-        contract["coverage"] = {"format": ["описание формата"]}
+        contract["coverage"] = {"format": ["Уточнить описание формата"]}
         with self.assertRaisesRegex(ValueError, "вне покрытия"):
             validate(self.s, self.root)
         contract["uncovered"] = ["Сохранить чтение старых файлов."]

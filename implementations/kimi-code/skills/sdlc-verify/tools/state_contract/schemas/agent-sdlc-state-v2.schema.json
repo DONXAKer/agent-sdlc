@@ -10,6 +10,12 @@
     "attempts"
   ],
   "properties": {
+    "previousRuns": {
+      "type": "array", "items": {"type": "object", "required": ["slug", "sha256"]}
+    },
+    "procedureRevisions": {
+      "type": "array", "items": {"type": "object", "required": ["reason", "detail", "previousSha256"]}
+    },
     "schema_version": {
       "const": "agent-sdlc/state/v2"
     },
@@ -65,6 +71,15 @@
                 ]
               }
             }
+          }
+        },
+        "seriesId": {"type": "string", "minLength": 1},
+        "sourceTextRef": {
+          "type": "object", "required": ["sha256", "lines"],
+          "oneOf": [{"required": ["path"]}, {"required": ["text"]}],
+          "properties": {
+            "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "lines": {"type": "object", "minProperties": 1}
           }
         },
         "verificationProfile": {"enum": ["independent-v1"]},

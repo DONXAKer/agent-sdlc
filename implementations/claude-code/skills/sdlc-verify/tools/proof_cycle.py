@@ -23,7 +23,304 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def validate(state, root):
+def executed_checks(value):
+    for key in ("executedChecks", "assertionsRun", "testsCompleted"):
+        if key in value:
+            require(type(value[key]) is int, "Неверный счётчик выполненных проверок")
+            return value[key]
+    return None
+
+
+def check_control_run(value, cid, good):
+    """Контроль доказывает чувствительность только после реального прогона проверки."""
+    count = executed_checks(value)
+    actual = value.get("actual")
+    startup = isinstance(actual, dict) and (
+        actual.get("suiteFailedAtStartup") is True or actual.get("assertionsRun") == 0)
+    require(value.get("outcome") != "BLOCKED_ENV" and not startup and type(count) is int and count > 0,
+            "Сбой стенда или пустой прогон не доказывает контроль " + cid)
+    if good:
+        require(value.get("outcome") == "PASSED", "Положительный контроль без исполненной проверки " + cid)
+        return
+    require(value.get("outcome") == "REFUTED" and value.get("failureKind", "criterion") == "criterion",
+            "Отрицательный контроль не отличил дефект требования " + cid)
+
+
+def source_contract(contract, root):
+    """Проверяем каждую непустую строку первоисточника, включая инварианты и исключения."""
+    ref = contract["sourceTextRef"]
+    if "path" in ref:
+        file = root / ref["path"]
+        require(not Path(ref["path"]).is_absolute() and not file.is_symlink()
+                and file.resolve().is_relative_to(root.resolve()) and file.is_file(), "Нет первоисточника")
+        data = file.read_bytes()
+    else:
+        data = ref["text"].encode("utf8")
+    require(hashlib.sha256(data).hexdigest() == ref["sha256"], "Изменён первоисточник")
+    lines = {i: s.strip() for i, s in enumerate(data.decode("utf8").splitlines(), 1) if s.strip()}
+    require(not ("text" in ref and "path" in ref), "Неоднозначный источник")
+    require(lines and contract.get("verificationProfile") == "independent-v1", "Нет источника или профиля")
+    ids = {c["id"] for c in contract["claims"]}
+    matched = set()
+    for i, text in lines.items():
+        row = ref["lines"].get(str(i))
+        require(isinstance(row, dict), "Не размечена строка " + str(i))
+        kind = row["kind"]
+        require(kind in ("requirement", "invariant", "exclusion", "context"), "Неизвестный вид требования")
+        if kind in ("context", "exclusion"):
+            require(row.get("reason", "").strip(), "Нет обоснования исключения")
+            continue
+        claims = row["claims"]
+        require(isinstance(claims, list) and claims and set(claims) <= ids and text in contract["task"]
+                and all(text in contract["coverage"][cid] for cid in claims),
+                "Пропущено требование первоисточника в строке " + str(i))
+        matched.update(claims)
+    require(set(ref["lines"]) == {str(i) for i in lines} and matched == ids and not contract.get("uncovered"),
+            "Пропущены строки источника или критерии")
+    return ref["sha256"]
+
+
+def check_control(value, cid, good, plan):
+    expected = value.get("testsExpected")
+    failures = value.get("testsFailed")
+    require(type(expected) is int and expected > 0 and
+            all(type(value.get(k)) is int and value[k] == expected
+                for k in ("testsFound", "testsStarted", "testsCompleted"))
+            and all(type(value.get(k)) is int and value[k] == 0 for k in ("testsSkipped", "unexpectedFailures"))
+            and value.get("outcome") == ("PASSED" if good else "REFUTED")
+            and type(failures) is int and (failures == 0 if good else 0 < failures <= expected),
+            "Неполный прогон или неожиданный исход контроля " + cid)
+    if good:
+        require(not value.get("failures"), "Ошибки в положительном контроле")
+        return
+    records = value.get("failures", [value])
+    point = plan.get("postcondition")
+    require(isinstance(point, dict), "Нет точки постусловия " + cid)
+    if "id" in point:
+        require(isinstance(point["id"], str) and point["id"].strip(), "Нет ID проверки " + cid)
+    else:
+        require(isinstance(point.get("file"), str) and point["file"].strip()
+                and isinstance(point.get("lines"), list) and point["lines"]
+                and all(type(i) is int and i > 0 for i in point["lines"]), "Нет точки постусловия " + cid)
+    require(isinstance(records, list) and len(records) == failures, "Не все отказы разобраны")
+    for record in records:
+        require(record.get("failedCriterion") == cid and record.get("failedPhase") == "postcondition",
+                "Не подтверждено падение постусловия " + cid)
+        trace = record.get("trace")
+        require(isinstance(trace, list) and trace and isinstance(trace[0], dict), "Нет трассы " + cid)
+        if "id" in point:
+            require(trace[0].get("id") == point["id"] == record.get("failedCheck"),
+                    "Не совпала точка проверки " + cid)
+        else:
+            require(trace[0].get("file") == point["file"] and type(record.get("failedLine")) is int
+                    and trace[0].get("line") == record["failedLine"]
+                    and record["failedLine"] in point["lines"], "Ошибка вне постусловия " + cid)
+
+
+def series_summary(state, root, *, archive=None):
+    """Для продолжения в ином slug берём расход из самих прежних состояний."""
+    contract = state["contract"]
+    series = contract["seriesId"]
+    require(isinstance(series, str) and series.strip(), "Пустая серия")
+    previous = state["previousRuns"]
+    require(isinstance(previous, list), "Нет списка предыдущих витков")
+    runs = []
+    for index, item in enumerate(previous):
+        slug = item["slug"]
+        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", slug) and slug != root.name,
+                "Недопустимый предыдущий виток")
+        folder = (archive if archive is not None else root.parent) / slug
+        file = folder / "state.json"
+        require(not folder.is_symlink() and not file.is_symlink() and file.is_file()
+                and digest(file) == item["sha256"], "Изменена предыдущая запись серии")
+        old = load(file)
+        require(old["contract"]["seriesId"] == series and old["previousRuns"] == previous[:index]
+                and old["budget"]["limit"] == state["budget"]["limit"]
+                and old["contract"]["sourceTextRef"]["sha256"] == contract["sourceTextRef"]["sha256"],
+                "Изменены границы серии или порядок витков")
+        runs.append((slug, old))
+    runs.append((root.name, state))
+    attempts = sum(len(s["attempts"]) for _, s in runs)
+    require(attempts <= state["budget"]["limit"], "Исчерпан бюджет серии")
+    require(all(type(s.get("envRetries", 0)) is int and 0 <= s.get("envRetries", 0) <= 3
+                for _, s in runs), "Неверное число повторов среды")
+    retries = sum(s.get("envRetries", 0) for _, s in runs)
+    require(retries <= 3, "Исчерпан бюджет восстановления серии")
+    rejected = []
+    versions = 0
+    for slug, run in runs:
+        rejected.extend(f"{slug}/attempt-{i + 1}" for i, _ in enumerate(run.get("rejectedReviews", [])))
+        changes = run.get("procedureRevisions", [])
+        versions += 1 + len(changes)
+        for i, change in enumerate(changes):
+            if change["reason"] == "review-rejected":
+                rejected.append(f"{slug}/{i + 1}")
+        if any(c.get("approved") is False for c in run.get("review", {}).get("claims", {}).values()):
+            rejected.append(f"{slug}/{len(changes) + 1}")
+    return dict(seriesId=series, runNumber=len(runs), solutionAttempts=attempts, procedureVersions=versions,
+                negativeReviews=rejected, environmentRetries=retries)
+
+
+def verify_series_head(state, root):
+    # Не даём обнулить попытки созданием нового каталога.
+    source = state["contract"]["sourceTextRef"]["sha256"]
+    known = {r["slug"] for r in state["previousRuns"]}
+    for file in root.parent.glob("*/state.json"):
+        if file.parent == root or file.parent.is_symlink() or file.is_symlink():
+            continue
+        other = load(file).get("contract", {})
+        if other.get("seriesId") == state["contract"]["seriesId"] or (
+                other.get("sourceTextRef", {}).get("sha256") == source and "seriesId" in other):
+            require(file.parent.name in known, "Пропущен виток серии " + file.parent.name)
+
+
+def revise_procedure(old, state):
+    require(state["attempts"] == old["attempts"], "Изменены попытки при пересмотре процедуры")
+    require(not any(k in state for k in ("controls", "baseline", "candidate", "evidence", "gates",
+                                          "review", "decision", "application")),
+            "Остались результаты старой процедуры")
+    history = old.get("procedureRevisions", [])
+    changes = state["procedureRevisions"]
+    require(changes[:-1] == history and changes and state["evidencePlan"] != old["evidencePlan"],
+            "Нет новой процедуры или изменена история")
+    change = changes[-1]
+    rejected = any(c.get("approved") is False for c in old.get("review", {}).get("claims", {}).values())
+    require(change["reason"] == ("review-rejected" if rejected else "invalid-procedure")
+            and change["detail"].strip() and change["previousSha256"] == hashlib.sha256(
+                canonical(old).encode("utf8")).hexdigest(), "Нет подтверждённой причины возврата")
+    require(all(c["status"] == "UNVERIFIED" for c in state["contract"]["claims"]),
+            "Сбросьте статусы требований")
+
+
+def completion(state, root, register=False):
+    """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
+    validate(state, root)
+    verified_chain(state, root)
+    summary = series_summary(state, root)
+    verify_series_head(state, root)
+    require(root.parent.name == ".sdlc", "Для завершения нужен каталог витка в .sdlc")
+    project = root.parent.parent
+    revision = state["candidate"]["revision"]
+    if re.fullmatch(r"[a-f0-9]{40}", revision):
+        import subprocess
+        def git(*args):
+            result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
+            require(result.returncode == 0, "Не удалось подтвердить редакцию Git")
+            return result.stdout.strip()
+        require(git("rev-parse","HEAD") == revision and
+                not git("status","--porcelain","--untracked-files=all","--",".",":(exclude).sdlc"),
+                "После применения изменена редакция Git")
+    else:
+        require(revision_of(snapshot_files(project)) == revision, "После применения изменено дерево проекта")
+    require(not (root / "retro.json").is_symlink(), "Ссылка вместо квитанции")
+    receipt = load(root / "retro.json")
+    report = root / "retro-a3.md"
+    require(state["step"] == "applied" and receipt["revision"] == state["candidate"]["revision"]
+            and receipt["stateSha256"] == digest(root / "state.json")
+            and report.is_file() and not report.is_symlink() and receipt["reportSha256"] == digest(report),
+            "Нет ретро применённой редакции")
+    require(receipt["methodologist"].strip() and receipt["methodologist"].strip() != state["contract"]["author"].strip()
+            and receipt["contextId"].strip() and receipt["acceptanceDisputed"] is False,
+            "Приёмка оспорена или отсутствует методолог")
+    require(receipt["series"] == summary, "В ретро не учтены события серии")
+    text = report.read_text(encoding="utf8")
+    require("Редакция: " + receipt["revision"] in text.splitlines(), "Чужая редакция ретро")
+    causes = receipt["causes"]
+    require(isinstance(causes, list), "Нет списка причин")
+    full = (summary["runNumber"] > 1 or summary["solutionAttempts"] > 1
+            or summary["procedureVersions"] > 1 or summary["negativeReviews"]
+            or summary["environmentRetries"] or causes)
+    mode = receipt["mode"]
+    require(mode == "full" or (mode == "brief" and not full), "Требуется полное ретро")
+    if mode == "full":
+        check_retro(state, root)
+    for title in (RETRO_HEADINGS if mode == "full" else ("Сводка", "Проверка")):
+        section = re.search(r"^## " + title + r"[^\n]*\n((?:(?!^## ).)*)", text, re.M | re.S)
+        require(section and section[1].strip() and "‹" not in section[1], "Пустой раздел ретро " + title)
+    def fact(ref):
+        path = root / ref["path"]
+        require(not Path(ref["path"]).is_absolute() and path.resolve().is_relative_to(root.resolve())
+                and path.is_file() and not path.is_symlink() and digest(path) == ref["sha256"]
+                and ref["path"] in text, "Не подтверждён факт ретро")
+    primary = []
+    collect_refs(state, primary)
+    require(any(ref["path"] == origin["path"] and ref["sha256"] == origin["sha256"]
+                for ref in receipt["facts"] for origin in primary), "Нет первичных свидетельств ретро")
+    for ref in receipt["facts"]:
+        fact(ref)
+    for rejection in summary["negativeReviews"]:
+        require(rejection in text, "Пропущено отрицательное ревью " + rejection)
+    registry = root.parent / "root-causes.json"
+    require(not registry.is_symlink(), "Неверный реестр")
+    data = load(registry) if registry.exists() else {}
+    seen = set()
+    for cause in causes:
+        key = cause["id"]
+        require(re.fullmatch(r"RC-[0-9]{3,}", key) and key not in seen and key in text
+                and cause["description"].strip(), "Недостоверный ID причины")
+        seen.add(key)
+        require(cause.get("status", "open") == "open" or
+                (cause["status"] == "transferred" and "transfer" in cause), "Нет подтверждения переноса")
+        item = data.setdefault(key, dict(description=cause["description"], runs={}, status="open"))
+        require(item["description"] == cause["description"], "Изменено значение ID причины")
+        require(not any(k != key and v["description"] == cause["description"] for k, v in data.items()),
+                "Повтор причины под новым ID")
+        if item.get("status") == "transferred" and root.name not in item["runs"] and "transfer" not in cause:
+            item.setdefault("pastTransfers", []).append(
+                dict(run=item.pop("transferRun", None), evidence=item.pop("transfer", None)))
+            item["status"] = "open"
+        if "transfer" in cause:
+            for field in ("diff", "verification", "decision"):
+                fact(cause["transfer"][field])
+            require(len({cause["transfer"][f]["sha256"] for f in ("diff", "verification", "decision")}) == 3,
+                    "Повтор одного свидетельства переноса")
+            decision = load(root / cause["transfer"]["decision"]["path"])
+            verification = load(root / cause["transfer"]["verification"]["path"])
+            require(decision.get("approved") is True and decision.get("causeId") == key
+                    and verification.get("passed") is True and verification.get("causeId") == key
+                    and verification.get("seriesId") and verification["seriesId"] != summary["seriesId"],
+                    "Не подтверждено решение или проверка на другой серии")
+            item.update(status="transferred", transfer=cause["transfer"], transferRun=root.name)
+        item["runs"].setdefault(root.name, datetime.date.today().isoformat())
+        dates = item["runs"].values()
+        item.update(firstSeen=min(dates), lastSeen=max(dates), count=len(dates))
+    if register and causes:
+        with tempfile.NamedTemporaryFile(mode="w", dir=root.parent, encoding="utf8", delete=False) as tmp:
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, registry)
+    return summary
+
+
+def verified_chain(state, root):
+    """От последней записи до контракта, включая возвраты и все отклонённые ревью."""
+    check_history(root)
+    history = root / "history"
+    links = {}
+    snapshots = set()
+    for path in history.glob("*.json"):
+        require(not path.is_symlink(), "Ссылка в истории")
+        if not path.name.startswith("transition-"):
+            snapshots.add(path.stem)
+            continue
+        row = load(path)
+        key = path.stem.removeprefix("transition-")
+        require(re.fullmatch(r"[a-f0-9]{64}", key) and row["inputs"] not in links,
+                "Повтор или подмена перехода")
+        links[row["inputs"]] = (key, row)
+    current = state
+    head = digest(root / "state.json")
+    while head in links:
+        previous, row = links.pop(head)
+        require(previous in snapshots, "Отсутствует состояние перехода")
+        snapshots.remove(previous)
+        old = load(history / (previous + ".json"))
+        require((row["from"],row["to"]) == (old["step"],current["step"]), "Нарушена история шагов")
+        transition(old, current, root)
+        current, head = old, previous
+    require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
+
+
+def validate(state, root, *, archive=None):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
     require(isinstance(state["attempts"], list) and type(state["budget"]["limit"]) is int,
@@ -112,6 +409,48 @@ def validate(state, root):
         if revision is not None:
             require(ref["revision"] == revision, "Чужая редакция")
 
+    if "sourceTextRef" in contract:
+        source_contract(contract, root)
+        series_summary(state, root, archive=archive)
+    if contract.get("verificationProfile") == "independent-v1":
+        coverage = contract.get("coverage", {})
+        task = contract["task"]
+        require(set(coverage) == ids and all(isinstance(lines, list) and lines and all(
+            isinstance(s, str) and s.strip() and s in task for s in lines)
+            for lines in coverage.values()), "Неполное покрытие задачи")
+        fragments = [s.strip() for lines in coverage.values() for s in lines]
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", task.strip()) if part.strip()]
+        require(not (len(sentences) > 1 and "sourceTextRef" not in contract and any(item == task.strip() for item in fragments)),
+                "Цитирование всей задачи не считается покрытием")
+        uncovered = contract.get("uncovered", [])
+        require(isinstance(uncovered, list) and all(isinstance(s, str) and s.strip() and s in task for s in uncovered),
+                "Неверный список непокрытых требований")
+        mapped = fragments + [s.strip() for s in uncovered]
+        if "sourceTextRef" not in contract:
+            # Отмечаем диапазоны на исходном тексте, чтобы пересекающиеся цитаты не портили друг друга.
+            covered = bytearray(len(task))
+            for fragment in set(mapped):
+                for match in re.finditer(re.escape(fragment), task):
+                    covered[match.start():match.end()] = bytes([1]) * len(fragment)
+            require(all(mark or not char.isalnum() for char, mark in zip(task, covered)),
+                    "Есть требования или инварианты вне покрытия")
+        persistence = contract.get("persistence")
+        if persistence is not None:
+            require(isinstance(persistence, dict) and all(isinstance(persistence.get(k), str) and persistence[k].strip()
+                    for k in ("model", "codec", "roundTrip")), "Неполное объявление персистентности")
+            allowed_paths = set(contract.get("allowed", []))
+            snapshot = allowed_paths | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
+            require(persistence["model"] in snapshot and persistence["codec"] in snapshot, "Сериализатор вне снимка")
+            if persistence["model"] in allowed_paths:
+                require(persistence["codec"] in allowed_paths, "Сериализатор вне разрешённой правки")
+            commands = [g.get("command") for kind in ("regression", "compatibility") for g in contract.get(kind, [])]
+            require(persistence["roundTrip"] in commands, "Нет проверки round-trip")
+        checks = contract.get("protectedChecks")
+        require(isinstance(checks, list) and checks and set(checks) <= set(contract["protected"]),
+                "Нет защищённых проверок")
+        commands = [row["command"].strip() for kind in ("regression", "compatibility") for row in contract[kind]]
+        require(all(contract[k] for k in ("regression", "compatibility")) and len(commands) == len(set(commands))
+                and all(cmd and "/opt/proof/check" not in cmd for cmd in commands), "Повтор или отсутствие проверки")
     samples = {}
     def observe(cid, channel, value, revision, passed):
         claim = by_id[cid]
@@ -139,6 +478,10 @@ def validate(state, root):
                 control = load(root / pair[kind]["path"])
                 for channel in ("open", "hidden"):
                     observe(cid, channel, control[channel], pair[kind]["revision"], kind == "good")
+                    if "sourceTextRef" in contract or "testsExpected" in control[channel]:
+                        check_control(control[channel], cid, kind == "good", state["evidencePlan"][cid])
+                    if contract.get("verificationProfile") == "independent-v1":
+                        check_control_run(control[channel], cid, kind == "good")
                 require(pair[kind]["passed"] is (kind == "good"), "Контроль не различает дефект")
             require(pair["good"]["sha256"] != pair["bad"]["sha256"], "Контроли совпали")
     if step >= 3:
@@ -173,35 +516,6 @@ def validate(state, root):
         profile = contract.get("verificationProfile")
         require(profile in (None, "independent-v1"), "Неизвестный профиль")
         if profile:
-            coverage = contract.get("coverage", {})
-            task = contract["task"]
-            require(set(coverage) == ids and all(isinstance(lines, list) and lines and all(
-                isinstance(s, str) and s.strip() and s in task for s in lines)
-                for lines in coverage.values()), "Неполное покрытие задачи")
-            fragments = [s.strip() for lines in coverage.values() for s in lines]
-            sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", task.strip()) if part.strip()]
-            require(not (len(sentences) > 1 and any(item == task.strip() for item in fragments)),
-                    "Цитирование всей задачи не считается покрытием")
-            uncovered = contract.get("uncovered", [])
-            require(isinstance(uncovered, list) and all(isinstance(s, str) and s.strip() and s in task for s in uncovered),
-                    "Неверный список непокрытых требований")
-            mapped = fragments + [s.strip() for s in uncovered]
-            require(all(any(sentence in item or item in sentence for item in mapped) for sentence in sentences if len(sentence) >= 12),
-                    "Есть требования или инварианты вне покрытия")
-            persistence = contract.get("persistence")
-            if persistence is not None:
-                require(isinstance(persistence, dict) and all(isinstance(persistence.get(k), str) and persistence[k].strip()
-                        for k in ("model", "codec", "roundTrip")), "Неполное объявление персистентности")
-                allowed_paths = set(contract.get("allowed", []))
-                snapshot = allowed_paths | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
-                require(persistence["model"] in snapshot and persistence["codec"] in snapshot, "Сериализатор вне снимка")
-                if persistence["model"] in allowed_paths:
-                    require(persistence["codec"] in allowed_paths, "Сериализатор вне разрешённой правки")
-                commands = [g.get("command") for kind in ("regression", "compatibility") for g in contract.get(kind, [])]
-                require(persistence["roundTrip"] in commands, "Нет проверки round-trip")
-            checks = contract.get("protectedChecks")
-            require(isinstance(checks, list) and checks and set(checks) <= set(contract["protected"]),
-                    "Нет защищённых проверок")
             seen = set()
             for kind in ("regression", "compatibility"):
                 ref = state["gates"].get(kind)
@@ -223,6 +537,12 @@ def validate(state, root):
                 record = load(root / gate["path"])
             except (ValueError, OSError, json.JSONDecodeError):
                 record = None
+            if "sourceTextRef" in contract and gate["passed"] is True:
+                rows = record if isinstance(record, list) else [record]
+                require(rows and all(isinstance(row, dict) and type(row.get("exitCode")) is int
+                        and row["exitCode"] == 0 and row.get("status", "pass") == "pass"
+                        and row.get("passed", True) is True for row in rows),
+                        "Гейт " + name + " не подтверждён результатом команды")
             if isinstance(record, dict) and gate["passed"] is True:
                 failed = record.get("passed") is False or record.get("status") == "fail" or (
                     type(record.get("exitCode")) is int and record["exitCode"] != 0)
@@ -295,11 +615,29 @@ def transition(old, state, root):
             "Разрешена только одна новая попытка за переход")
     require(fixed(old) == fixed(state) and old["budget"]["limit"] == state["budget"]["limit"]
             and old["attempts"] == state["attempts"][:len(old["attempts"])], "Изменены границы или история")
+    require(state.get("previousRuns") == old.get("previousRuns"), "Изменён состав серии")
+    if "sourceTextRef" in state["contract"]:
+        rejected = list(old.get("rejectedReviews", []))
+        if before == 6 and step == 4 and any(c.get("approved") is False for c in old["review"]["claims"].values()):
+            rejected.append(hashlib.sha256(canonical(old["review"]).encode("utf8")).hexdigest())
+        require(state.get("rejectedReviews", []) == rejected, "Изменена история отрицательных ревью")
+    if step == 1 and 2 <= before <= 6:
+        require(state.get("envRetries", 0) == old.get("envRetries", 0)
+                and state.get("reviewCounts", {}) == old.get("reviewCounts", {}), "Сброшены счётчики")
+        revise_procedure(old, state)
+        return
+    require(state.get("procedureRevisions", []) == old.get("procedureRevisions", []),
+            "Изменена история пересмотра")
     retry = step == 4 and 5 <= before <= 6 and len(state["attempts"]) > len(old["attempts"])
     env_retry = (step == before and state["attempts"] == old["attempts"]
                  and state.get("candidate", {}).get("revision") == old.get("candidate", {}).get("revision")
                  and any(c.get("status") == "BLOCKED_ENV" for c in old["contract"]["claims"]))
     require(step == before + 1 or retry or env_retry, "Недопустимый переход")
+    if "sourceTextRef" in state["contract"]:
+        if not env_retry:
+            require(state.get("envRetries", 0) == old.get("envRetries", 0), "Изменён счётчик среды")
+        if step != 6 or env_retry:
+            require(state.get("reviewCounts", {}) == old.get("reviewCounts", {}), "Изменён счётчик ревью")
     if env_retry:
         previous = old.get("envRetries", 0)
         require(type(previous) is int and previous >= 0, "Неверный счётчик повторов среды")
@@ -319,6 +657,8 @@ def transition(old, state, root):
     if step == 6 and not env_retry:
         rev = state["candidate"]["revision"]
         counts = dict(old.get("reviewCounts") or {})
+        if state.get("procedureRevisions"):
+            rev += "/" + str(len(state["procedureRevisions"]) + 1)
         counts[rev] = counts.get(rev, 0) + 1
         require(counts[rev] <= 2, "Превышен лимит оценок ревью редакции")
         require(state.get("reviewCounts") == counts, "Не записан счётчик оценок ревью")
@@ -379,7 +719,11 @@ def check_retro(state, root):
     path = Path(root) / "retro-a3.md"
     require(path.is_file() and not path.is_symlink(), "Нет отчёта retro-a3.md")
     text = path.read_text(encoding="utf8")
-    require("Редакция: " + revision in text, "A3 не привязан к редакции кандидата")
+    require("Редакция: " + revision in text.splitlines(), "A3 не привязан к редакции кандидата")
+    if "sourceTextRef" in state.get("contract", {}) and (root / "retro.json").exists():
+        if load(root / "retro.json").get("mode") == "brief":
+            require("## Сводка" in text and "## Проверка" in text, "Не заполнено краткое ретро")
+            return path
     for heading in RETRO_HEADINGS:
         require(heading in text, "В A3 нет раздела " + heading)
     return path
@@ -424,6 +768,18 @@ def export_archive(state, root, dest):
         clean = redact(raw)
         files[name] = clean.encode("utf8")
         copy["sha256"] = hashlib.sha256(files[name]).hexdigest()
+    if state.get("previousRuns"):
+        series_summary(state, root)
+        packed["previousRuns"] = []
+        for prior in state["previousRuns"]:
+            slug = prior["slug"]
+            old = load(Path(root).parent / slug / "state.json")
+            summary = {k: old[k] for k in ("contract", "budget", "attempts", "envRetries", "review",
+                                          "procedureRevisions", "rejectedReviews") if k in old}
+            summary["previousRuns"] = packed["previousRuns"]
+            data = redact(json.dumps(summary, ensure_ascii=False)).encode("utf8")
+            files["series/" + slug + "/state.json"] = data
+            packed["previousRuns"].append({"slug":slug, "sha256":hashlib.sha256(data).hexdigest()})
     files["packed-state.json"] = json.dumps(packed, ensure_ascii=False, indent=2).encode("utf8")
     retro = Path(root) / "retro-a3.md"
     if retro.is_file():
@@ -461,7 +817,7 @@ def restore_archive(dest, target):
     with zipfile.ZipFile(dest) as archive:
         archive.extractall(target)
     packed = load(target / "packed-state.json")
-    validate(packed, target)
+    validate(packed, target, archive=target / "series")
     return packed
 
 
@@ -513,6 +869,8 @@ def main():
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
     parser.add_argument("--check-retro", action="store_true")
+    parser.add_argument("--check-completed", action="store_true")
+    parser.add_argument("--series-summary", action="store_true")
     parser.add_argument("--check-history", action="store_true")
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
@@ -528,6 +886,22 @@ def main():
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
         check_tree(state, args.base, args.work)
+    if args.series_summary:
+        require(not args.check_completed and not args.advance and not args.check_retro and not args.check_history,
+                "Запрашивайте сводку отдельно")
+        print(json.dumps(series_summary(state, root), ensure_ascii=False))
+        return
+    if args.check_completed:
+        require(args.state.name == "state.json" and not args.advance and not args.state.is_symlink(),
+                "Нужно сохранённое состояние витка")
+        lock = root.parent / ".root-causes.lock"
+        lock.open("x").close()
+        try:
+            completion(state, root, register=True)
+        finally:
+            lock.unlink()
+        print("completed")
+        return
     if args.check_retro:
         check_retro(state, root)
     if args.check_history:
@@ -565,15 +939,23 @@ def main():
                     "schema_version": "agent-sdlc/transition/v2",
                     "from": old["step"],
                     "to": state["step"],
-                    "reason": "advance",
-                    "inputs": digest(args.state),
+                    "reason": (state["procedureRevisions"][-1]["reason"] if state["step"] == "evidencePlan"
+                               and old["step"] != "contract" and state.get("procedureRevisions") else "advance"),
+                    "inputs": hashlib.sha256(json.dumps(state, ensure_ascii=False, indent=2).encode("utf8")).hexdigest(),
                     "recordedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
                 transition_path = history / ("transition-" + digest(target) + ".json")
-                if not transition_path.exists():
-                    with transition_path.open("x", encoding="utf8") as stream:
-                        json.dump(record, stream, ensure_ascii=False, indent=2)
+                require(not transition_path.is_symlink(), "Ссылка вместо записи перехода")
+                # При обрыве между записью ссылки и сменой state.json повторяем только незавершённый переход.
+                with tempfile.NamedTemporaryFile(mode="w", dir=history, encoding="utf8", delete=False) as stream:
+                    json.dump(record, stream, ensure_ascii=False, indent=2)
+                os.replace(stream.name, transition_path)
             else:
+                require("sourceTextRef" in state["contract"], "Для нового витка нужен первоисточник")
+                verify_series_head(state, root)
+                require(not state.get("procedureRevisions") and not state.get("reviewCounts")
+                        and not state.get("rejectedReviews")
+                        and not state.get("envRetries"), "Начальные счётчики должны быть пустыми")
                 require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
                         "Уже существует виток или пропущен контракт")
             with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf8", delete=False) as tmp:

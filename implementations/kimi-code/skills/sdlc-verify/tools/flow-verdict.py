@@ -793,7 +793,7 @@ def do_print(what: str, root: Path, slug: str) -> int:
                 raise ValueError(f"--print {what}: v1 state не содержит надёжной проекции; Markdown не используется")
             print(values[what])
             return 0
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
         print(f"❌ state-first: {exc}", file=sys.stderr)
         return 1
     d = root / ".sdlc" / slug
@@ -1331,6 +1331,17 @@ def state_verdict(root, slug, at):
             return None
         errors = []
         d = root / '.sdlc' / slug
+        if state.get("schema_version") == "agent-sdlc/state/v2":
+            import proof_cycle
+            if at == "handoff":
+                if "sourceTextRef" in state["contract"]:
+                    proof_cycle.completion(state, d)
+                else:
+                    proof_cycle.check_retro(state, d)
+            elif state["step"] not in ("verified", "approved", "applied"):
+                raise ValueError("Нет подтверждённой проверки C v2")
+            print(f"✅ Проверен контракт C v2 ({slug}, {at})")
+            return 0
         if uses_progress(d):
             errors.extend(chunk_preconditions.branch_errors(root, read(d / 'intent.md') or '', read(d / 'plan.md')))
             if state['verification']['passed'] and any(row[2] == 'uncertain' for row in state_claim_rows(d, state)):
@@ -1358,7 +1369,7 @@ def state_verdict(root, slug, at):
         if not errors:
             print("✅ Канонический контракт и доступные evidence проверены")
         return 1 if errors else 0
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
         print(f"❌ state-first: {exc}", file=sys.stderr)
         return 1
 
@@ -1904,10 +1915,12 @@ def main(root: Path, slug: str, at: str = 'handoff') -> int:
     if d.is_dir() and not d.is_symlink() and d.resolve().is_relative_to(root.resolve()) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', slug):
         try:
             state = canonical_state(root, slug)
+            if state is not None and state.get("schema_version") == "agent-sdlc/state/v2":
+                return result
             if uses_progress(d) or state is not None:
                 rows = list(progress_rows(d, state, tree_ok=True if result == 0 else None))
                 write_progress(d, rows)
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
             target = d / 'progress.md'
             if target.is_file() and not target.is_symlink() and read(target).startswith(PROGRESS_MARK):
                 write_progress(d, [('—', 'Повтори проверку', 'uncertain', 'источники недоступны')])

@@ -13,7 +13,7 @@
     "verificationProfile": "independent-v1",
     "coverage": {
       "format": [
-        "описание формата"
+        "Уточнить описание формата"
       ]
     },
     "uncovered": [],
@@ -71,11 +71,25 @@
         "expected": "Описание совпадает с правилами",
         "status": "UNVERIFIED"
       }
-    ]
+    ],
+    "seriesId": "format-example",
+    "sourceTextRef": {
+      "text": "Уточнить описание формата",
+      "sha256": "99b6633ea379614672a9aa559c0aa66cd096993b3be111aa3a8584de6fea7cd4",
+      "lines": {
+        "1": {
+          "kind": "requirement",
+          "claims": [
+            "format"
+          ]
+        }
+      }
+    }
   },
   "attempts": [],
   "budget": {
     "limit": 3
   },
-  "usage": null
+  "usage": null,
+  "previousRuns": []
 }

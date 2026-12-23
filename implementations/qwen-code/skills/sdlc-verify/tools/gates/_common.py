@@ -76,6 +76,21 @@ def confirmed_unchanged_v2(root: Path, state: dict) -> bool:
     revision = candidate.get("revision")
     if not revision or revision != baseline.get("revision"):
         return False
+    head = git_out(["rev-parse", "--verify", "HEAD"], root)
+    if not head:
+        return False
+    if isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", revision):
+        if len(revision) == len(head.strip()):
+            if head.strip() != revision.lower():
+                return False
+        elif len(revision) == 64:
+            from proof_cycle import revision_of, snapshot_files
+            if revision_of(snapshot_files(root)) != revision.lower():
+                return False
+        else:
+            return False
+    else:
+        return False
     status = git_out(["status", "--porcelain"], root)
     if status is None:
         return False

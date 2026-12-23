@@ -46,7 +46,7 @@ class Issue366Test(ProofTest):
     def test_contract_persistence_examples(self):
         contract = self.s["contract"]
         contract["task"] = "Уточнить описание формата. Сохранить чтение старых файлов."
-        contract.update(verificationProfile="independent-v1", coverage={"format": ["описание формата"]},
+        contract.update(verificationProfile="independent-v1", coverage={"format": ["Уточнить описание формата"]},
                         uncovered=["Сохранить чтение старых файлов."], protectedChecks=["rules.md"])
         for kind in ("regression", "compatibility"):
             command = "check-" + kind

@@ -38,9 +38,10 @@ class Issue372Test(unittest.TestCase):
         self.cycle.mkdir(parents=True)
         state = json.loads(json.dumps(TEMPLATE))
         state["contract"]["allowed"] = []
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
         state["step"] = "checks"
-        state["baseline"] = {"revision": "same", "results": {}}
-        state["candidate"] = {"paths": [], "revision": "same"}
+        state["baseline"] = {"revision": revision, "results": {}}
+        state["candidate"] = {"paths": [], "revision": revision}
         (self.cycle / "state.json").write_text(json.dumps(state), encoding="utf8")
         self.patch = self.cycle / "empty.patch"
         self.patch.write_text("", encoding="utf8")
@@ -52,6 +53,13 @@ class Issue372Test(unittest.TestCase):
         code, payload, out = run("anti_bypass.py", self.patch, "--root", self.root, "--slug", "demo-v2")
         self.assertEqual(code, 0, out)
         self.assertEqual(payload.get("status"), "pass")
+
+    def test_clean_but_other_commit_is_not_the_verified_tree(self):
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "other"], cwd=self.root, check=True, capture_output=True)
+        for script, args in (("scope.py", ("outside", self.root, "demo-v2", self.patch)),
+                             ("anti_bypass.py", (self.patch, "--root", self.root, "--slug", "demo-v2"))):
+            code, _, out = run(script, *args)
+            self.assertNotEqual(code, 0, out)
 
     def test_plain_empty_patch_still_errors(self):
         other = self.root / ".sdlc" / "plain"

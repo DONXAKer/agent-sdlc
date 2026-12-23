@@ -261,6 +261,40 @@ def transition(old, state, root):
         require(state["attempts"] == old["attempts"], "Изменены попытки вне подготовки кандидата")
 
 
+def snapshot_files(root):
+    files = {}
+    root = Path(root).resolve()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel.split("/")[0] in (".git", ".sdlc"):
+            continue
+        files[rel] = digest(path)
+    return files
+
+
+def revision_of(files):
+    return hashlib.sha256(canonical(files).encode("utf8")).hexdigest()
+
+
+def check_tree(state, base_root, candidate_root):
+    """Сверь фактическое дерево кандидата с контрактом без Markdown v1."""
+    base = snapshot_files(base_root)
+    candidate = snapshot_files(candidate_root)
+    rev = revision_of(candidate)
+    require(state.get("candidate", {}).get("revision") == rev,
+            "Редакция кандидата не совпадает со снимком дерева")
+    for path in state["contract"].get("protectedChecks", []):
+        require(base.get(path) == candidate.get(path) and path in base,
+                "Изменён защищённый файл " + path)
+    changed = sorted(path for path in set(base) | set(candidate) if base.get(path) != candidate.get(path))
+    allowed = set(state["contract"]["allowed"])
+    extra = [path for path in changed if path not in allowed]
+    require(not extra, "Изменения вне allowed: " + ", ".join(extra))
+    return rev
+
+
 def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
@@ -277,10 +311,16 @@ def main():
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--advance", action="store_true")
+    parser.add_argument("--check-tree", action="store_true")
+    parser.add_argument("--base", type=Path)
+    parser.add_argument("--work", type=Path)
     args = parser.parse_args()
     state = load(args.state)
     root = args.state.parent.resolve()
     step = validate(state, root)
+    if args.check_tree:
+        require(args.base and args.work, "Для проверки дерева нужны --base и --work")
+        check_tree(state, args.base, args.work)
     if args.previous:
         require(args.previous.parent.resolve() == root, "Файлы должны находиться в одном витке")
         old = load(args.previous)

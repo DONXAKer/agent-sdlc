@@ -451,6 +451,12 @@ def validate(state, root, *, archive=None):
         commands = [row["command"].strip() for kind in ("regression", "compatibility") for row in contract[kind]]
         require(all(contract[k] for k in ("regression", "compatibility")) and len(commands) == len(set(commands))
                 and all(cmd and "/opt/proof/check" not in cmd for cmd in commands), "Повтор или отсутствие проверки")
+        entries = contract.get("entryPoints")
+        if entries is not None:
+            snapshot = set(contract.get("allowed", [])) | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
+            require(isinstance(entries, list) and entries and all(isinstance(path, str) and path.strip() for path in entries)
+                    and len(entries) == len(set(entries)) and set(entries) <= snapshot,
+                    "Точки входа вне снимка")
     samples = {}
     def observe(cid, channel, value, revision, passed):
         claim = by_id[cid]

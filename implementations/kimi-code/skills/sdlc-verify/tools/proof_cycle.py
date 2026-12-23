@@ -1,6 +1,7 @@
 """Проверка записей C. Запуск из каталога витка с доверенными свидетельствами."""
 import argparse
 import datetime
+import sys
 import re
 import os
 import tempfile
@@ -320,6 +321,35 @@ def verified_chain(state, root):
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
 
 
+def check_layer_scope(contract, changed_paths=None):
+    """Права записи и обязательный состав изменяемых слоёв контракта independent-v1."""
+    allowed = set(contract.get("allowed", []))
+    protected = set(contract.get("protected", [])) | set(contract.get("protectedChecks", []))
+    create = contract.get("create", [])
+    require(isinstance(create, list) and all(isinstance(p, str) and p.strip() for p in create),
+            "Поле create должно быть массивом путей")
+    require(len(create) == len(set(create)) and set(create) <= allowed and not set(create).intersection(protected),
+            "Каждый путь create должен входить в область записи (allowed/writable) без повторов")
+    required = contract.get("requiredWritable")
+    if required is not None:
+        require(isinstance(required, list) and required
+                and all(isinstance(p, str) and p.strip() for p in required),
+                "requiredWritable должен быть непустым массивом путей")
+        require(len(required) == len(set(required)) and set(required) <= allowed
+                and not set(required).intersection(protected),
+                "Каждый путь requiredWritable должен входить в область записи и не быть защищённым")
+        if changed_paths is not None:
+            missing = sorted(set(required) - set(changed_paths))
+            require(not missing, "Обязательные файлы контракта не изменены: " + ", ".join(missing))
+    entry_points = contract.get("entryPoints")
+    if entry_points is not None:
+        require(isinstance(entry_points, list) and entry_points
+                and all(isinstance(p, str) and p.strip() for p in entry_points),
+                "entryPoints должен быть непустым массивом путей")
+        snapshot = allowed | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
+        require(set(entry_points) <= snapshot, "Путь entryPoints вне снимка проекта")
+
+
 def validate(state, root, *, archive=None):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
@@ -448,6 +478,7 @@ def validate(state, root, *, archive=None):
         checks = contract.get("protectedChecks")
         require(isinstance(checks, list) and checks and set(checks) <= set(contract["protected"]),
                 "Нет защищённых проверок")
+        check_layer_scope(contract)
         commands = [row["command"].strip() for kind in ("regression", "compatibility") for row in contract[kind]]
         require(all(contract[k] for k in ("regression", "compatibility")) and len(commands) == len(set(commands))
                 and all(cmd and "/opt/proof/check" not in cmd for cmd in commands), "Повтор или отсутствие проверки")
@@ -498,6 +529,8 @@ def validate(state, root, *, archive=None):
         rev = state["candidate"]["revision"]
         paths = set(state["candidate"]["paths"])
         require(rev.strip() and paths <= allowed, "Кандидат вне границ")
+        if contract.get("verificationProfile") == "independent-v1":
+            check_layer_scope(contract, paths)
         if paths:
             require(attempts and attempts[-1]["hypothesis"].strip() and attempts[-1]["revision"] == rev
                     and rev != base["revision"], "Нет гипотезы или новой редакции")
@@ -862,6 +895,9 @@ def report(state):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path)
     parser.add_argument("--previous", type=Path)

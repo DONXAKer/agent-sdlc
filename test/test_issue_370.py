@@ -32,6 +32,44 @@ class Issue370Test(unittest.TestCase):
             self.assertEqual(packed["step"], "applied")
             self.assertTrue((Path(tmp) / "manifest.json").is_file())
 
+    def test_redact_contract_without_changing_original(self):
+        self.s["contract"]["task"] = "Read /Users/demo/private/input.txt"
+        archive = self.root / "portable.zip"
+        tools["export_archive"](self.s, self.root, archive)
+        with zipfile.ZipFile(archive) as source:
+            for name in source.namelist():
+                self.assertNotIn(b"/Users/demo", source.read(name))
+        self.assertIn("/Users/demo", self.s["contract"]["task"])
+
+    def test_legacy_restore_writes_normalized_state(self):
+        archive = self.root / "current.zip"
+        tools["export_archive"](self.s, self.root, archive)
+        with zipfile.ZipFile(archive) as source:
+            files = {name: source.read(name) for name in source.namelist()}
+        manifest = json.loads(files.pop("manifest.json"))
+        manifest["schema_version"] = "agent-sdlc/evidence-archive/v1"
+        packed = json.loads(files["packed-state.json"])
+        packed["contract"]["note"] = "Read /Users/demo/source"
+        files["packed-state.json"] = tools["encoded"](packed)
+        manifest["files"]["packed-state.json"] = tools["sha"](files["packed-state.json"])
+        legacy = self.root / "legacy.zip"
+        with zipfile.ZipFile(legacy, "w") as out:
+            out.writestr("manifest.json", json.dumps(manifest))
+            for name, data in files.items():
+                out.writestr(name, data)
+        target = self.root / "legacy"
+        before = legacy.read_bytes()
+        restored = tools["restore_archive"](legacy, target)
+        self.assertEqual(restored, tools["load"](target / "state.json"))
+        self.assertEqual("Read [local-path]", restored["contract"]["note"])
+        self.assertEqual(before, legacy.read_bytes())
+
+    def test_time_boundaries(self):
+        events = [dict(stage="preparation", kind="start", started="2026-01-01T10:00:00Z"),
+                  dict(stage="retro", kind="end", finished="2026-01-01T10:03:00Z")]
+        self.assertEqual(180, tools["summarize_operations"](events)["elapsedSec"])
+        self.assertIsNone(tools["summarize_operations"](events[1:])["elapsedSec"])
+
     def test_changed_file_is_detected(self):
         archive = self.root / "evidence.zip"
         tools["export_archive"](self.s, self.root, archive)

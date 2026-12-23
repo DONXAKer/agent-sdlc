@@ -49,6 +49,7 @@ def check_control_run(value, cid, good):
 def source_contract(contract, root):
     """Проверяем каждую непустую строку первоисточника, включая инварианты и исключения."""
     ref = contract["sourceTextRef"]
+    require(isinstance(ref.get("lines"), dict), "Нет построчной разметки источника")
     if "path" in ref:
         file = root / ref["path"]
         require(not Path(ref["path"]).is_absolute() and not file.is_symlink()
@@ -192,16 +193,21 @@ def revise_procedure(old, state):
             "Сбросьте статусы требований")
 
 
-def completion(state, root, register=False):
+def completion(state, root, register=False, *, historical=False):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
     validate(state, root)
     verified_chain(state, root)
     summary = series_summary(state, root)
-    verify_series_head(state, root)
+    if historical:
+        require(not register, "Историческая проверка не регистрирует завершение")
+    else:
+        verify_series_head(state, root)
     require(root.parent.name == ".sdlc", "Для завершения нужен каталог витка в .sdlc")
     project = root.parent.parent
     revision = state["candidate"]["revision"]
-    if re.fullmatch(r"[a-f0-9]{40}", revision):
+    if historical:
+        require(revision and state["step"] == "applied", "Нет применённой редакции")
+    elif re.fullmatch(r"[a-f0-9]{40}", revision):
         import subprocess
         def git(*args):
             result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
@@ -232,6 +238,8 @@ def completion(state, root, register=False):
             or summary["environmentRetries"] or causes)
     mode = receipt["mode"]
     require(mode == "full" or (mode == "brief" and not full), "Требуется полное ретро")
+    if mode == "brief" and state["contract"].get("contractVersion") == "2.1":
+        require(len(text.split()) <= 400, "Краткое ретро превышает 400 слов")
     if mode == "full":
         check_retro(state, root)
     for title in (RETRO_HEADINGS if mode == "full" else ("Сводка", "Проверка")):
@@ -252,7 +260,9 @@ def completion(state, root, register=False):
         require(rejection in text, "Пропущено отрицательное ревью " + rejection)
     registry = root.parent / "root-causes.json"
     require(not registry.is_symlink(), "Неверный реестр")
-    data = load(registry) if registry.exists() else {}
+    data = load(registry) if not historical and registry.exists() else {}
+    def normalized(description):
+        return " ".join(description.casefold().split()).rstrip(".")
     seen = set()
     for cause in causes:
         key = cause["id"]
@@ -263,7 +273,7 @@ def completion(state, root, register=False):
                 (cause["status"] == "transferred" and "transfer" in cause), "Нет подтверждения переноса")
         item = data.setdefault(key, dict(description=cause["description"], runs={}, status="open"))
         require(item["description"] == cause["description"], "Изменено значение ID причины")
-        require(not any(k != key and v["description"] == cause["description"] for k, v in data.items()),
+        require(not any(k != key and normalized(v["description"]) == normalized(cause["description"]) for k, v in data.items()),
                 "Повтор причины под новым ID")
         if item.get("status") == "transferred" and root.name not in item["runs"] and "transfer" not in cause:
             item.setdefault("pastTransfers", []).append(
@@ -283,7 +293,17 @@ def completion(state, root, register=False):
             item.update(status="transferred", transfer=cause["transfer"], transferRun=root.name)
         item["runs"].setdefault(root.name, datetime.date.today().isoformat())
         dates = item["runs"].values()
-        item.update(firstSeen=min(dates), lastSeen=max(dates), count=len(dates))
+        item.update(firstSeen=min(dates), lastSeen=max(dates), count=len(dates), recurring=len(dates) > 1)
+    if register:
+        # Не регистрируем уроки, пока автономная копия не восстановлена и не проверена.
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "evidence.zip"
+            export_archive(state, root, archive)
+            restored = restore_archive(archive, Path(tmp) / ".sdlc" / root.name)
+            require(restored["candidate"]["revision"] == revision, "Чужая редакция архива")
+            with tempfile.NamedTemporaryFile(dir=root, delete=False) as copy:
+                copy.write(archive.read_bytes())
+            os.replace(copy.name, root / "history-export.zip")
     if register and causes:
         with tempfile.NamedTemporaryFile(mode="w", dir=root.parent, encoding="utf8", delete=False) as tmp:
             json.dump(data, tmp, ensure_ascii=False, indent=2)
@@ -331,6 +351,7 @@ def validate(state, root, *, archive=None):
     if STEPS.index(state["step"]) >= 5 and any(
             key in contract for key in ("coverage", "protectedChecks", "regression", "compatibility", "independence")):
         require(contract.get("verificationProfile") == "independent-v1", "Нет профиля independent-v1")
+    require(contract.get("contractVersion", "2.1") == "2.1", "Неизвестная версия контракта")
     claims = contract["claims"]
     ids = {c["id"] for c in claims}
     require(ids and len(ids) == len(claims) and all(isinstance(i, str) and i.strip() for i in ids),
@@ -382,6 +403,11 @@ def validate(state, root, *, archive=None):
         if levels["hidden"]["hostCheck"] == "local-analog" or independence.get("externalValidation") == "local-analog":
             require(independence.get("externalStand") is not True,
                     "Локальный аналог нельзя выдавать за внешний стенд")
+        if contract.get("contractVersion") == "2.1" and independence.get("externalStand") is True:
+            hidden = levels["hidden"]
+            require(hidden["hostCheck"] == "external-stand" and hidden["inputAccess"] == "host"
+                    and hidden["oracleIndependent"] and hidden["context"] != levels["open"]["context"],
+                    "Скрытый набор внешнего стенда должен оставаться у независимого исполнителя")
         if independence.get("externalValidation") == "pending" and STEPS.index(state["step"]) >= STEPS.index("verified"):
             require(False, "Внешняя валидация ещё pending")
     allowed = set(contract["allowed"])
@@ -526,6 +552,13 @@ def validate(state, root, *, archive=None):
                     row["kind"] == kind and row["passed"] is True for row in rows), "Проверка не пройдена")
                 require([row["command"] for row in rows] == [g["command"] for g in contract[kind]],
                         "Команды не совпали")
+                if kind == "compatibility":
+                    for gate, row in zip(contract[kind], rows):
+                        if "consumer" in gate:
+                            require(isinstance(gate["consumer"], str) and gate["consumer"].strip()
+                                    and row.get("consumer") == gate["consumer"] and row.get("revision") == rev
+                                    and str(row.get("observed", "")).strip() and row.get("observed") is not None,
+                                    "Нет наблюдения на стороне потребителя")
                 for row in rows:
                     cmd = row["command"].strip()
                     require(cmd and cmd not in seen and "/opt/proof/check" not in cmd, "Повтор проверки")
@@ -707,7 +740,7 @@ def check_history(root):
     snapshots = [path for path in history.glob("*.json") if not path.name.startswith("transition-")]
     require(snapshots, "История пуста")
     for path in snapshots:
-        require(path.stem == digest(path), "Повреждена история")
+        require(not path.is_symlink() and path.stem == digest(path), "Повреждена история")
     return True
 
 
@@ -752,72 +785,223 @@ def collect_refs(value, found):
             collect_refs(item, found)
 
 
-def export_archive(state, root, dest):
+def legacy_record(state):
+    contract = state["contract"]
+    return ("contractVersion" not in contract and "seriesId" not in contract
+            and "lines" not in contract.get("sourceTextRef", {}))
+
+
+def inspect_legacy(state, root):
+    """Только чтение старых свидетельств. Не выдаёт разрешение на применение."""
+    require(state.get("schema_version") == VERSION and state.get("step") in STEPS, "Чужая схема")
+    if state["step"] == "applied":
+        rev = state["candidate"]["revision"]
+        require(state["application"]["passed"] is True and state["application"]["revision"] == rev
+                and state["decision"]["revision"] == rev and state["decision"]["approved"] is True
+                and all(c["status"] == "PROVEN" for c in state["contract"]["claims"]), "Неполная приёмка")
     refs = []
     collect_refs(state, refs)
-    packed = json.loads(json.dumps(state))
-    files = {"state.json": json.dumps(state, ensure_ascii=False, indent=2).encode("utf8")}
-    packed_refs = []
-    collect_refs(packed, packed_refs)
-    for original, copy in zip(refs, packed_refs):
-        name = original["path"]
-        require(name and ".." not in Path(name).parts and not Path(name).is_absolute(), "Недопустимый путь архива")
-        require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
-        raw = (Path(root) / name).read_text(encoding="utf8")
-        require(not TRANSCRIPT.search(raw), "Сырой транскрипт исключён из архива")
-        clean = redact(raw)
-        files[name] = clean.encode("utf8")
-        copy["sha256"] = hashlib.sha256(files[name]).hexdigest()
+    for ref in refs:
+        file = root / ref["path"]
+        require(not Path(ref["path"]).is_absolute() and not file.is_symlink()
+                and file.resolve().is_relative_to(root.resolve()) and digest(file) == ref["sha256"],
+                "Изменено историческое свидетельство")
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, indent=2).encode("utf8")
+
+
+def clean_values(value):
+    if isinstance(value, dict):
+        return {k: clean_values(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [clean_values(v) for v in value]
+    return redact(value) if isinstance(value, str) else value
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def export_archive(state, root, dest):
+    files = {}
+    reserved = {"state.json", "packed-state.json", "manifest.json", "retro.json", "retro-a3.md", "report.md"}
+
+    def portable(value):
+        copy = clean_values(value)
+        source = value.get("contract", {}).get("sourceTextRef", {})
+        if "text" in source:
+            require("path" not in source and sha(source["text"].encode("utf8")) == source["sha256"],
+                    "Изменён первоисточник")
+            cleaned = copy["contract"]["sourceTextRef"]
+            cleaned["sha256"] = sha(cleaned["text"].encode("utf8"))
+        refs = []
+        collect_refs(copy, refs)
+        for ref in refs:
+            name = ref["path"]
+            file = root / name
+            require(name and (name not in reserved or name == "report.md") and Path(name).parts[0] not in ("history", "series")
+                    and not Path(name).is_absolute() and ".." not in Path(name).parts
+                    and file.resolve().is_relative_to(root.resolve()) and not file.is_symlink(),
+                    "Недопустимый путь архива")
+            require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
+            raw = file.read_bytes()
+            require(sha(raw) == ref["sha256"], "Изменено свидетельство архива")
+            text = raw.decode("utf8")
+            require(not TRANSCRIPT.search(text), "Сырой транскрипт исключён из архива")
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                data = redact(text).encode("utf8")
+            else:
+                clean = clean_values(parsed)
+                data = raw if clean == parsed else encoded(clean)
+            files[name] = data
+            ref["sha256"] = sha(data)
+        return copy
+
+    packed = portable(state)
     if state.get("previousRuns"):
         series_summary(state, root)
         packed["previousRuns"] = []
         for prior in state["previousRuns"]:
             slug = prior["slug"]
-            old = load(Path(root).parent / slug / "state.json")
+            old = load(root.parent / slug / "state.json")
             summary = {k: old[k] for k in ("contract", "budget", "attempts", "envRetries", "review",
                                           "procedureRevisions", "rejectedReviews") if k in old}
             summary["previousRuns"] = packed["previousRuns"]
-            data = redact(json.dumps(summary, ensure_ascii=False)).encode("utf8")
+            summary["contract"]["sourceTextRef"]["sha256"] = packed["contract"]["sourceTextRef"]["sha256"]
+            data = encoded(clean_values(summary))
             files["series/" + slug + "/state.json"] = data
-            packed["previousRuns"].append({"slug":slug, "sha256":hashlib.sha256(data).hexdigest()})
-    files["packed-state.json"] = json.dumps(packed, ensure_ascii=False, indent=2).encode("utf8")
-    retro = Path(root) / "retro-a3.md"
+            packed["previousRuns"].append({"slug":slug, "sha256":sha(data)})
+    retro = root / "retro-a3.md"
     if retro.is_file():
         files["retro-a3.md"] = redact(retro.read_text(encoding="utf8")).encode("utf8")
-    files["report.md"] = redact(report(state)).encode("utf8")
+    sealed = (root / "retro.json").exists()
+    if sealed:
+        completion(state, root, historical=True)
+    history = root / "history"
+    if history.exists():
+        check_history(root)
+        remap = {}
+        # Сначала пересчитываем ссылки на отказ, затем на предшествующую версию процедуры.
+        snapshots = [(path, load(path)) for path in history.glob("*.json")
+                     if not path.name.startswith("transition-")]
+        reviews = {}
+        revisions = {}
+
+        def fingerprint(value):
+            return sha(canonical(value).encode("utf8"))
+
+        def relink(snapshot):
+            if "rejectedReviews" in snapshot:
+                snapshot["rejectedReviews"] = [reviews.get(key, key) for key in snapshot["rejectedReviews"]]
+            for change in snapshot.get("procedureRevisions", []):
+                if "previousSha256" in change:
+                    key = change["previousSha256"]
+                    change["previousSha256"] = revisions.get(key, key)
+
+        for _, original in snapshots:
+            if "review" in original:
+                reviews[fingerprint(original["review"])] = fingerprint(clean_values(original["review"]))
+        for path, original in sorted(snapshots, key=lambda pair: len(pair[1].get("procedureRevisions", []))):
+            snapshot = portable(original)
+            if "previousRuns" in packed:
+                snapshot["previousRuns"] = packed["previousRuns"]
+            relink(snapshot)
+            revisions[fingerprint(original)] = fingerprint(snapshot)
+            data = encoded(snapshot)
+            remap[path.stem] = sha(data)
+            files["history/" + sha(data) + ".json"] = data
+        relink(packed)
+        remap[digest(root / "state.json")] = sha(encoded(packed))
+        for path in history.glob("transition-*.json"):
+            require(not path.is_symlink(), "Ссылка вместо журнала")
+            row = clean_values(load(path))
+            # В ранних журналах inputs обозначает вход операции, а не файл снимка.
+            if not legacy_record(state):
+                row["inputs"] = remap[row["inputs"]]
+            prev = remap[path.stem.removeprefix("transition-")]
+            files["history/transition-" + prev + ".json"] = encoded(row)
+    if sealed:
+        receipt = portable(load(root / "retro.json"))
+        receipt.update(stateSha256=sha(encoded(packed)), reportSha256=sha(files["retro-a3.md"]))
+        files["retro.json"] = encoded(receipt)
+    files["packed-state.json"] = files["state.json"] = encoded(packed)
+    files.setdefault("report.md", redact(report(packed)).encode("utf8"))
     manifest = {
-        "schema_version": "agent-sdlc/evidence-archive/v1",
+        "schema_version": "agent-sdlc/evidence-archive/v2",
+        "contractVersion": "legacy" if legacy_record(state) else "2.1",
+        "sealed": sealed, "slug": root.name,
         "revision": state.get("candidate", {}).get("revision"),
         "step": state["step"],
-        "tools": {"proof_cycle.py": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
-        "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+        "tools": {"proof_cycle.py": digest(Path(__file__))},
+        "files": {name: sha(data) for name, data in files.items()},
         "outcome": [claim["id"] + ":" + claim["status"] for claim in state["contract"]["claims"]],
     }
-    files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf8")
-    dest = Path(dest)
-    with zipfile.ZipFile(dest, "w") as archive:
+    files["manifest.json"] = encoded(manifest)
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in files.items():
             archive.writestr(name, data)
-    return dest
+    return Path(dest)
 
 
 def verify_archive(dest):
     with zipfile.ZipFile(dest) as archive:
         manifest = json.loads(archive.read("manifest.json"))
+        require(manifest["schema_version"] in ("agent-sdlc/evidence-archive/v1", "agent-sdlc/evidence-archive/v2"),
+                "Неизвестный формат архива")
+        names = archive.namelist()
+        require(len(names) == len(set(names)) and set(names) == set(manifest["files"]) | {"manifest.json"},
+                "Изменён состав архива")
         for name, expected in manifest["files"].items():
-            actual = hashlib.sha256(archive.read(name)).hexdigest()
-            require(actual == expected, "Изменён файл архива " + name)
+            require(name and name == Path(name).as_posix() and not Path(name).is_absolute()
+                    and ".." not in Path(name).parts and "\\" not in name and ":" not in name,
+                    "Недопустимый путь архива")
+            require(sha(archive.read(name)) == expected, "Изменён файл архива " + name)
         return manifest
 
 
 def restore_archive(dest, target):
-    verify_archive(dest)
+    manifest = verify_archive(dest)
     target = Path(target)
+    require(not target.is_symlink() and (not target.exists() or not any(target.iterdir())),
+            "Восстанавливайте в пустой каталог")
     target.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest) as archive:
         archive.extractall(target)
     packed = load(target / "packed-state.json")
-    validate(packed, target, archive=target / "series")
+    require(manifest["step"] == packed["step"] and manifest["revision"] == packed.get("candidate", {}).get("revision"),
+            "Неверная редакция архива")
+    if manifest["schema_version"].endswith("/v1"):
+        # Старый экспорт очищал только файлы свидетельств, сохраняя исходные команды.
+        packed = clean_values(packed)
+        # Оставляем пригодную для повторного чтения копию, не меняя исходный ZIP.
+        for name in ("state.json", "packed-state.json"):
+            (target / name).write_bytes(encoded(packed))
+    else:
+        require(load(target / "state.json") == packed and manifest["sealed"] == (target / "retro.json").exists()
+                and manifest["contractVersion"] == ("legacy" if legacy_record(packed) else "2.1"),
+                "Несогласованные записи архива")
+    if legacy_record(packed):
+        inspect_legacy(packed, target)
+        if (target / "history").exists():
+            check_history(target)
+        if (target / "retro-a3.md").exists():
+            check_retro(packed, target)
+    else:
+        validate(packed, target, archive=target / "series")
+    if manifest.get("sealed"):
+        slug = manifest["slug"]
+        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", slug), "Недопустимое имя витка")
+        with tempfile.TemporaryDirectory() as tmp:
+            import shutil
+            copy = Path(tmp) / ".sdlc" / slug
+            shutil.copytree(target, copy)
+            if (target / "series").exists():
+                shutil.copytree(target / "series", copy.parent, dirs_exist_ok=True)
+            completion(packed, copy, historical=True)
     return packed
 
 
@@ -837,7 +1021,14 @@ def summarize_operations(events, usage=None, cycles=1):
             pauses += 1
         if type(event.get("durationSec")) in (int, float):
             stages[stage] += event["durationSec"]
-    usage_text = "не измерено" if usage in (None, "", {}) else json.dumps(usage, ensure_ascii=False, sort_keys=True)
+    elapsed = None
+    if events[0]["stage"] in ("preparation", "contract") and events[-1]["stage"] == "retro":
+        start, end = events[0].get("started"), events[-1].get("finished")
+        if start and end:
+            first, last = (datetime.datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (start, end))
+            require(first.tzinfo and last.tzinfo and last >= first, "Неверные границы витка")
+            elapsed = (last - first).total_seconds()
+    usage_text = "не измерено" if usage in (None, "", {}, []) else json.dumps(usage, ensure_ascii=False, sort_keys=True)
     productivity = "не измерено"
     if cycles >= 2:
         productivity = "считается по серии витков"
@@ -845,6 +1036,7 @@ def summarize_operations(events, usage=None, cycles=1):
         "retries": retries,
         "pauses": pauses,
         "stages": stages,
+        "elapsedSec": elapsed,
         "usage": usage_text,
         "productivity": productivity,
     }
@@ -863,13 +1055,14 @@ def report(state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("state", type=Path)
+    parser.add_argument("state", type=Path, nargs="?")
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
     parser.add_argument("--check-retro", action="store_true")
     parser.add_argument("--check-completed", action="store_true")
+    parser.add_argument("--check-recorded", action="store_true", help="Сверить прошлое завершение без сравнения с текущим HEAD и без регистрации")
     parser.add_argument("--series-summary", action="store_true")
     parser.add_argument("--check-history", action="store_true")
     parser.add_argument("--export-archive", type=Path)
@@ -880,8 +1073,37 @@ def main():
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
+    read_only = not any((args.advance, args.previous, args.check_tree, args.check_completed,
+                         args.export_archive, args.ops_summary, args.series_summary, args.report))
+    if args.restore_archive:
+        require(read_only and args.work and not args.verify_archive and not args.check_recorded
+                and not args.check_retro and not args.check_history, "Нужен отдельный пустой каталог --work")
+        print(restore_archive(args.restore_archive, args.work)["step"])
+        return
+    require(args.state, "Укажите state.json")
     state = load(args.state)
     root = args.state.parent.resolve()
+    if args.check_recorded:
+        require(read_only and not args.verify_archive, "Проверка записи не меняет состояние")
+        if legacy_record(state):
+            inspect_legacy(state, root)
+            check_history(root)
+            check_retro(state, root)
+            print("historical", state["step"])
+            return
+        completion(state, root, historical=True)
+        print("recorded")
+        return
+    if read_only and (args.check_history or args.check_retro) and legacy_record(state):
+        inspect_legacy(state, root)
+        if args.check_history:
+            check_history(root)
+        if args.check_retro:
+            check_retro(state, root)
+        if args.verify_archive:
+            verify_archive(args.verify_archive)
+        print("historical", state["step"])
+        return
     step = validate(state, root)
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
@@ -913,8 +1135,6 @@ def main():
         export_archive(state, root, args.export_archive)
     if args.verify_archive:
         verify_archive(args.verify_archive)
-    if args.restore_archive:
-        restore_archive(args.restore_archive or args.verify_archive, args.work or root)
     if args.previous:
         require(args.previous.parent.resolve() == root, "Файлы должны находиться в одном витке")
         old = load(args.previous)
@@ -969,5 +1189,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, zipfile.BadZipFile) as exc:
         raise SystemExit(f"Состояние C отклонено: {exc}")

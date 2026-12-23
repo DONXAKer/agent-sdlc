@@ -126,6 +126,7 @@ class SeriesTest(unittest.TestCase):
     def test_revision_and_invalidation(self):
         old = deepcopy(self.state)
         old["step"] = "review"
+        old["evidencePlan"]["format"]["procedure"] = "Read /Users/demo/source"
         old.pop("application")
         old.pop("decision")
         old["review"]["claims"]["format"]["approved"] = False
@@ -141,6 +142,41 @@ class SeriesTest(unittest.TestCase):
             new.pop(key)
         tools["transition"](old, new, self.root)
         self.assertEqual(len(tools["series_summary"](new, self.root)["negativeReviews"]), 1)
+        history = self.root / "history"
+        history.mkdir(exist_ok=True)
+        data = tools["encoded"](old)
+        (history / (tools["sha"](data) + ".json")).write_bytes(data)
+        (self.root / "state.json").write_bytes(tools["encoded"](new))
+        archive = self.root / "revised.zip"
+        tools["export_archive"](new, self.root, archive)
+        restored = self.root / "restored"
+        after = tools["restore_archive"](archive, restored)
+        before = tools["load"](next((restored / "history").glob("*.json")))
+        tools["transition"](before, after, restored)
+
+    def test_inline_source_is_checked_and_redacted(self):
+        contract = self.state["contract"]
+        text = "Read /Users/demo/source"
+        contract.update(task=text, coverage={"format":[text]})
+        source = contract["sourceTextRef"]
+        source.update(text=text, sha256=tools["sha"](text.encode()))
+        archive = self.root / "source.zip"
+        tools["export_archive"](self.state, self.root, archive)
+        copy = tools["restore_archive"](archive, self.root / "restore")
+        self.assertEqual("Read [local-path]", copy["contract"]["sourceTextRef"]["text"])
+        source["text"] += "!"
+        with self.assertRaisesRegex(ValueError, "первоисточник"):
+            tools["export_archive"](self.state, self.root, archive)
+
+    def test_consumer_requires_actual_observation(self):
+        self.state["contract"]["compatibility"][0]["consumer"] = "report"
+        ref = self.state["gates"]["compatibility"]
+        with self.assertRaisesRegex(ValueError, "потребителя"):
+            tools["validate"](self.state, self.root)
+        rows = tools["load"](self.root / ref["path"])
+        rows[0].update(consumer="report", revision="new", observed=0)
+        self.store(ref, rows)
+        tools["validate"](self.state, self.root)
 
     def test_other_slug_keeps_attempts(self):
         parent = self.root / "series"
@@ -229,6 +265,16 @@ class SeriesTest(unittest.TestCase):
         archive = self.root / "archive.zip"
         tools["export_archive"](state, root, archive)
         tools["restore_archive"](archive, self.root / "restored")
+        subprocess.run([sys.executable, str(TOOL), "--restore-archive", str(archive),
+                        "--work", str(self.root / "standalone")], check=True)
+        self.assertTrue((self.root / "standalone/retro.json").exists())
+        self.assertTrue((self.root / "standalone/history").is_dir())
+        brief = report.read_text(encoding="utf8")
+        report.write_text(brief + "детали " * 401, encoding="utf8")
+        save()
+        with self.assertRaisesRegex(ValueError, "400 слов"):
+            tools["completion"](state, root)
+        report.write_text(brief, encoding="utf8")
         receipt["acceptanceDisputed"] = True
         save()
         with self.assertRaises(ValueError):
@@ -255,6 +301,8 @@ class SeriesTest(unittest.TestCase):
         saved = product.read_bytes()
         product.write_text("Подмена", encoding="utf8")
         self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+        subprocess.run(cmd[:-1] + ["--check-recorded"], check=True)
+        self.assertTrue(record["recurring"])
         product.write_bytes(saved)
         meta.unlink()
         self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)

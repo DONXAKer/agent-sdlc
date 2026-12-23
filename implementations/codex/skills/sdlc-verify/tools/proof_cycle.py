@@ -185,9 +185,17 @@ def validate(state, root):
                     cmd = row["command"].strip()
                     require(cmd and cmd not in seen and "/opt/proof/check" not in cmd, "Повтор проверки")
                     seen.add(cmd)
-        for gate in state["gates"].values():
+        for name, gate in state["gates"].items():
             evidence(gate, rev)
             require(step == 5 or gate["passed"] is True, "Гейт не пройден")
+            try:
+                record = load(root / gate["path"])
+            except (ValueError, OSError, json.JSONDecodeError):
+                record = None
+            if isinstance(record, dict) and gate["passed"] is True:
+                failed = record.get("passed") is False or record.get("status") == "fail" or (
+                    type(record.get("exitCode")) is int and record["exitCode"] != 0)
+                require(not failed, "Гейт " + name + " объявлен пройденным вопреки файлу результата")
     if step >= 6:
         review = state["review"]
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and

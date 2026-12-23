@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (ARTIFACTS_DIR, JAVA_JUNIT_TEST, claims_in, emit, patch_hunks, read,  # noqa: E402
-                     read_required, require_cycle)
+                     read_required, require_cycle, v2_state)
 
 GATE = "Сверка тестов с claims"
 DECL = re.compile(r"^\s*(?:async\s+)?def (test_\w+)|@Test\b|\b(?:it|test)\s*\(\s*['\"`]([^'\"`]+)|"
@@ -176,13 +176,25 @@ def main() -> int:
         print(__doc__)
         return 2
     root, slug, patch_path = Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3])
-    intent_path = require_cycle(root, slug, GATE, "intent.md")
-    if intent_path is None:
+    cycle = root / ARTIFACTS_DIR / slug
+    if not cycle.is_dir():
+        print(f"❌ {GATE}: виток «{slug}» не найден — {cycle}")
+        print(f"Ошибка использования: ожидается каталог витка {cycle}")
         return 2
     patch_text = read_required(patch_path, GATE, "патч попытки")
     if patch_text is None:
         return 2
-    intent_claims = claims_in(read(intent_path, ""))
+    state = v2_state(root, slug)
+    if state is not None:
+        intent_claims = {c["id"] for c in state.get("contract", {}).get("claims", [])
+                         if isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"].strip()}
+        if not intent_claims:
+            return emit(GATE, "fail", [], "В contract.claims нет идентификаторов")
+    else:
+        intent_path = require_cycle(root, slug, GATE, "intent.md")
+        if intent_path is None:
+            return 2
+        intent_claims = claims_in(read(intent_path, ""))
     new_lines = [(p, ln, t, s) for p, ln, s, t in patch_hunks(patch_text, include_context=True) if s != "-"]
     java_lines = [(p, ln, t) for p, ln, t, _ in new_lines if p.endswith(".java")]
     java_positions = {(p, ln): index for index, (p, ln, _) in enumerate(java_lines)}
@@ -215,7 +227,13 @@ def main() -> int:
                     name = name or sig.group(1)
                     break
         name = name or text.strip()[:60]
-        ids = {f"claim-{n}" for n in CLAIM.findall(" ".join(window))}
+        window_text = " ".join(window)
+        ids = {f"claim-{n}" for n in CLAIM.findall(window_text)}
+        tokens = set(re.findall(r"[\w-]+", window_text))
+        parts = set(tokens)
+        for token in tokens:
+            parts.update(token.split("_"))
+        ids |= {cid for cid in intent_claims if cid in parts}
         if not ids:
             without.append(f"{path}:{ln} — {name}")
             continue

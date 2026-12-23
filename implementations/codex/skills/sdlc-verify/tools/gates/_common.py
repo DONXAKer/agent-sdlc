@@ -53,6 +53,20 @@ def read_required(path: Path, gate: str, what: str):
     return text
 
 
+def v2_state(root: Path, slug: str):
+    """Верни состояние C v2 или None, если виток ведётся Markdown-артефактами v1."""
+    path = root / ARTIFACTS_DIR / slug / "state.json"
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.get("schema_version") == "agent-sdlc/state/v2":
+        return data
+    return None
+
+
 def require_cycle(root: Path, slug: str, gate: str, artifact: str):
     """Виток и её обязательный артефакт должны существовать: иначе это ошибка вызова, не pass."""
     cycle = root / ARTIFACTS_DIR / slug

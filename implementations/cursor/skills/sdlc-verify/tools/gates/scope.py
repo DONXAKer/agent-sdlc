@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (ARTIFACTS_DIR, emit, files_to_touch, patch_files, read,  # noqa: E402
-                     read_required, require_cycle, sha256)
+                     read_required, require_cycle, sha256, v2_state)
 import snapshot_base
 
 
@@ -34,11 +34,29 @@ def main() -> int:
         return 2
     mode, root, slug, patch_path = sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])
     gate = "Scope: файлы вне плана" if mode == "outside" else "Scope: пути плана без правок"
-    plan_path = require_cycle(root, slug, gate, "plan.md")
-    if plan_path is None:
+    cycle = root / ARTIFACTS_DIR / slug
+    if not cycle.is_dir():
+        print(f"❌ {gate}: виток «{slug}» не найден — {cycle}")
+        print(f"Ошибка использования: ожидается каталог витка {cycle}")
         return 2
     patch_text = read_required(patch_path, gate, "патч попытки")
     if patch_text is None:
+        return 2
+    state = v2_state(root, slug)
+    if state is not None:
+        planned = list(state.get("contract", {}).get("allowed") or [])
+        touched = [f["path"] for f in patch_files(patch_text) if not f["path"].startswith(ARTIFACTS_DIR + "/")]
+        if mode == "outside":
+            outside = sorted({p for p in touched if p not in planned})
+            if outside:
+                return emit(gate, "fail", outside, f"{len(outside)} файл(ов) в патче вне contract.allowed")
+            return emit(gate, "pass", [], "все файлы патча названы в contract.allowed")
+        missing = [p for p in planned if p not in touched]
+        if missing:
+            return emit(gate, "fail", missing, f"{len(missing)} путь(ей) allowed без правок")
+        return emit(gate, "pass", [], "каждый путь contract.allowed есть в патче")
+    plan_path = require_cycle(root, slug, gate, "plan.md")
+    if plan_path is None:
         return 2
     plan = read(plan_path, "")
     try:

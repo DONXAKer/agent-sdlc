@@ -6,6 +6,7 @@ import tempfile
 import hashlib
 import json
 import zipfile
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -335,7 +336,23 @@ def load_history(path, slug=None, require_exists=False):
     return doc
 
 
-def update_history(root, mutate):
+@contextmanager
+def staged_json(target, payload):
+    with tempfile.NamedTemporaryFile(mode="wb", dir=target.parent, prefix=".proof-", suffix=".tmp",
+                                     delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_bytes(payload)
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def json_bytes(doc):
+    return (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+
+
+def update_history(root, mutate, next_state=None):
     root = Path(root)
     lock = root / ".history-lock"
     try:
@@ -343,29 +360,37 @@ def update_history(root, mutate):
     except FileExistsError:
         raise ValueError("Файл истории занят другой записью")
     try:
-        doc = load_history(root / "history.json", slug=root.name)
+        history = root / "history.json"
+        doc = load_history(history, slug=root.name)
         result = mutate(doc)
         verify_history(result, slug=root.name)
-        payload = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf8")
-        with tempfile.NamedTemporaryFile(mode="wb", dir=root, prefix=".history-", suffix=".tmp", delete=False) as tmp:
-            tmp.write(payload)
-            tmp_name = tmp.name
-        try:
-            os.replace(tmp_name, root / "history.json")
-        finally:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
+        with ExitStack() as staged:
+            next_history = staged.enter_context(staged_json(history, json_bytes(result)))
+            if next_state is not None:
+                target = root / "state.json"
+                staged_state = staged.enter_context(staged_json(target, json_bytes(next_state)))
+                backup = staged.enter_context(staged_json(history, history.read_bytes())) if history.exists() else None
+            os.replace(next_history, history)
+            if next_state is not None:
+                try:
+                    os.replace(staged_state, target)
+                except OSError:
+                    if backup is None:
+                        history.unlink()
+                    else:
+                        os.replace(backup, history)
+                    raise
         return result
     finally:
         lock.unlink()
 
 
-def append_state_history(root, state):
+def append_state_history(root, state, *, advance=False):
     root = Path(root)
     evidence_new = {}
     for ref in evidence_refs(state):
         sha = ref["sha256"]
-        text = (root / ref["path"]).read_text(encoding="utf8")
+        text = (root / ref["path"]).read_bytes().decode("utf8")
         require(text_digest(text) == sha, "Свидетельство изменилось перед записью истории")
         evidence_new[sha] = text
 
@@ -385,7 +410,7 @@ def append_state_history(root, state):
         doc["evidence"].update(evidence_new)
         return doc
 
-    return update_history(root, mutate)
+    return update_history(root, mutate, next_state=state if advance else None)
 
 
 def append_skill_history(root, skill, status, summary, file_paths):
@@ -508,7 +533,6 @@ def main():
         lock = root / ".proof-lock"
         lock.open("x").close()
         try:
-            load_history(root / "history.json", slug=root.name)
             if args.previous:
                 require(args.previous.resolve() == target and load(target) == old, "Изменено текущее состояние")
                 history = root / "history"
@@ -522,11 +546,7 @@ def main():
             else:
                 require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
                         "Уже существует виток или пропущен контракт")
-            with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf8", delete=False) as tmp:
-                json.dump(state, tmp, ensure_ascii=False, indent=2)
-                tmp_name = tmp.name
-            os.replace(tmp_name, target)
-            append_state_history(root, state)
+            append_state_history(root, state, advance=True)
         finally:
             lock.unlink()
     if args.export:

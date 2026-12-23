@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import runpy
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PROOF = ROOT / "implementations/runner-contract/tools/proof_cycle.py"
@@ -29,14 +31,48 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(result.returncode, expect, result.stdout + result.stderr)
         return result
 
-    def advance(self, state):
+    def advance(self, state, expect=0):
         entry = self.cycle / "next.json"
         current = self.cycle / "state.json"
         entry.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
         cmd = [sys.executable, str(PROOF), str(entry), "--advance"]
         if current.exists():
             cmd += ["--previous", str(current)]
-        return self.run_cli(cmd, cwd=self.cycle)
+        return self.run_cli(cmd, cwd=self.cycle, expect=expect)
+
+    def test_advance_can_retry_after_history_lock(self):
+        state = json.loads((ROOT / "templates/initial-v2.json").read_text(encoding="utf8"))
+        lock = self.cycle / ".history-lock"
+        lock.touch()
+        result = self.advance(state, expect=1)
+        self.assertIn("Файл истории занят", result.stderr)
+        self.assertFalse((self.cycle / "state.json").exists())
+        self.assertFalse((self.cycle / "history.json").exists())
+        lock.unlink()
+        self.advance(state)
+        self.assertTrue((self.cycle / "state.json").is_file())
+        self.assertTrue((self.cycle / "history.json").is_file())
+
+    def test_failed_state_replace_restores_history(self):
+        state = json.loads((ROOT / "templates/initial-v2.json").read_text(encoding="utf8"))
+        self.advance(state)
+        current = self.cycle / "state.json"
+        history = self.cycle / "history.json"
+        before_state, before_history = current.read_bytes(), history.read_bytes()
+        next_state = dict(state, step="evidencePlan", evidencePlan={"format": {"procedure": "Сверить текст"}})
+        replace = os.replace
+
+        def fail_state_replace(source, target):
+            if target == current:
+                raise OSError("Не удалось заменить состояние")
+            return replace(source, target)
+
+        with patch.object(os, "replace", side_effect=fail_state_replace), self.assertRaises(OSError):
+            tools["append_state_history"](self.cycle, next_state, advance=True)
+        self.assertEqual(current.read_bytes(), before_state)
+        self.assertEqual(history.read_bytes(), before_history)
+        self.assertFalse(list(self.cycle.glob(".proof-*.tmp")))
+        self.advance(next_state)
 
     def test_state_history_chain_and_cli(self):
         s = json.loads((ROOT / "templates/initial-v2.json").read_text(encoding="utf8"))
@@ -109,6 +145,12 @@ class HistoryTest(unittest.TestCase):
     def test_export_zip_states_are_self_validating(self):
         early = json.loads((ROOT / "templates/initial-v2.json").read_text(encoding="utf8"))
         state = self.applied_state()
+        ref = state["evidence"]["format"]["open"]
+        path = self.cycle / ref["path"]
+        crlf = path.read_bytes() + b"\r\n"
+        path.write_bytes(crlf)
+        ref["sha256"] = tools["digest"](path)
+        tools["validate"](state, self.cycle)
         tools["append_state_history"](self.cycle, early)
         tools["append_state_history"](self.cycle, state)
         (self.cycle / "state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
@@ -122,6 +164,7 @@ class HistoryTest(unittest.TestCase):
         unzip_dir.mkdir()
         with zipfile.ZipFile(target) as archive:
             names = archive.namelist()
+            self.assertEqual(archive.read(ref["sha256"] + ".json"), crlf)
             archive.extractall(unzip_dir)
         for name in names:
             self.assertNotIn("/", name)

@@ -71,7 +71,7 @@
     "skills/sdlc-verify/tools/ops_trace.py": "1c28b0ef751f4ab9fa1056edd1e7360c685b41c8630592e9c0462b419048e3e0",
     "skills/sdlc-verify/tools/profile_guard.py": "71883656bad335794a1ce221c34333bc4f6d2c3fd850a374b48ca784a4081fff",
     "skills/sdlc-verify/tools/project-context.py": "f8fffe45965c7aa0826d89e7c81b09cab2bc02a534a182f02bddff45af05a930",
-    "skills/sdlc-verify/tools/proof_cycle.py": "f9031fa7e1b29b99f7bffc35ff448e6b0277e07d2052f02b5b78820202dc6d75",
+    "skills/sdlc-verify/tools/proof_cycle.py": "0ff22e7fc38fd19aec9882a480b115657dcfd499e378c17fc29086246e861ee3",
     "skills/sdlc-verify/tools/qwen_events.py": "04c0b67222df78fdd30d1ec5d381663a8be5e26d96074d65b6e368ecc653a100",
     "skills/sdlc-verify/tools/readiness-check.py": "e1e243a82a983156232b6db523a9d256204eda7e559c1e996935f8e36a272a30",
     "skills/sdlc-verify/tools/result-proof.py": "174afe3ec4788a00a760b95c3f0bc28628de3bf1aac177668d7c2acc5e1176b6",

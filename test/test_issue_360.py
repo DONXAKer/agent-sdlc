@@ -55,7 +55,7 @@ class Issue360Test(unittest.TestCase):
         tools = __import__("runpy").run_path(str(TOOL))
         with tempfile.TemporaryDirectory() as tmp:
             state = json.loads(TEMPLATE.read_text(encoding="utf8"))
-            for key in ("sourceTextRef", "seriesId", "verificationProfile", "coverage", "uncovered", "protectedChecks",
+            for key in ("contractVersion", "sourceTextRef", "seriesId", "verificationProfile", "coverage", "uncovered", "protectedChecks",
                         "regression", "compatibility"):
                 state["contract"].pop(key, None)
             tools["validate"](state, Path(tmp))

@@ -18,6 +18,7 @@ class ProofTest(unittest.TestCase):
         # Прежний пакет C v2 без ссылки на исходные требования должен оставаться читаемым.
         s["contract"].pop("sourceTextRef", None)
         s["contract"].pop("seriesId", None)
+        s["contract"]["contractVersion"] = "2.1"
         s["contract"]["claims"][0]["status"] = "PROVEN"
 
         def ref(name, passed=True, revision="new"):

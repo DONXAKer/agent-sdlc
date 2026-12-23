@@ -44,7 +44,171 @@ class SeriesTest(unittest.TestCase):
                 result = [dict(result, kind=key, passed=True, command=self.state["contract"][key][0]["command"])]
             fixture.store(ref, result)
         self.store = fixture.store
+        self.bind_decision()
+        self.store(self.state["application"], {"appliedRevision":"new"})
         tools["validate"](self.state, self.root)
+
+    def bind_decision(self):
+        subject = tools["decision_subject"](self.state)
+        decision = self.state["decision"]
+        decision.update(subject=subject, reason=tools["decision_reason"](subject))
+        self.store(decision, {key:decision[key] for key in ("subject","reason","revision","approved")})
+
+    def test_decision_is_bound_to_source_task_claims_and_revision(self):
+        decision = self.state["decision"]
+        for key in ("seriesId", "revision", "sourceSha256", "task", "claims"):
+            saved = decision["subject"][key]
+            decision["subject"][key] = "other"
+            with self.assertRaisesRegex(ValueError, "Решение"):
+                tools["validate"](self.state, self.root)
+            decision["subject"][key] = saved
+        decision["reason"] = "Другой отчёт"
+        with self.assertRaisesRegex(ValueError, "Решение"):
+            tools["validate"](self.state, self.root)
+
+    def test_changed_observation_invalidates_approval_even_if_status_passes(self):
+        ref = self.state["evidence"]["format"]["open"]
+        observed = tools["load"](self.root / ref["path"])
+        observed["actual"] = "different passing result"
+        self.store(ref, observed)
+        self.state["review"]["claims"]["format"]["openEvidence"] = json.dumps({"actual":observed["actual"]})
+        with self.assertRaisesRegex(ValueError, "Решение"):
+            tools["validate"](self.state, self.root)
+
+    def test_gradle_success_with_no_tests_is_not_a_pass(self):
+        command = "gradlew test --tests example.*"
+        self.state["contract"]["projectGates"] = {"suite": command}
+        row = dict(projectGate="suite", command=command, revision="new", exitCode=0, status="pass",
+                   junitXml={"example.Test":dict(tests=1,errors=0,failures=0,skipped=0)})
+        for status in ("NO-SOURCE","SKIPPED","UP-TO-DATE","FROM-CACHE"):
+            row["output"] = "> Task :test " + status + chr(10) + "BUILD SUCCESSFUL"
+            self.store(self.state["gates"]["project"], row)
+            with self.assertRaisesRegex(ValueError,"свежего"):
+                tools["verify_required_gates"](self.state, self.root)
+        row["output"] = "> Task :test"
+        self.store(self.state["gates"]["project"], row)
+        tools["verify_required_gates"](self.state, self.root)
+
+    def test_inconsistent_target_requires_incident(self):
+        self.store(self.state["application"],dict(appliedRevision="new",mergedToLocalMain=False,
+                                                  mainBefore="base",mainAfter="other"))
+        self.assertEqual("full", tools["retro_mode"](tools["series_summary"](self.state,self.root),
+                                                    tools["process_incidents"](self.state,self.root), []))
+        with self.assertRaisesRegex(ValueError, "инцидент"):
+            tools["incident_ids"](dict(causes=[]), self.state, self.root)
+
+    def test_gate_policy_requires_actual_project_test(self):
+        root = self.root / ".sdlc/demo"
+        root.mkdir(parents=True)
+        (root.parent / "gates.md").write_text(
+            "| Сборка | да | этап 6 | \x60build\x60 |\n"
+            "| Тесты | да — минимум | этап 6 | \x60run suite\x60 |\n"
+            "| Лишний | нет | этап 6 | \x60disabled\x60 |\n")
+        contract = self.state["contract"]
+        contract["projectGates"] = tools["project_gates"](root)
+        self.assertEqual(contract["projectGates"], {"Сборка":"build", "Тесты":"run suite"})
+        gate = self.state["gates"]["project"]
+        rows = [dict(projectGate=k, command=v, revision="new", exitCode=0, status="pass", output="OK")
+                for k,v in contract["projectGates"].items()]
+        self.store(gate, rows)
+        self.bind_decision()
+        tools["validate"](self.state, self.root)
+        for patch in (dict(command="compile"), dict(revision="old"), dict(output="")):
+            self.store(gate, [rows[0], rows[1] | patch])
+            with self.assertRaisesRegex(ValueError, "гейт"):
+                tools["validate"](self.state, self.root)
+        self.store(gate, rows[:1])
+        with self.assertRaisesRegex(ValueError, "Пропущены"):
+            tools["validate"](self.state, self.root)
+
+    def test_version_required_for_new_runs(self):
+        state = tools["load"](TEMPLATE)
+        entry = self.root / "next.json"
+        for version in (None, "2.1"):
+            if version is None:
+                del state["contract"]["contractVersion"]
+            else:
+                state["contract"]["contractVersion"] = version
+            entry.write_text(json.dumps(state))
+            result = subprocess.run([sys.executable,str(TOOL),str(entry),"--advance"], capture_output=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertFalse((self.root / "state.json").exists())
+
+    def test_private_input_does_not_enter_project(self):
+        import os
+        project = self.root / "isolated-project"
+        project.mkdir()
+        secret = self.root / "hidden"
+        secret.write_text("test data")
+        if os.name != "posix":
+            with self.assertRaisesRegex(ValueError, "отдельный пользователь"):
+                tools["hidden_receipt"](project, secret, 1)
+            return
+        secret.chmod(0o644)
+        uid = os.geteuid()
+        with self.assertRaises(ValueError):
+            tools["hidden_receipt"](project, secret, uid+1)
+        secret.chmod(0o600)
+        with self.assertRaises(ValueError):
+            tools["hidden_receipt"](project, secret, uid)
+        receipt = tools["hidden_receipt"](project, secret, uid+1)
+        self.assertNotIn("test data", str(receipt))
+        with self.assertRaises(ValueError):
+            tools["hidden_receipt"](self.root, secret, uid+1)
+        hidden = self.state["contract"]["independence"]["levels"]["hidden"]
+        hidden.update(classification="hidden", receipt=receipt)
+        with self.assertRaisesRegex(ValueError, "Скрытые данные"):
+            tools["validate"](self.state, self.root)
+
+    def test_incident_requires_a_cause_even_when_first_try_passed(self):
+        receipt = dict(causes=[], incidents=[])
+        tools["record_incident"](self.root, "wrong-decision", "Другой отчёт")
+        with self.assertRaisesRegex(ValueError, "Пропущен инцидент"):
+            tools["incident_ids"](receipt, self.state, self.root)
+        receipt["incidents"].append(dict(kind="wrong-decision", detail="Другой отчёт", causeId="RC-100"))
+        with self.assertRaisesRegex(ValueError, "без зарегистрированной"):
+            tools["incident_ids"](receipt, self.state, self.root)
+        receipt["causes"].append(dict(id="RC-100"))
+        self.assertEqual({"RC-100"}, tools["incident_ids"](receipt, self.state, self.root))
+
+    def test_combined_costs_only_for_complete_measurements(self):
+        events = [dict(kind="attempt", stage="preparation"), dict(kind="retry",stage="procedure"),
+                  dict(kind="model",stage="solution",inputTokens=0,cost=0,currency="USD"),
+                  dict(kind="model",stage="retro",inputTokens=20,cost=0.25,currency="USD")]
+        result = tools["summarize_operations"](events)
+        self.assertEqual(1, result["attemptsByKind"]["procedure"])
+        self.assertEqual(20, result["measuredTotals"]["inputTokens"])
+        self.assertEqual(0.25, result["measuredTotals"]["cost"])
+        self.assertIsNone(result["measuredTotals"]["outputTokens"])
+        events[-1]["currency"] = "EUR"
+        self.assertIsNone(tools["measured_totals"](events)["cost"])
+
+    def test_promotion_refuses_busy_target_then_moves_only_free_ref(self):
+        project = self.root / "repo"
+        project.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
+                                            *args], cwd=project, text=True, stderr=subprocess.STDOUT).strip()
+        git("init","-b","main")
+        git("commit","--allow-empty","-m","base")
+        base = git("rev-parse","HEAD")
+        git("switch","-c","sdlc/demo")
+        git("commit","--allow-empty","-m","candidate")
+        revision = git("rev-parse","HEAD")
+        root = project / ".sdlc/demo"
+        root.mkdir(parents=True)
+        git("worktree","add",str(self.root / "busy"),"main")
+        with self.assertRaisesRegex(ValueError,"занята"):
+            tools["promote"](project, root, "main", base, revision)
+        self.assertEqual(base, git("rev-parse","main"))
+        git("branch", "release", base)
+        with self.assertRaisesRegex(ValueError,"изменилась"):
+            tools["promote"](project, root, "release", revision, revision)
+        self.assertFalse((root / "promotion.json").exists())
+        result = tools["promote"](project, root, "release", base, revision)
+        self.assertEqual("promoted", result["status"])
+        self.assertEqual(revision, git("rev-parse","release"))
+        self.assertEqual("sdlc/demo", git("branch","--show-current"))
 
     def test_source_on_first_step(self):
         state = tools["load"](TEMPLATE)
@@ -85,6 +249,7 @@ class SeriesTest(unittest.TestCase):
         state = self.state
         contract = state["contract"]
         del contract["sourceTextRef"], contract["seriesId"]
+        contract["contractVersion"] = "2.1"
         rows = ["Сравнить форматы", "Прочитать текст. Проверить длину", "Не удалять."]
         contract.update(task=" ".join(rows), coverage={"format": rows})
         for step in ("contract", "checks"):
@@ -160,6 +325,7 @@ class SeriesTest(unittest.TestCase):
         contract.update(task=text, coverage={"format":[text]})
         source = contract["sourceTextRef"]
         source.update(text=text, sha256=tools["sha"](text.encode()))
+        self.bind_decision()
         archive = self.root / "source.zip"
         tools["export_archive"](self.state, self.root, archive)
         copy = tools["restore_archive"](archive, self.root / "restore")
@@ -176,6 +342,7 @@ class SeriesTest(unittest.TestCase):
         rows = tools["load"](self.root / ref["path"])
         rows[0].update(consumer="report", revision="new", observed=0)
         self.store(ref, rows)
+        self.bind_decision()
         tools["validate"](self.state, self.root)
 
     def test_other_slug_keeps_attempts(self):
@@ -225,6 +392,7 @@ class SeriesTest(unittest.TestCase):
             path = self.root / ref["path"]
             path.write_text(path.read_text().replace('"new"', '"' + revision + '"'))
             ref["sha256"] = tools["digest"](path)
+        self.bind_decision()
         root = project / ".sdlc" / "demo"
         root.mkdir(parents=True)
         for file in self.root.iterdir():

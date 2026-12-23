@@ -193,10 +193,234 @@ def revise_procedure(old, state):
             "Сбросьте статусы требований")
 
 
+CURRENT_CONTRACT = "2.2"
+
+
+def archive_version(state):
+    return state["contract"].get("contractVersion", "legacy" if legacy_record(state) else "unversioned")
+
+
+def hidden_receipt(project, path, author_uid):
+    """Проверка прав хостом до запуска автора. В виток попадает только отпечаток."""
+    import stat
+    require(os.name == "posix" and type(author_uid) is int and author_uid > 0, "Нужен отдельный пользователь автора")
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+            and info.st_uid != author_uid and not info.st_mode & 0o077
+            and not path.resolve().is_relative_to(project.resolve()), "Вход доступен автору или находится в проекте")
+    return dict(hostUid=info.st_uid, authorUid=author_uid, inputSha256=digest(path), isolation="private-host-file")
+
+
+def check_hidden(contract, root):
+    level = contract["independence"]["levels"]["hidden"]
+    receipt = level.get("receipt")
+    require(not (root / "tools/host-hidden-scenario.json").exists(), "Скрытый вход находится в каталоге витка")
+    if level.get("classification") == "additional":
+        require(not contract["independence"].get("externalStand") and not receipt
+                and contract["independence"].get("externalValidation") in ("pending", "local-analog"),
+                "Дополнительная проверка не подтверждает независимый стенд")
+        return
+    require(level.get("classification") == "hidden" and level["inputAccess"] == "host"
+            and isinstance(receipt, dict) and receipt.get("isolation") == "private-host-file"
+            and type(receipt.get("authorUid")) is int and receipt["authorUid"] > 0
+            and type(receipt.get("hostUid")) is int and receipt["hostUid"] >= 0
+            and receipt["hostUid"] != receipt["authorUid"]
+            and re.fullmatch(r"[a-f0-9]{64}", receipt.get("inputSha256", "")),
+            "Не подтверждена недоступность входов автору")
+
+
+def project_gates(root):
+    """Фиксируем обязательные исполняемые строки таблицы до первой попытки."""
+    file = root.parent / "gates.md"
+    if root.parent.name != ".sdlc" or not file.exists():
+        return {}
+    require(not file.is_symlink(), "Ссылка вместо набора гейтов")
+    text = file.read_text(encoding="utf8")
+    commands = {}
+    for line in text.splitlines():
+        cells = [x.strip() for x in line.strip().strip("|").split("|", 3)]
+        if len(cells) != 4 or not cells[1].casefold().startswith("да") or not re.search(r"\b6\b", cells[2]):
+            continue
+        name, _, _, executor = cells
+        if "sdlc-reviewer" in executor and "Встроенный" in executor:
+            continue  # Обязательное независимое ревью проверяется на следующем шаге.
+        command = re.search(r"\x60([^\x60]+)\x60", executor)
+        require(command and name not in commands, "Неоднозначный исполнитель обязательного гейта " + name)
+        commands[name] = command[1]
+    require(commands, "В gates.md не найден обязательный набор этапа 6")
+    return commands
+
+
+def gate_command(command):
+    # Разрешаем платформенную форму запуска того же Gradle wrapper без изменения аргументов.
+    return re.sub(r"^(?:bash )?((?:[\w.-]+/)*gradlew)(?:\.bat)? ", r"\1 ", command.replace("\\", "/").strip())
+
+
+def verify_required_gates(state, root):
+    required = state["contract"]["projectGates"]
+    rows = {}
+    for gate in state["gates"].values():
+        record = load(root / gate["path"])
+        for row in record if isinstance(record, list) else [record]:
+            if isinstance(row, dict) and row.get("projectGate") in required:
+                name = row["projectGate"]
+                require(name not in rows and row.get("revision") == state["candidate"]["revision"]
+                        and gate.get("passed") is True and row.get("exitCode") == 0
+                        and row.get("status") == "pass" and row.get("output", "").strip()
+                        and gate_command(row["command"]) == gate_command(required[name]),
+                        "Не подтверждён обязательный гейт " + name)
+                if re.search(r"(?:^|\s)(?::?[\w:-]*test)(?:\s|$)", required[name], re.I) and "gradlew" in required[name]:
+                    junit = row.get("junitXml", {})
+                    require(not re.search(r"(?im)^\s*(?:>\s*Task\s+)?:[\w:-]*test\s+(?:NO-SOURCE|SKIPPED|UP-TO-DATE|FROM-CACHE)\s*$",
+                                          row["output"]) and isinstance(junit, dict) and junit
+                            and all(type(r.get("tests")) is int and r["tests"] > 0
+                                    and all(r.get(key) == 0 for key in ("errors", "failures", "skipped"))
+                                    for r in junit.values()), "Нет свежего прогона тестов " + name)
+                    import fnmatch
+                    for pattern in re.findall(r"--tests(?:=|\s+)(\S+)", required[name]):
+                        require(any(fnmatch.fnmatchcase(suite, pattern.strip(chr(34) + chr(39))) for suite in junit),
+                                "Нет обязательного набора тестов " + pattern)
+                if re.search(r"(?:scope|anti_bypass)\.py\b", required[name]):
+                    require(row.get("executor") == "attempt-evidence.py run-gate"
+                            and row.get("attemptVerified") is True, "Не проверена попытка " + name)
+                rows[name] = row
+    require(set(rows) == set(required), "Пропущены обязательные гейты: " + ", ".join(sorted(set(required) - set(rows))))
+
+
+def decision_subject(state):
+    contract = state["contract"]
+    results = {k: state[k] for k in ("controls", "baseline", "candidate", "evidence", "gates", "review")}
+    return dict(seriesId=contract["seriesId"], revision=state["candidate"]["revision"],
+                resultsSha256=sha(canonical(results).encode("utf8")),
+                sourceSha256=contract["sourceTextRef"]["sha256"], task=contract["task"],
+                claims=[dict(id=c["id"], expected=c["expected"], status=c["status"]) for c in contract["claims"]])
+
+
+def decision_reason(subject):
+    return " · ".join([subject["seriesId"], subject["revision"], subject["task"]] +
+                      [c["id"] + " " + c["status"] + " — " + c["expected"] for c in subject["claims"]])
+
+
+def verify_decision(state, root):
+    decision = state["decision"]
+    subject = decision_subject(state)
+    record = load(root / decision["path"])
+    require(decision.get("subject") == subject and decision["reason"] == decision_reason(subject)
+            and all(record.get(key) == decision[key] for key in ("revision", "reason", "subject"))
+            and record.get("approved") is True, "Решение не соответствует задаче и результатам проверки")
+
+
+def process_incidents(state, root):
+    if archive_version(state) != CURRENT_CONTRACT:
+        return []
+    application = load(root / state["application"]["path"])
+    require(application.get("appliedRevision") == state["candidate"]["revision"], "Применена чужая редакция")
+    events = []
+    if application.get("recovered"):
+        events.append(dict(kind="recovery", detail="Восстановление при применении"))
+    if application.get("foreignBranch"):
+        events.append(dict(kind="foreign-branch", detail="Изменение чужой ветки"))
+    if "mergedToLocalMain" in application:
+        merged = application["mergedToLocalMain"]
+        require(type(merged) is bool, "Неизвестен статус продвижения")
+        expected = state["candidate"]["revision"] if merged else application.get("mainBefore")
+        if not expected or application.get("mainAfter") != expected:
+            events.append(dict(kind="git-mismatch", detail="Расхождение состояния целевой ветки"))
+    journal = root / "incidents.jsonl"
+    if journal.exists():
+        require(not journal.is_symlink(), "Ссылка вместо журнала")
+        events.extend(parse(line) for line in journal.read_text(encoding="utf8").splitlines())
+    return events
+
+
+def incident_ids(receipt, state, root):
+    events = receipt.get("incidents", [])
+    require(isinstance(events, list), "Нет списка инцидентов")
+    ids = set()
+    for event in events:
+        require(event["kind"] in ("foreign-branch", "recovery", "wrong-decision", "missing-gate",
+                                  "git-mismatch", "other") and event["detail"].strip(),
+                "Не описан инцидент")
+        ids.add(event["causeId"])
+    for entry in process_incidents(state, root):
+        require(any(e["kind"] == entry["kind"] and e["detail"] == entry["detail"] for e in events),
+                "Пропущен инцидент " + entry["kind"])
+    require(ids <= {cause["id"] for cause in receipt["causes"]}, "Инцидент без зарегистрированной причины")
+    return ids
+
+
+def retro_mode(summary, incidents, causes):
+    full = (incidents or summary["runNumber"] > 1 or summary["solutionAttempts"] > 1
+            or summary["procedureVersions"] > 1 or summary["negativeReviews"]
+            or summary["environmentRetries"] or causes)
+    return "full" if full else "brief"
+
+
+def record_incident(root, kind, detail):
+    with open(root / "incidents.jsonl", "a", encoding="utf8", opener=lambda path, flags:
+            os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)) as stream:
+        stream.write(json.dumps(dict(kind=kind, detail=detail), ensure_ascii=False) + "\n")
+
+
+def promote(project, root, branch, expected, revision):
+    """Продвигаем только свободную ветку с заранее известной базы без переключения дерева."""
+    import subprocess
+    def git(*args):
+        p = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
+        require(p.returncode == 0, "Git отклонил операцию " + args[0])
+        return p.stdout.strip()
+    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch) and
+            all(re.fullmatch("[0-9a-f]{40,64}", h) for h in (expected, revision)), "Неверная ветка или редакция")
+    ref = "refs/heads/" + branch
+    git("check-ref-format", ref)
+    require(git("rev-parse", "HEAD") == revision and git("symbolic-ref", "HEAD") == "refs/heads/sdlc/" + root.name
+            and not git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).sdlc"),
+            "Чужая или занятая ветка витка")
+    git("merge-base", "--is-ancestor", expected, revision)
+    require(git("rev-parse", ref) == expected, "Целевая ветка изменилась")
+    require("branch " + ref not in git("worktree", "list", "--porcelain").splitlines(),
+            "Целевая ветка занята в рабочем дереве")
+    receipt = root / "promotion.json"
+    with receipt.open("x", encoding="utf8") as handle:
+        record = dict(branch=branch, before=expected, after=revision, status="pending")
+        json.dump(record, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    # Проверяем занятость, пока Git удерживает блокировку целевой ссылки.
+    try:
+        with subprocess.Popen(["git", "update-ref", "--no-deref", "--stdin"], cwd=project,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                proc.stdin.write(f"start\nupdate {ref} {revision} {expected}\nprepare\n")
+                proc.stdin.flush()
+                require(proc.stdout.readline().strip() == "start: ok" and proc.stdout.readline().strip() == "prepare: ok",
+                        "Целевая ветка изменилась")
+                require("branch " + ref not in git("worktree", "list", "--porcelain").splitlines(),
+                        "Целевая ветка занята в рабочем дереве")
+                proc.stdin.write("commit\n")
+                proc.stdin.flush()
+                require(proc.stdout.readline().strip() == "commit: ok", "Git не подтвердил продвижение")
+            finally:
+                proc.stdin.close()
+        require(proc.returncode == 0 and git("rev-parse", ref) == revision, "Не подтверждена редакция после продвижения")
+        record["status"] = "promoted"
+    except (ValueError, OSError):
+        record["status"] = "unconfirmed"
+        raise
+    finally:
+        record["recordedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as tmp:
+            tmp.write(encoded(record))
+        os.replace(tmp.name, receipt)
+    return record
+
+
 def completion(state, root, register=False, *, historical=False):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
     validate(state, root)
     verified_chain(state, root)
+    if not historical and archive_version(state) == CURRENT_CONTRACT:
+        require(state["contract"]["projectGates"] == project_gates(root), "Изменён проектный минимум")
     summary = series_summary(state, root)
     if historical:
         require(not register, "Историческая проверка не регистрирует завершение")
@@ -233,12 +457,11 @@ def completion(state, root, register=False, *, historical=False):
     require("Редакция: " + receipt["revision"] in text.splitlines(), "Чужая редакция ретро")
     causes = receipt["causes"]
     require(isinstance(causes, list), "Нет списка причин")
-    full = (summary["runNumber"] > 1 or summary["solutionAttempts"] > 1
-            or summary["procedureVersions"] > 1 or summary["negativeReviews"]
-            or summary["environmentRetries"] or causes)
+    incidents = incident_ids(receipt, state, root)
     mode = receipt["mode"]
-    require(mode == "full" or (mode == "brief" and not full), "Требуется полное ретро")
-    if mode == "brief" and state["contract"].get("contractVersion") == "2.1":
+    require(mode in ("brief", "full") and (mode == "full" or retro_mode(summary, incidents, causes) == "brief"),
+            "Требуется полное ретро")
+    if mode == "brief" and archive_version(state) in ("2.1", CURRENT_CONTRACT):
         require(len(text.split()) <= 400, "Краткое ретро превышает 400 слов")
     if mode == "full":
         check_retro(state, root)
@@ -351,7 +574,11 @@ def validate(state, root, *, archive=None):
     if STEPS.index(state["step"]) >= 5 and any(
             key in contract for key in ("coverage", "protectedChecks", "regression", "compatibility", "independence")):
         require(contract.get("verificationProfile") == "independent-v1", "Нет профиля independent-v1")
-    require(contract.get("contractVersion", "2.1") == "2.1", "Неизвестная версия контракта")
+    require(contract.get("contractVersion", "unversioned") in ("unversioned", "2.1", CURRENT_CONTRACT), "Неизвестная версия контракта")
+    strict = contract.get("contractVersion") == CURRENT_CONTRACT
+    if strict:
+        require("sourceTextRef" in contract and "seriesId" in contract and isinstance(contract.get("projectGates"), dict),
+                "Нет источника, серии или проектных гейтов")
     claims = contract["claims"]
     ids = {c["id"] for c in claims}
     require(ids and len(ids) == len(claims) and all(isinstance(i, str) and i.strip() for i in ids),
@@ -403,7 +630,7 @@ def validate(state, root, *, archive=None):
         if levels["hidden"]["hostCheck"] == "local-analog" or independence.get("externalValidation") == "local-analog":
             require(independence.get("externalStand") is not True,
                     "Локальный аналог нельзя выдавать за внешний стенд")
-        if contract.get("contractVersion") == "2.1" and independence.get("externalStand") is True:
+        if contract.get("contractVersion") in ("2.1", CURRENT_CONTRACT) and independence.get("externalStand") is True:
             hidden = levels["hidden"]
             require(hidden["hostCheck"] == "external-stand" and hidden["inputAccess"] == "host"
                     and hidden["oracleIndependent"] and hidden["context"] != levels["open"]["context"],
@@ -435,6 +662,8 @@ def validate(state, root, *, archive=None):
         if revision is not None:
             require(ref["revision"] == revision, "Чужая редакция")
 
+    if strict:
+        check_hidden(contract, root)
     if "sourceTextRef" in contract:
         source_contract(contract, root)
         series_summary(state, root, archive=archive)
@@ -491,6 +720,9 @@ def validate(state, root, *, archive=None):
         require(actual_inputs and samples.setdefault((cid, channel), canonical(actual_inputs)) == canonical(actual_inputs),
                 "Входы отличаются от контрольных " + cid)
         if channel == "hidden":
+            if strict and levels["hidden"]["classification"] == "hidden":
+                require(set(inputs) == {"inputSha256"} and inputs["inputSha256"] ==
+                        levels["hidden"]["receipt"]["inputSha256"], "Скрытые данные вне хоста или чужой набор")
             require(samples[(cid,"open")] != canonical(actual_inputs), "Повтор открытого сценария " + cid)
 
     if step >= 1:
@@ -580,6 +812,8 @@ def validate(state, root, *, archive=None):
                 failed = record.get("passed") is False or record.get("status") == "fail" or (
                     type(record.get("exitCode")) is int and record["exitCode"] != 0)
                 require(not failed, "Гейт " + name + " объявлен пройденным вопреки файлу результата")
+        if strict and contract["projectGates"]:
+            verify_required_gates(state, root)
     if step >= 6:
         review = state["review"]
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
@@ -605,6 +839,8 @@ def validate(state, root, *, archive=None):
         require(isinstance(source, dict) and source.get("path") and source.get("sha256"),
                 "Нет проверяемого источника решения владельца")
         evidence(source, rev)
+        if strict:
+            verify_decision(state, root)
     if step >= 9:
         result = state["application"]
         require(result["base"] == base["revision"] and result["passed"] is True, "Конфликт применения")
@@ -857,8 +1093,19 @@ def export_archive(state, root, dest):
             else:
                 clean = clean_values(parsed)
                 data = raw if clean == parsed else encoded(clean)
-            files[name] = data
+            data = files.setdefault(name, data)
             ref["sha256"] = sha(data)
+        if "decision" in copy and copy.get("contract", {}).get("contractVersion") == CURRENT_CONTRACT:
+            verify_decision(value, root)
+            decision = copy["decision"]
+            subject = decision_subject(copy)
+            decision.update(subject=subject, reason=decision_reason(subject))
+            record = json.loads(files[decision["path"]])
+            record.update(subject=subject, reason=decision["reason"])
+            raw = files[decision["path"]]
+            if record != json.loads(raw):
+                files[decision["path"]] = encoded(record)
+            decision["sha256"] = sha(files[decision["path"]])
         return copy
 
     packed = portable(state)
@@ -924,6 +1171,8 @@ def export_archive(state, root, dest):
                 row["inputs"] = remap[row["inputs"]]
             prev = remap[path.stem.removeprefix("transition-")]
             files["history/transition-" + prev + ".json"] = encoded(row)
+    if sealed and (root / "incidents.jsonl").exists():
+        files["incidents.jsonl"] = redact((root / "incidents.jsonl").read_text(encoding="utf8")).encode("utf8")
     if sealed:
         receipt = portable(load(root / "retro.json"))
         receipt.update(stateSha256=sha(encoded(packed)), reportSha256=sha(files["retro-a3.md"]))
@@ -932,7 +1181,7 @@ def export_archive(state, root, dest):
     files.setdefault("report.md", redact(report(packed)).encode("utf8"))
     manifest = {
         "schema_version": "agent-sdlc/evidence-archive/v2",
-        "contractVersion": "legacy" if legacy_record(state) else "2.1",
+        "contractVersion": archive_version(state),
         "sealed": sealed, "slug": root.name,
         "revision": state.get("candidate", {}).get("revision"),
         "step": state["step"],
@@ -982,7 +1231,9 @@ def restore_archive(dest, target):
             (target / name).write_bytes(encoded(packed))
     else:
         require(load(target / "state.json") == packed and manifest["sealed"] == (target / "retro.json").exists()
-                and manifest["contractVersion"] == ("legacy" if legacy_record(packed) else "2.1"),
+                and (manifest["contractVersion"] == archive_version(packed)
+                     or (archive_version(packed) == "unversioned" and manifest["contractVersion"] == "2.1"
+                         and "contractVersion" not in packed["contract"])),
                 "Несогласованные записи архива")
     if legacy_record(packed):
         inspect_legacy(packed, target)
@@ -1005,22 +1256,44 @@ def restore_archive(dest, target):
     return packed
 
 
+def measured_totals(events):
+    calls = [e for e in events if e["kind"] == "model"]
+    result = {}
+    for key in ("inputTokens", "outputTokens", "cost"):
+        values = [e.get(key) for e in calls]
+        known = [x for x in values if type(x) in (int, float) and x >= 0]
+        result[key] = sum(known) if known and len(known) == len(calls) else None
+        result[key + "MeasuredCalls"] = len(known)
+    units = {e.get("currency") for e in calls}
+    if len(units) == 1 and None not in units:
+        result["currency"] = units.pop()
+    else:
+        result["cost"] = None
+    return result
+
+
 def summarize_operations(events, usage=None, cycles=1):
     require(isinstance(events, list) and events, "Нет журнала операций")
     stages = {}
+    counts = {key: 0 for key in ("preparation", "procedure", "solution", "environment")}
     retries = 0
     pauses = 0
     for event in events:
         require(isinstance(event, dict) and event.get("stage") and event.get("kind"), "Неполная запись журнала")
         require("mtime" not in event, "Время берут из журнала операций, не из mtime")
         stage = event["stage"]
-        stages.setdefault(stage, 0)
+        if event["kind"] in ("attempt", "retry"):
+            category = event.get("category", stage)
+            if category in counts:
+                counts[category] += 1
+        stages.setdefault(stage, None)
         if event["kind"] == "retry":
             retries += 1
         elif event["kind"] == "pause":
             pauses += 1
         if type(event.get("durationSec")) in (int, float):
-            stages[stage] += event["durationSec"]
+            require(event["durationSec"] >= 0, "Отрицательное время")
+            stages[stage] = (stages[stage] or 0) + event["durationSec"]
     elapsed = None
     if events[0]["stage"] in ("preparation", "contract") and events[-1]["stage"] == "retro":
         start, end = events[0].get("started"), events[-1].get("finished")
@@ -1037,6 +1310,9 @@ def summarize_operations(events, usage=None, cycles=1):
         "pauses": pauses,
         "stages": stages,
         "elapsedSec": elapsed,
+        "attemptsByKind": counts,
+        "modelCalls": sum(e["kind"] == "model" for e in events) if any(e["kind"] == "model" for e in events) else None,
+        "measuredTotals": measured_totals(events),
         "usage": usage_text,
         "productivity": productivity,
     }
@@ -1050,12 +1326,22 @@ def report(state):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
     lines.extend(["", "## usage", "", "    " + json.dumps(state.get("usage"), ensure_ascii=False, sort_keys=True)])
+    if archive_version(state) == CURRENT_CONTRACT:
+        lines.append("Покрытие второго набора — " + state["contract"]["independence"]["levels"]["hidden"]["classification"])
     return "\n".join(lines)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path, nargs="?")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--project-gates", action="store_true")
+    actions.add_argument("--decision-subject", action="store_true")
+    actions.add_argument("--retro-requirements", action="store_true")
+    actions.add_argument("--promote", metavar="BRANCH")
+    actions.add_argument("--hidden-receipt", type=Path)
+    parser.add_argument("--author-uid", type=int)
+    parser.add_argument("--expected-base")
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--advance", action="store_true")
@@ -1076,13 +1362,48 @@ def main():
     read_only = not any((args.advance, args.previous, args.check_tree, args.check_completed,
                          args.export_archive, args.ops_summary, args.series_summary, args.report))
     if args.restore_archive:
+        require(not any((args.promote, args.decision_subject, args.project_gates, args.retro_requirements,
+                         args.hidden_receipt)), "Восстанавливайте отдельно")
         require(read_only and args.work and not args.verify_archive and not args.check_recorded
                 and not args.check_retro and not args.check_history, "Нужен отдельный пустой каталог --work")
         print(restore_archive(args.restore_archive, args.work)["step"])
         return
     require(args.state, "Укажите state.json")
-    state = load(args.state)
     root = args.state.parent.resolve()
+    if args.hidden_receipt:
+        require(read_only and root.parent.name == ".sdlc", "Укажите виток хоста")
+        print(json.dumps(hidden_receipt(root.parent.parent, args.hidden_receipt, args.author_uid)))
+        return
+    if args.project_gates:
+        require(read_only, "Запрашивайте гейты отдельно")
+        print(json.dumps(project_gates(root), ensure_ascii=False, indent=2))
+        return
+    state = load(args.state)
+    if args.retro_requirements:
+        require(read_only and state["step"] == "applied", "Расчёт режима ретро требует applied")
+        validate(state, root)
+        verified_chain(state, root)
+        summary = series_summary(state, root)
+        incidents = process_incidents(state, root)
+        print(json.dumps(dict(mode=retro_mode(summary, incidents, []), series=summary,
+                              incidents=incidents), ensure_ascii=False, indent=2))
+        return
+    if args.decision_subject or args.promote:
+        require(not any((args.check_recorded,args.check_retro,args.check_history,args.verify_archive)),
+                "Не совмещайте решение или продвижение с проверкой записи")
+        require(read_only and args.state.name == "state.json" and not args.state.is_symlink()
+                and archive_version(state) == CURRENT_CONTRACT, "Нужна сохранённая редакция текущего контракта")
+        if args.decision_subject:
+            require(state["step"] == "verified", "Нет подтверждённой редакции")
+            validate(state, root)
+            subject = decision_subject(state)
+            print(json.dumps(dict(subject=subject, reason=decision_reason(subject)), ensure_ascii=False))
+        else:
+            require(args.expected_base and args.expected_base == state["application"]["base"], "Чужая база")
+            completion(state, root)
+            print(json.dumps(promote(root.parent.parent, root, args.promote, args.expected_base,
+                                     state["candidate"]["revision"]), ensure_ascii=False))
+        return
     if args.check_recorded:
         require(read_only and not args.verify_archive, "Проверка записи не меняет состояние")
         if legacy_record(state):
@@ -1104,7 +1425,23 @@ def main():
             verify_archive(args.verify_archive)
         print("historical", state["step"])
         return
-    step = validate(state, root)
+    if args.advance and not args.previous:
+        require(archive_version(state) == CURRENT_CONTRACT, "Новый виток требует contractVersion " + CURRENT_CONTRACT)
+    if args.advance and archive_version(state) == CURRENT_CONTRACT:
+        if state["contract"].get("projectGates") != project_gates(root):
+            if args.previous:
+                record_incident(root, "missing-gate", "Изменён проектный минимум")
+            raise ValueError("Изменён проектный минимум")
+    try:
+        step = validate(state, root)
+    except ValueError as exc:
+        if args.advance and archive_version(state) == CURRENT_CONTRACT:
+            message = str(exc)
+            if state.get("step") == "approved" and ("решени" in message.lower() or "одобрения" in message.lower()):
+                record_incident(root, "wrong-decision", message)
+            elif any(key in message.casefold() for key in ("гейт", "прогона тестов", "набора тестов")):
+                record_incident(root, "missing-gate", message)
+        raise
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
         check_tree(state, args.base, args.work)

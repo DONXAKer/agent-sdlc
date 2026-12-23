@@ -2,7 +2,8 @@
   "schema_version": "agent-sdlc/state/v2",
   "step": "contract",
   "contract": {
-    "contractVersion": "2.1",
+    "contractVersion": "2.2",
+    "projectGates": {},
     "task": "Уточнить описание формата",
     "allowed": [
       "guide.md"
@@ -55,6 +56,7 @@
           "hostCheck": "none"
         },
         "hidden": {
+          "classification": "additional",
           "context": "host",
           "model": "host",
           "isolation": "host",

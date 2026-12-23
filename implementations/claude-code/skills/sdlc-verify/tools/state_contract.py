@@ -328,7 +328,11 @@ def schema_errors(value, schema, document, where):
     errors = []
     types = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int}
     kind = schema.get("type")
-    if kind and (not isinstance(value, types[kind]) or kind == "integer" and isinstance(value, bool)):
+    if isinstance(kind, list):
+        if value is None and "null" in kind:
+            return errors
+        kind = next((item for item in kind if item != "null"), None)
+    if kind and (kind not in types or not isinstance(value, types[kind]) or kind == "integer" and isinstance(value, bool)):
         return [f"{where}: ожидается {kind}"]
     if "const" in schema and value != schema["const"]:
         errors.append(f"{where}: неверная константа")
@@ -379,6 +383,9 @@ def validate_review(review, claim_ids=None):
 
 
 def validate_state(state):
+    if isinstance(state, dict) and state.get("schema_version") == "agent-sdlc/state/v2":
+        schema = load(SCHEMA_DIR / PROOF_SCHEMAS["agent-sdlc/state/v2"])
+        return schema_errors(state, schema, schema, "state")
     if isinstance(state, dict):
         version_errors = unknown_version_errors(state.get("schema_version"), STATE_VERSION, "state")
         if version_errors:
@@ -489,6 +496,9 @@ def resume_historical_state(snapshot, marker, current, *, journal=None):
 
 def validate_transition(record):
     """Переход жизненного цикла: допустимая дуга, основание пропуска, условия повтора, независимость ревью."""
+    if isinstance(record, dict) and record.get("schema_version") == "agent-sdlc/transition/v2":
+        schema = load(SCHEMA_DIR / PROOF_SCHEMAS["agent-sdlc/transition/v2"])
+        return schema_errors(record, schema, schema, "transition")
     if isinstance(record, dict):
         version_errors = unknown_version_errors(record.get("schema_version"), TRANSITION_VERSION, "transition")
         if version_errors:

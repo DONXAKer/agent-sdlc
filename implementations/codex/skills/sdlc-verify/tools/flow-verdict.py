@@ -111,7 +111,7 @@ def approval_state(plan):
 
 def cycle_fingerprint(d):
     chunks = []
-    for name in ('intent.md', 'plan.md', 'handoff.md'):
+    for name in ('intent.md', 'plan.md', 'handoff.md', 'state.json'):
         path = d / name
         chunks.append(path.read_bytes() if path.is_file() else b'')
     for path in list(report_paths(d)) + natsorted(d.glob('chunk-*-journal.md')):
@@ -383,6 +383,24 @@ def mandatory_gates(gates: str):
     иначе проверка самореферентна (список из проверяемого же файла)."""
     marked = [g.strip() for g in MANDATORY_ROW.findall(gates or "")]
     return sorted(set(marked) | set(MANDATORY_FALLBACK))
+
+
+def split_md_row(line: str):
+    text = line.strip()
+    if not text.startswith("|"):
+        return []
+    cells, current, ticks = [], [], False
+    for char in text.strip("|"):
+        if char == "`":
+            ticks = not ticks
+            current.append(char)
+        elif char == "|" and not ticks:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    cells.append("".join(current).strip())
+    return cells
 
 
 def md_sections(text: str):
@@ -824,10 +842,26 @@ def do_metrics(root: Path) -> int:
         print("нет .sdlc/ — метрик считать не из чего")
         return 0
     rows = []
+    v2_rows = []
     catalog = defect_class_catalog(read(sdlc / 'gates.md') or '')
     diagnostics = list(catalog['errors'])
     copies = leftover_worktree_cycles(root)
     for d in sorted(p for p in sdlc.iterdir() if p.is_dir()):
+        state_path = d / "state.json"
+        if state_path.is_file():
+            try:
+                payload = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = None
+            if isinstance(payload, dict) and payload.get("schema_version") == "agent-sdlc/state/v2":
+                claims = payload.get("contract", {}).get("claims", [])
+                proven = sum(1 for c in claims if isinstance(c, dict) and c.get("status") == "PROVEN")
+                v2_rows.append(dict(
+                    slug=d.name, step=payload.get("step", "?"),
+                    attempts=len(payload.get("attempts") or []),
+                    budget=(payload.get("budget") or {}).get("limit", "-"),
+                    proven=proven, claims=len(claims)))
+                continue
         if not (d / "intent.md").exists():
             continue
         current_hash = cycle_fingerprint(d)
@@ -857,22 +891,26 @@ def do_metrics(root: Path) -> int:
             first=bool(reports) and reports[0].name == 'verification-report-1-attempt-1.md'
                   and first_pass == 1 and first_verify_succeeded(d, reports[0]),
         ))
-    if not rows:
+    if not rows and not v2_rows:
         print("витков в .sdlc/ не найдено")
-        return 0
-    done = sum(r['handoff'] == 'accepted' for r in rows)
-    interrupted = sum(r['handoff'] == 'interrupted' for r in rows)
-    missing = sum(r['handoff'] == 'missing' for r in rows)
-    first = [r for r in rows if r['first']]
-    reached = [r for r in rows if r["passed_at"] is not None]
-    print(f'Витков: {len(rows)} · успешно завершено: {done} · незавершённых: {len(rows) - done}')
-    print(f'Незавершённых с handoff: {interrupted} · без handoff: {missing}')
-    print(f"Подтверждённый verify с первой попытки: {len(first)}/{len(rows)}")
-    print(f"Подтверждённый успешный verify: {len(reached)}/{len(rows)}")
-    print(f"Текстовый passed=true без подтверждения: {sum(r['unconfirmed'] for r in rows)}/{len(rows)}")
-    over = [r for r in rows if str(r["budget"]).isdigit() and r["attempts"] > int(r["budget"])]
-    print(f"Превысили бюджет попыток: {len(over)}/{len(rows)}"
-          f" ({', '.join(r['slug'] for r in over) or 'нет'})")
+    if v2_rows:
+        print(f"Витков C v2: {len(v2_rows)}")
+        for item in v2_rows:
+            print(f"  {item['slug']} · шаг {item['step']} · попытки {item['attempts']}/{item['budget']} · PROVEN {item['proven']}/{item['claims']}")
+    if rows:
+        done = sum(r['handoff'] == 'accepted' for r in rows)
+        interrupted = sum(r['handoff'] == 'interrupted' for r in rows)
+        missing = sum(r['handoff'] == 'missing' for r in rows)
+        first = [r for r in rows if r['first']]
+        reached = [r for r in rows if r["passed_at"] is not None]
+        print(f'Витков: {len(rows)} · успешно завершено: {done} · незавершённых: {len(rows) - done}')
+        print(f'Незавершённых с handoff: {interrupted} · без handoff: {missing}')
+        print(f"Подтверждённый verify с первой попытки: {len(first)}/{len(rows)}")
+        print(f"Подтверждённый успешный verify: {len(reached)}/{len(rows)}")
+        print(f"Текстовый passed=true без подтверждения: {sum(r['unconfirmed'] for r in rows)}/{len(rows)}")
+        over = [r for r in rows if str(r["budget"]).isdigit() and r["attempts"] > int(r["budget"])]
+        print(f"Превысили бюджет попыток: {len(over)}/{len(rows)}"
+              f" ({', '.join(r['slug'] for r in over) or 'нет'})")
     # Реестр уроков ретроспектив переживает смену handoff: класс + slug витка из таблицы A3.
     retro_classes = {}
     retros = root / "retros"
@@ -880,16 +918,33 @@ def do_metrics(root: Path) -> int:
         for path in sorted(retros.glob("*.md")):
             text = read(path) or ""
             section = next((s for s in md_sections(text) if s.startswith("Текущее состояние")), "")
+            header = None
+            excluded = 0
             for line in section.splitlines():
-                cells = [c.strip() for c in line.strip().strip("|").split("|")]
-                if len(cells) < 5 or not re.fullmatch(r"lesson-\d+", cells[0]):
+                cells = split_md_row(line)
+                if not cells:
                     continue
-                slug, raw = cells[1], cells[2]
+                joined = " ".join(cells).casefold()
+                if "класс" in joined and "id" in joined:
+                    header = [c.casefold() for c in cells]
+                    continue
+                if not re.fullmatch(r"lesson-\d+", cells[0]):
+                    continue
+                if header and "виток" in header:
+                    slug = cells[header.index("виток")] if len(cells) > header.index("виток") else ""
+                    raw = cells[header.index("класс дефекта")] if "класс дефекта" in header and len(cells) > header.index("класс дефекта") else ""
+                elif len(cells) >= 5:
+                    slug, raw = cells[1], cells[2]
+                else:
+                    excluded += 1
+                    continue
                 name, diagnostic = defect_class_name(raw, catalog)
                 if diagnostic:
                     diagnostics.append(f"retros/{path.name}: {diagnostic}")
                 if name is not None and slug and "‹" not in slug and slug != "н/п":
                     retro_classes.setdefault(name, set()).add(slug)
+            if excluded:
+                diagnostics.append(f"retros/{path.name}: невключённых уроков без колонки Виток: {excluded}")
     seen = {}
     for r in rows:
         for c in r["classes"]:
@@ -1247,6 +1302,18 @@ def canonical_state(root, slug):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     state = module.load(path)
+    if state.get("schema_version") == "agent-sdlc/state/v2":
+        proof_path = Path(__file__).resolve().parent / "proof_cycle.py"
+        proof_spec = importlib.util.spec_from_file_location("agent_sdlc_proof", proof_path)
+        proof = importlib.util.module_from_spec(proof_spec)
+        proof_spec.loader.exec_module(proof)
+        try:
+            proof.validate(state, path.parent)
+        except ValueError as error:
+            raise ValueError(str(error)) from error
+        if state.get("slug") not in (None, slug):
+            raise ValueError("state.slug не совпадает с каталогом витка")
+        return state
     errors = module.validate_state(state)
     if not errors:
         if state["slug"] != slug:

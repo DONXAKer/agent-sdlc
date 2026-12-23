@@ -6,7 +6,7 @@ allowed-tools: Read, Grep, Glob, Write, Agent, AskUserQuestion, Bash(python:*)
 
 ## Контракт этапа
 
-- **Вход:** репозиторий методологии; проекты с `.sdlc/` (набор, handoff'ы, отчёты)
+- **Вход:** репозиторий методологии; проекты с `.sdlc/` (набор, handoff'ы, отчёты; для C v2 — `state.json`, `history/`, `report.md`)
 - **Выход:** `retros/<дата>-<scope>.md` — одностраничный A3 по `templates/retro-a3.template.md`, живёт до переноса уроков
 - **Паузы человека:** триаж каждой находки: конструкция / проверка / риск / отклонено; решение о переносе после проверки
 - **Инструменты:** `sdlc-methodologist` (read-only), `flow-verdict.py --metrics`, канонический A3-шаблон

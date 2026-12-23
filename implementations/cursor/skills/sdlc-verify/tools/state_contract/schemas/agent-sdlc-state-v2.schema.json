@@ -117,6 +117,36 @@
             "codec": {"type": "string", "minLength": 1},
             "roundTrip": {"type": "string", "minLength": 1}
           }
+        },
+        "independence": {
+          "type": "object",
+          "required": ["profile", "levels", "externalValidation"],
+          "properties": {
+            "profile": {"enum": ["interactive", "isolated"]},
+            "externalValidation": {"enum": ["pending", "passed", "local-analog"]},
+            "externalStand": {"type": "boolean"},
+            "levels": {
+              "type": "object",
+              "required": ["open", "additional", "hidden"],
+              "properties": {
+                "open": {"$ref": "#/properties/contract/properties/independence/properties/level"},
+                "additional": {"$ref": "#/properties/contract/properties/independence/properties/level"},
+                "hidden": {"$ref": "#/properties/contract/properties/independence/properties/level"}
+              }
+            },
+            "level": {
+              "type": "object",
+              "required": ["context", "model", "isolation", "inputAccess", "oracleIndependent", "hostCheck"],
+              "properties": {
+                "context": {"type": "string", "minLength": 1},
+                "model": {"type": "string", "minLength": 1},
+                "isolation": {"type": "string", "minLength": 1},
+                "inputAccess": {"enum": ["author", "reviewer", "host"]},
+                "oracleIndependent": {"type": "boolean"},
+                "hostCheck": {"enum": ["none", "local-analog", "external-stand"]}
+              }
+            }
+          }
         }
       }
     },

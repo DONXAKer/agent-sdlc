@@ -24,6 +24,7 @@ Markdown и HTML строятся из состояния. Сохраняй пе
 ## Профиль independent-v1
 
 В новых контрактах укажи `verificationProfile` со значением `independent-v1`.
+Запиши объект `independence` с профилем `interactive` или `isolated`, уровнями `open`, `additional` и `hidden` и статусом `externalValidation`. Для каждого уровня укажи `context`, `model`, `isolation`, `inputAccess`, `oracleIndependent` и `hostCheck`. Сценарий с `inputAccess: author` не считается скрытым. `local-analog` нельзя объявлять внешним стендом (`externalStand: true`). Пока внешняя проверка не пройдена, ставь `externalValidation: pending`; шаг `verified` и дальше при `pending` отклоняется.
 В `coverage` сопоставь каждому идентификатору критерия массив точных фрагментов задачи.
 Цитирование всей задачи одним фрагментом не считается покрытием, если в задаче больше одного требования или инварианта.
 Фрагменты исходной задачи, которые не попали ни в один критерий, перечисли в массиве `uncovered`, включая инварианты вне списка claims.

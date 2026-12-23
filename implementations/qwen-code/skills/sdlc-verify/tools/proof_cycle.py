@@ -60,6 +60,29 @@ def validate(state, root):
         for field in ("readiness", "cleanup"):
             if field in dep:
                 require(isinstance(dep[field], str) and dep[field].strip() and len(dep[field]) <= 500, "Пустое описание зависимости")
+    if contract.get("verificationProfile") == "independent-v1":
+        independence = contract.get("independence")
+        require(isinstance(independence, dict), "Нет уровней независимости")
+        require(independence.get("profile") in ("interactive", "isolated"), "Неизвестный профиль независимости")
+        require(independence.get("externalValidation") in ("pending", "passed", "local-analog"),
+                "Неверный статус внешней валидации")
+        levels = independence.get("levels")
+        require(isinstance(levels, dict) and set(levels) >= {"open", "additional", "hidden"},
+                "Нет уровней open, additional и hidden")
+        for name in ("open", "additional", "hidden"):
+            level = levels[name]
+            require(isinstance(level, dict) and all(isinstance(level.get(k), str) and str(level.get(k)).strip()
+                    for k in ("context", "model", "isolation"))
+                    and level.get("inputAccess") in ("author", "reviewer", "host")
+                    and type(level.get("oracleIndependent")) is bool
+                    and level.get("hostCheck") in ("none", "local-analog", "external-stand"),
+                    "Неполное описание уровня " + name)
+        require(levels["hidden"]["inputAccess"] != "author", "Сценарий доступен автору и не является скрытым")
+        if levels["hidden"]["hostCheck"] == "local-analog" or independence.get("externalValidation") == "local-analog":
+            require(independence.get("externalStand") is not True,
+                    "Локальный аналог нельзя выдавать за внешний стенд")
+        if independence.get("externalValidation") == "pending" and STEPS.index(state["step"]) >= STEPS.index("verified"):
+            require(False, "Внешняя валидация ещё pending")
     allowed = set(contract["allowed"])
     require(not allowed.intersection(contract["protected"]), "Конфликт области записи")
     for path in allowed:

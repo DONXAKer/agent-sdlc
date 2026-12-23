@@ -52,6 +52,7 @@ class ProofTest(unittest.TestCase):
             if kind != "candidate":
                 self.store(s["controls"]["format"][kind], pair)
         self.fill_independent(s)
+        s["contract"]["independence"]["externalValidation"] = "passed"
 
     def store(self, ref, value):
         path = self.root / ref["path"]

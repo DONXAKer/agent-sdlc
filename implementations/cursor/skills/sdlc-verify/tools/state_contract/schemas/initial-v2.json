@@ -32,6 +32,37 @@
         "command": "python -m unittest discover"
       }
     ],
+    "independence": {
+      "profile": "isolated",
+      "externalValidation": "pending",
+      "externalStand": false,
+      "levels": {
+        "open": {
+          "context": "author",
+          "model": "author",
+          "isolation": "shared",
+          "inputAccess": "author",
+          "oracleIndependent": false,
+          "hostCheck": "none"
+        },
+        "additional": {
+          "context": "reviewer",
+          "model": "reviewer",
+          "isolation": "separate",
+          "inputAccess": "reviewer",
+          "oracleIndependent": true,
+          "hostCheck": "none"
+        },
+        "hidden": {
+          "context": "host",
+          "model": "host",
+          "isolation": "host",
+          "inputAccess": "host",
+          "oracleIndependent": true,
+          "hostCheck": "local-analog"
+        }
+      }
+    },
     "claims": [
       {
         "id": "format",

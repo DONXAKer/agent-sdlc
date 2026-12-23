@@ -31,6 +31,9 @@ def validate(state, root):
     contract = state["contract"]
     require(contract["author"].strip() and isinstance(contract["allowed"], list)
             and isinstance(contract["protected"], list), "Нет автора или списка путей")
+    if STEPS.index(state["step"]) >= 5 and any(
+            key in contract for key in ("coverage", "protectedChecks", "regression", "compatibility", "independence")):
+        require(contract.get("verificationProfile") == "independent-v1", "Нет профиля independent-v1")
     claims = contract["claims"]
     ids = {c["id"] for c in claims}
     require(ids and len(ids) == len(claims) and all(isinstance(i, str) and i.strip() for i in ids),
@@ -358,6 +361,16 @@ def check_tree(state, base_root, candidate_root):
 RETRO_HEADINGS = ("Фон", "Текущее состояние", "Цель", "Анализ", "Контрмеры", "Проверка")
 
 
+def check_history(root):
+    history = Path(root) / "history"
+    require(history.is_dir() and not history.is_symlink(), "Нет каталога истории")
+    snapshots = [path for path in history.glob("*.json") if not path.name.startswith("transition-")]
+    require(snapshots, "История пуста")
+    for path in snapshots:
+        require(path.stem == digest(path), "Повреждена история")
+    return True
+
+
 def check_retro(state, root):
     """Завершение витка C v2 требует A3 той же редакции, что и applied."""
     require(state.get("step") == "applied", "Ретро проверяется после applied")
@@ -500,6 +513,7 @@ def main():
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
     parser.add_argument("--check-retro", action="store_true")
+    parser.add_argument("--check-history", action="store_true")
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
     parser.add_argument("--restore-archive", type=Path)
@@ -516,6 +530,8 @@ def main():
         check_tree(state, args.base, args.work)
     if args.check_retro:
         check_retro(state, root)
+    if args.check_history:
+        check_history(root)
     if args.ops_summary:
         events = [json.loads(line) for line in args.ops_summary.read_text(encoding="utf8").splitlines() if line.strip()]
         print(json.dumps(summarize_operations(events, state.get("usage"), args.cycles), ensure_ascii=False, indent=2))

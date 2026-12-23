@@ -250,8 +250,19 @@ def transition(old, state, root):
     require(fixed(old) == fixed(state) and old["budget"]["limit"] == state["budget"]["limit"]
             and old["attempts"] == state["attempts"][:len(old["attempts"])], "Изменены границы или история")
     retry = step == 4 and 5 <= before <= 6 and len(state["attempts"]) > len(old["attempts"])
-    require(step == before + 1 or retry, "Недопустимый переход")
+    env_retry = (step == before and state["attempts"] == old["attempts"]
+                 and state.get("candidate", {}).get("revision") == old.get("candidate", {}).get("revision")
+                 and any(c.get("status") == "BLOCKED_ENV" for c in old["contract"]["claims"]))
+    require(step == before + 1 or retry or env_retry, "Недопустимый переход")
+    if env_retry:
+        previous = old.get("envRetries", 0)
+        require(type(previous) is int and previous >= 0, "Неверный счётчик повторов среды")
+        require(state.get("envRetries") == previous + 1 and state["envRetries"] <= 3,
+                "Превышен лимит повторов после сбоя среды")
+        require(state.get("candidate") == old.get("candidate"), "Повтор среды меняет редакцию")
     for key in ("evidencePlan", "controls", "baseline", "candidate", "evidence", "gates", "review", "decision"):
+        if env_retry and key in ("evidence", "gates"):
+            continue
         if key in old and (not retry or key in ("evidencePlan", "controls", "baseline")):
             require(old[key] == state.get(key), "Изменена предыдущая запись " + key)
     if step == 4:
@@ -259,6 +270,12 @@ def transition(old, state, root):
                 "Перед проверкой новой редакции удалите результаты предыдущей")
     if step != 4:
         require(state["attempts"] == old["attempts"], "Изменены попытки вне подготовки кандидата")
+    if step == 6 and not env_retry:
+        rev = state["candidate"]["revision"]
+        counts = dict(old.get("reviewCounts") or {})
+        counts[rev] = counts.get(rev, 0) + 1
+        require(counts[rev] <= 2, "Превышен лимит оценок ревью редакции")
+        require(state.get("reviewCounts") == counts, "Не записан счётчик оценок ревью")
 
 
 def snapshot_files(root):

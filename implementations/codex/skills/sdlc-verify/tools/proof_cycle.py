@@ -457,6 +457,24 @@ def validate(state, root, *, archive=None):
             require(isinstance(entries, list) and entries and all(isinstance(path, str) and path.strip() for path in entries)
                     and len(entries) == len(set(entries)) and set(entries) <= snapshot,
                     "Точки входа вне снимка")
+        created = contract.get("create")
+        if created is not None:
+            require(isinstance(created, list) and all(isinstance(path, str) and path.strip() for path in created)
+                    and len(created) == len(set(created)) and set(created) <= set(contract.get("allowed", [])),
+                    "create вне области записи")
+        required = contract.get("requiredWritable")
+        if required is not None:
+            protected_checks = set(contract.get("protectedChecks", []))
+            require(isinstance(required, list) and required
+                    and all(isinstance(path, str) and path.strip() for path in required)
+                    and len(required) == len(set(required))
+                    and set(required) <= set(contract.get("allowed", []))
+                    and not set(required).intersection(protected_checks),
+                    "requiredWritable вне области записи")
+            if STEPS.index(state["step"]) >= STEPS.index("candidate"):
+                require(set(required) <= set(state.get("candidate", {}).get("paths") or []),
+                        "Обязательные файлы контракта не изменены: "
+                        + ", ".join(sorted(set(required) - set(state.get("candidate", {}).get("paths") or []))))
     samples = {}
     def observe(cid, channel, value, revision, passed):
         claim = by_id[cid]

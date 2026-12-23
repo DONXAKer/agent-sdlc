@@ -178,14 +178,110 @@ def paths_for(d: Path, n: str, k: str):
             d / f"chunk-{n}-attempt-{k}-evidence.json")
 
 
+def c_v2_state(d):
+    """Верни состояние C v2, если виток ведётся по agent-sdlc/state/v2 без плана v1."""
+    path = Path(d) / "state.json"
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.get("schema_version") == "agent-sdlc/state/v2":
+        return data
+    return None
+
+
+def c_v2_revisions(state):
+    base = (state.get("baseline") or {}).get("revision")
+    head = (state.get("candidate") or {}).get("revision")
+    if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value)
+               for value in (base, head)):
+        raise ValueError("C v2: нужны Git-редакции baseline.revision и candidate.revision")
+    return base, head
+
+
+def c_v2_diff(root, base_sha, cand_sha):
+    formatting = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                  "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]
+    rc, diff, err = git_run(["diff", *formatting, base_sha, cand_sha, "--", ".", f":(exclude){ARTIFACTS_DIR}"], root)
+    if rc != 0:
+        raise ValueError(f"C v2 git diff {base_sha}..{cand_sha} код {rc}: {err}")
+    return diff
+
+
+def attempt_base(root, d):
+    """Для C v2 база берётся из состояния витка; иначе действует план v1."""
+    state = c_v2_state(d)
+    if state is None:
+        return snapshot_base.load(root, d)
+    base, head = c_v2_revisions(state)
+    current = (git_out(["rev-parse", "HEAD"], root) or "").strip()
+    if current != head:
+        raise ValueError(f"C v2: HEAD ({current}) не совпадает с candidate.revision ({head})")
+    if git_run(["merge-base", "--is-ancestor", base, head], root)[0]:
+        raise ValueError("C v2: baseline.revision не является предком candidate.revision")
+    dirty = git_out(["status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude){ARTIFACTS_DIR}"], root)
+    if dirty and dirty.strip():
+        raise ValueError("C v2: рабочее дерево вне .sdlc не чистое: " + dirty.strip()[:300])
+    return {"kind": "git", "id": base}, None
+
+
+def write_c_v2_mode(root, d, n, k, tests_cmd, executor_model, force):
+    state = c_v2_state(d)
+    base_sha, cand_sha = c_v2_revisions(state)
+    attempt_base(root, d)
+    tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
+    patch, tests_out, evidence = paths_for(d, n, k)
+    chunk_patch = d / f"chunk-{n}-attempt-{k}-chunk.patch"
+    if evidence.exists() and not force:
+        raise ValueError(f"Попытка {n}/{k} уже записана — используй следующий k или осознанный --force")
+    diff = c_v2_diff(root, base_sha, cand_sha)
+    write_bytes_text(patch, diff)
+    write_bytes_text(chunk_patch, diff)
+    rc, output = run_shell(tests_cmd, root, env={**os.environ})
+    require_execution_owner()
+    post_diff = c_v2_diff(root, base_sha, cand_sha)
+    missing = missing_tool(output, tests_cmd, rc)
+    diff_sha = sha256(post_diff)
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    record = {
+        "tool": TOOL, "version": VERSION, "generated_at": started,
+        "slug": d.name, "chunk": int(n), "attempt": int(k),
+        "base_sha": base_sha, "head_sha": cand_sha, "base": {"kind": "git", "id": base_sha},
+        "preconditions": {"errors": [], "receipt_sha256": None},
+        "pre_test_diff_sha256": sha256(diff), "tests_changed_tree": post_diff != diff,
+        "diff_sha256": diff_sha, "diff_empty": not post_diff.strip(), "diffstat": diffstat(post_diff),
+        "tests_cmd": tests_cmd, "tests_exit": rc, "tests_sha256": sha256(output),
+        "tests_last_line": next((ln for ln in reversed(output.splitlines()) if ln.strip()), "")[:200],
+        "missing_tool": missing, "executor_model": executor_model or "unknown",
+        "executor_model_source": "самоотчёт (--executor-model)" if executor_model else "не записана",
+        "chunk_diff": {"path": chunk_patch.name, "sha256": diff_sha, "diffstat": diffstat(post_diff)},
+        "c_v2_candidate_revision": cand_sha,
+    }
+    write_bytes_text(patch, post_diff)
+    write_bytes_text(chunk_patch, post_diff)
+    write_bytes_text(tests_out, output)
+    write_bytes_text(evidence, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps({"diff_empty": record["diff_empty"], "tests_exit": rc, "missing_tool": missing},
+                     ensure_ascii=False))
+    return 0
+
+
 def current_diff(root, d, base, snapshot):
+    state = c_v2_state(d)
+    if state is not None:
+        base_sha, cand_sha = c_v2_revisions(state)
+        if base.get("id") != base_sha:
+            raise ValueError("C v2: база попытки не совпадает с baseline.revision")
+        return c_v2_diff(root, base_sha, cand_sha)
     if snapshot is None:
         return regenerate_diff(root, base['id'], d=d)
     return snapshot_base.snapshot_diff(root, snapshot, d=d)
 
 
 def current_revision(root, d):
-    base, snapshot = snapshot_base.load(root, d)
+    base, snapshot = attempt_base(root, d)
     return base, sha256(current_diff(root, d, base, snapshot))
 
 
@@ -216,6 +312,8 @@ def record_attempt(d, n, k, record):
 
 def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model, force: bool, layer=None, resume=False) -> int:
     d = root / ARTIFACTS_DIR / slug
+    if c_v2_state(d) is not None:
+        return write_c_v2_mode(root, d, n, k, tests_cmd, executor_model, force)
     branch_errors = chunk_preconditions.branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
     if branch_errors:
         raise ValueError('; '.join(branch_errors))
@@ -395,7 +493,7 @@ def compare_mode(root: Path, slug: str, n: str, k1: str, k2: str) -> int:
 
 def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     d = root / ARTIFACTS_DIR / slug
-    base, snapshot = snapshot_base.load(root, d)
+    base, snapshot = attempt_base(root, d)
     patch, tests_out, evidence = paths_for(d, n, k)
     if not patch.exists():
         print(json.dumps({"error": f"нет {patch.name} — верификация не начинается"}, ensure_ascii=False))

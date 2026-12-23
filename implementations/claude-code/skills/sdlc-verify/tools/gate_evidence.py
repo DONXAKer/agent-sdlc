@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shlex
+import sys
 import tempfile
 import time
 import uuid
@@ -139,6 +141,20 @@ def result_files(root, policy):
             if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(directory.resolve())}
 
 
+def posix_gate_command(command):
+    """На не-Windows исполняет объявленную форму `py -3 "<windows path>/tools/..."` через активный Python и tools/."""
+    if os.name == "nt":
+        return command
+    out = command.strip()
+    if out.startswith("py -3 "):
+        out = shlex.quote(sys.executable) + " " + out[len("py -3 "):]
+    elif out.startswith("py "):
+        out = shlex.quote(sys.executable) + " " + out[len("py "):]
+    local_tools = str(Path(__file__).resolve().parent)
+    out = re.sub(r"[A-Za-z]:/[^\"']*?/sdlc-verify/tools/", local_tools + "/", out)
+    return out
+
+
 def run(root, d, n, k, name, command, context, layer, current_revision):
     n, k = int(n), int(k)
     invocation = profile_guard.resolve_gate_command(command, Path(__file__).parent, root, context)
@@ -155,7 +171,10 @@ def run(root, d, n, k, name, command, context, layer, current_revision):
     if invocation:
         code, output = _run_process(invocation['argv'], root, env={**os.environ, **context})
     else:
-        code, output = run_shell(command, root, env={**os.environ, **context})
+        resolved = posix_gate_command(command)
+        code, output = run_shell(resolved, root, env={**os.environ, **context})
+        if resolved != command:
+            output = ('executed command: ' + resolved + '\n') + output
     finished_at = time.time_ns()
     duration_ms = (time.monotonic_ns() - started) // 1_000_000
     if identity(d, n, k, name, command, context, invocation) != record:

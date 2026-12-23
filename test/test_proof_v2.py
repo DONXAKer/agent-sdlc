@@ -30,7 +30,8 @@ class ProofTest(unittest.TestCase):
                  evidence={"format":dict(open=ref("open"),hidden=ref("hidden"))},
                  gates={k:ref(k) for k in ("project","scope","secrets","regression","antiBypass")},
                  review=dict(revision="new",reviewer="other",claims={"format":dict(approved=True,reason="Сверено через document")}),
-                 decision=dict(**ref("owner"),approved=True,reason="Согласовано"),
+                 decision=dict(**ref("owner"),approved=True,reason="Согласовано",
+                               authorization=dict(source=ref("owner-source"))),
                  application=dict(**ref("applied"),base="old"))
 
         claim = s["contract"]["claims"][0]

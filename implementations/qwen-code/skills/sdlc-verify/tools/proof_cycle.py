@@ -215,6 +215,12 @@ def validate(state, root):
         require(decision["approved"] is True and decision["revision"] == rev and decision["reason"].strip(),
                 "Нет одобрения владельца")
         evidence(decision, rev)
+        authorization = decision.get("authorization")
+        require(isinstance(authorization, dict), "Нет проверяемого источника решения владельца")
+        source = authorization.get("source") or authorization.get("evidence")
+        require(isinstance(source, dict) and source.get("path") and source.get("sha256"),
+                "Нет проверяемого источника решения владельца")
+        evidence(source, rev)
     if step >= 9:
         result = state["application"]
         require(result["base"] == base["revision"] and result["passed"] is True, "Конфликт применения")

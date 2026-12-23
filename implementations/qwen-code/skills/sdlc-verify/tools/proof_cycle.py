@@ -1279,6 +1279,8 @@ def measured_totals(events):
 def summarize_operations(events, usage=None, cycles=1):
     require(isinstance(events, list) and events, "Нет журнала операций")
     stages = {}
+    work_stages = {}
+    wall_stages = {}
     counts = {key: 0 for key in ("preparation", "procedure", "solution", "environment")}
     retries = 0
     pauses = 0
@@ -1298,6 +1300,15 @@ def summarize_operations(events, usage=None, cycles=1):
         if type(event.get("durationSec")) in (int, float):
             require(event["durationSec"] >= 0, "Отрицательное время")
             stages[stage] = (stages[stage] or 0) + event["durationSec"]
+        if "workDurationSec" in event:
+            require(type(event["workDurationSec"]) in (int, float) and event["workDurationSec"] >= 0,
+                    "Неверное время работы этапа")
+            work_stages[stage] = (work_stages.get(stage) or 0) + event["workDurationSec"]
+        if event.get("started") and event.get("finished"):
+            started, finished = (datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                                 for value in (event["started"], event["finished"]))
+            require(started.tzinfo and finished.tzinfo and finished >= started, "Неверный интервал этапа")
+            wall_stages[stage] = (wall_stages.get(stage) or 0) + (finished - started).total_seconds()
     elapsed = None
     if events[0]["stage"] in ("preparation", "contract") and events[-1]["stage"] == "retro":
         start, end = events[0].get("started"), events[-1].get("finished")
@@ -1313,6 +1324,8 @@ def summarize_operations(events, usage=None, cycles=1):
         "retries": retries,
         "pauses": pauses,
         "stages": stages,
+        "workStagesSec": {key: round(value, 6) for key, value in work_stages.items()},
+        "stageWallSec": {key: round(value, 6) for key, value in wall_stages.items()},
         "elapsedSec": elapsed,
         "attemptsByKind": counts,
         "modelCalls": sum(e["kind"] == "model" for e in events) if any(e["kind"] == "model" for e in events) else None,

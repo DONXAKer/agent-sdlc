@@ -253,9 +253,11 @@ def record_attempt(d, n, k, record):
 
 def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model, force: bool, layer=None, resume=False) -> int:
     d = root / ARTIFACTS_DIR / slug
-    branch_errors = chunk_preconditions.branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
-    if branch_errors:
-        raise ValueError('; '.join(branch_errors))
+    git_candidate = candidate_base(root, d)
+    if git_candidate is None:
+        branch_errors = chunk_preconditions.branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
+        if branch_errors:
+            raise ValueError('; '.join(branch_errors))
     base, snapshot = attempt_base(root, d)
     base_sha = base['id'] if base['kind'] == 'git' else None
     tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
@@ -265,12 +267,13 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
         print(f"попытка {k} chunk'а {n} уже имеет свидетельства — они не перезаписываются "
               f"(следующая попытка = следующий номер; --force только осознанно)")
         return 1
-    receipt = chunk_preconditions.receipt_path(d, n)
-    if receipt.exists() or receipt.is_symlink():
-        problems = chunk_preconditions.errors(root, d, n)
-        if problems:
-            print('Предусловия попытки не выполнены: ' + '; '.join(problems), file=sys.stderr)
-            return 1
+    if git_candidate is None:
+        receipt = chunk_preconditions.receipt_path(d, n)
+        if receipt.exists() or receipt.is_symlink():
+            problems = chunk_preconditions.errors(root, d, n)
+            if problems:
+                print('Предусловия попытки не выполнены: ' + '; '.join(problems), file=sys.stderr)
+                return 1
     tracking = None
     import verification_runs
     if verification_runs.policy_declared(d):

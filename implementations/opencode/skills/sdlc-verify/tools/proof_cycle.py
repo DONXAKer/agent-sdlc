@@ -1,5 +1,6 @@
 """Проверка записей C. Запуск из каталога витка с доверенными свидетельствами."""
 import argparse
+import datetime
 import re
 import os
 import tempfile
@@ -164,8 +165,11 @@ def validate(state, root):
             if persistence is not None:
                 require(isinstance(persistence, dict) and all(isinstance(persistence.get(k), str) and persistence[k].strip()
                         for k in ("model", "codec", "roundTrip")), "Неполное объявление персистентности")
-                paths = set(contract.get("allowed", [])) | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
-                require(persistence["model"] in paths and persistence["codec"] in paths, "Сериализатор вне снимка")
+                allowed_paths = set(contract.get("allowed", []))
+                snapshot = allowed_paths | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))
+                require(persistence["model"] in snapshot and persistence["codec"] in snapshot, "Сериализатор вне снимка")
+                if persistence["model"] in allowed_paths:
+                    require(persistence["codec"] in allowed_paths, "Сериализатор вне разрешённой правки")
                 commands = [g.get("command") for kind in ("regression", "compatibility") for g in contract.get(kind, [])]
                 require(persistence["roundTrip"] in commands, "Нет проверки round-trip")
             checks = contract.get("protectedChecks")
@@ -205,8 +209,8 @@ def validate(state, root):
                 require(by_id[cid]["observationInterface"] in finding["reason"], "Ревью не указало интерфейс " + cid)
                 for channel in ("open", "hidden"):
                     observed = load(root / state["evidence"][cid][channel]["path"])
-                    require(canonical(parse(finding.get(channel + "Evidence", "null"))) ==
-                            canonical({k:observed[k] for k in ("inputs","actual")}), "Ревью не разобрало наблюдение " + cid)
+                    require(cited(finding.get(channel + "Evidence", "null"), observed),
+                            "Ревью не разобрало наблюдение " + cid)
             require(all(c["status"] == "PROVEN" for c in claims) and
                     all(v["approved"] is True and v["reason"].strip() for v in review["claims"].values()),
                     "Остались открытые требования")
@@ -230,6 +234,15 @@ def validate(state, root):
 
 def load(path):
     return parse(path.read_text(encoding="utf8"))
+
+
+def cited(value, observed):
+    parsed = parse(value) if isinstance(value, str) else value
+    if parsed == observed.get("actual") or parsed == observed:
+        return True
+    if isinstance(parsed, dict) and parsed.get("actual") == observed.get("actual"):
+        return "inputs" not in parsed or parsed.get("inputs") == observed.get("inputs")
+    return canonical(parsed) == canonical({k: observed[k] for k in ("inputs", "actual")})
 
 
 def canonical(value):
@@ -322,9 +335,10 @@ def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
         lines.append("- " + claim["id"] + " · " + claim["status"] + " · " + claim["expected"])
-    for key in ("candidate", "evidence", "gates", "review", "decision", "application", "budget", "usage"):
+    for key in ("candidate", "evidence", "gates", "review", "decision", "application", "budget"):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
+    lines.extend(["", "## usage", "", "    " + json.dumps(state.get("usage"), ensure_ascii=False, sort_keys=True)])
     return "\n".join(lines)
 
 
@@ -364,6 +378,18 @@ def main():
                     with snapshot.open("xb") as stream:
                         stream.write(target.read_bytes())
                 require(digest(snapshot) == digest(target), "Повреждена история")
+                record = {
+                    "schema_version": "agent-sdlc/transition/v2",
+                    "from": old["step"],
+                    "to": state["step"],
+                    "reason": "advance",
+                    "inputs": digest(args.state),
+                    "recordedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+                transition_path = history / ("transition-" + digest(target) + ".json")
+                if not transition_path.exists():
+                    with transition_path.open("x", encoding="utf8") as stream:
+                        json.dump(record, stream, ensure_ascii=False, indent=2)
             else:
                 require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
                         "Уже существует виток или пропущен контракт")

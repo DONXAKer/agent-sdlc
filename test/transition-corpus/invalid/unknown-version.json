@@ -1,5 +1,5 @@
 {
-  "schema_version": "agent-sdlc/transition/v2",
+  "schema_version": "agent-sdlc/transition/v3",
   "slug": "DEMO-1",
   "from": "readiness-check",
   "to": "context-exploration",

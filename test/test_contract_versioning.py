@@ -53,7 +53,7 @@ class VersionRegistryTests(unittest.TestCase):
 
     def test_unknown_versions_are_rejected_with_named_version(self):
         cases = [
-            (state_contract.validate_state, minimal_state("agent-sdlc/state/v2")),
+            (state_contract.validate_state, minimal_state("agent-sdlc/state/v3")),
             (state_contract.validate_review, {"schema_version": "agent-sdlc/verify-review/v9"}),
             (state_contract.validate_stop_report, {"schema_version": "agent-sdlc/stop-report/v0"}),
             (state_contract.validate_transition, {"schema_version": "agent-sdlc/transition/v3"}),

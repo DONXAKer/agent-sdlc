@@ -149,6 +149,9 @@ class ProofTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Сериализатор вне снимка"):
             validate(self.s, self.root)
         contract["files"] = ["codec.md"]
+        with self.assertRaisesRegex(ValueError, "разрешённой правки"):
+            validate(self.s, self.root)
+        contract["allowed"].append("codec.md")
         validate(self.s, self.root)
 
     def test_steps(self):
@@ -211,7 +214,8 @@ class ProofTest(unittest.TestCase):
         data.update(step="evidencePlan", evidencePlan=self.s["evidencePlan"])
         entry.write_text(json.dumps(data))
         subprocess.run(cmd + ["--previous", str(current)], check=True)
-        self.assertEqual(len(list((self.root / "history").glob("*.json"))), 1)
+        self.assertEqual(len(list((self.root / "history").glob("[0-9a-f]*.json"))), 1)
+        self.assertEqual(len(list((self.root / "history").glob("transition-*.json"))), 1)
         self.assertGreater(len(tools["report"](data).splitlines()), 3)
 
     def test_packages(self):

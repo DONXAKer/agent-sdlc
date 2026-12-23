@@ -2,12 +2,21 @@
   "$id": "agent-sdlc/transition/v2",
   "type": "object",
   "required": [
+    "schema_version",
     "from",
     "to",
     "reason",
-    "inputs"
+    "inputs",
+    "recordedAt"
   ],
   "properties": {
+    "schema_version": {
+      "const": "agent-sdlc/transition/v2"
+    },
+    "recordedAt": {
+      "type": "string",
+      "minLength": 1
+    },
     "from": {
       "enum": [
         "contract",

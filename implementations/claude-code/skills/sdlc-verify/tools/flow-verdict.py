@@ -955,7 +955,7 @@ def do_metrics(root: Path) -> int:
     print(f"Классов дефектов с полем «Класс»: {len(seen)} · "
           f"повторившихся на ≥2 витках: {len(repeated)}")
     for c, v in sorted(repeated.items()):
-        print(f"  ПОВТОР «{c}» — {', '.join(v)} → SDLC.md → «Когда дефект проскочил»: "
+        print(f"  ПОВТОР «{c}» — {', '.join(v)} → archive/v1/SDLC.md → «Когда дефект проскочил»: "
               f"править систему, не случай")
     for diagnostic in diagnostics:
         print('Диагностика классов: ' + diagnostic)

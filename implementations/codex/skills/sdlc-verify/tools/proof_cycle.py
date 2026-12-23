@@ -6,6 +6,7 @@ import os
 import tempfile
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 
 VERSION = "agent-sdlc/state/v2"
@@ -371,6 +372,86 @@ def check_retro(state, root):
     return path
 
 
+SECRET = re.compile(r"(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*\S+|AKIA[0-9A-Z]{16}")
+LOCAL_PATH = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\)[^\s\"']+")
+EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+TRANSCRIPT = re.compile(r"(?i)(transcript|сырой.?транскрипт)")
+
+
+def redact(text):
+    text = SECRET.sub("[secret]", text)
+    text = LOCAL_PATH.sub("[local-path]", text)
+    return EMAIL.sub("[email]", text)
+
+
+def collect_refs(value, found):
+    if isinstance(value, dict):
+        if isinstance(value.get("path"), str) and isinstance(value.get("sha256"), str):
+            found.append(value)
+        for item in value.values():
+            collect_refs(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            collect_refs(item, found)
+
+
+def export_archive(state, root, dest):
+    refs = []
+    collect_refs(state, refs)
+    packed = json.loads(json.dumps(state))
+    files = {"state.json": json.dumps(state, ensure_ascii=False, indent=2).encode("utf8")}
+    packed_refs = []
+    collect_refs(packed, packed_refs)
+    for original, copy in zip(refs, packed_refs):
+        name = original["path"]
+        require(name and ".." not in Path(name).parts and not Path(name).is_absolute(), "Недопустимый путь архива")
+        require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
+        raw = (Path(root) / name).read_text(encoding="utf8")
+        require(not TRANSCRIPT.search(raw), "Сырой транскрипт исключён из архива")
+        clean = redact(raw)
+        files[name] = clean.encode("utf8")
+        copy["sha256"] = hashlib.sha256(files[name]).hexdigest()
+    files["packed-state.json"] = json.dumps(packed, ensure_ascii=False, indent=2).encode("utf8")
+    retro = Path(root) / "retro-a3.md"
+    if retro.is_file():
+        files["retro-a3.md"] = redact(retro.read_text(encoding="utf8")).encode("utf8")
+    files["report.md"] = redact(report(state)).encode("utf8")
+    manifest = {
+        "schema_version": "agent-sdlc/evidence-archive/v1",
+        "revision": state.get("candidate", {}).get("revision"),
+        "step": state["step"],
+        "tools": {"proof_cycle.py": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
+        "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+        "outcome": [claim["id"] + ":" + claim["status"] for claim in state["contract"]["claims"]],
+    }
+    files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf8")
+    dest = Path(dest)
+    with zipfile.ZipFile(dest, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return dest
+
+
+def verify_archive(dest):
+    with zipfile.ZipFile(dest) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        for name, expected in manifest["files"].items():
+            actual = hashlib.sha256(archive.read(name)).hexdigest()
+            require(actual == expected, "Изменён файл архива " + name)
+        return manifest
+
+
+def restore_archive(dest, target):
+    verify_archive(dest)
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest) as archive:
+        archive.extractall(target)
+    packed = load(target / "packed-state.json")
+    validate(packed, target)
+    return packed
+
+
 def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
@@ -390,6 +471,9 @@ def main():
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
     parser.add_argument("--check-retro", action="store_true")
+    parser.add_argument("--export-archive", type=Path)
+    parser.add_argument("--verify-archive", type=Path)
+    parser.add_argument("--restore-archive", type=Path)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
@@ -401,6 +485,12 @@ def main():
         check_tree(state, args.base, args.work)
     if args.check_retro:
         check_retro(state, root)
+    if args.export_archive:
+        export_archive(state, root, args.export_archive)
+    if args.verify_archive:
+        verify_archive(args.verify_archive)
+    if args.restore_archive:
+        restore_archive(args.restore_archive or args.verify_archive, args.work or root)
     if args.previous:
         require(args.previous.parent.resolve() == root, "Файлы должны находиться в одном витке")
         old = load(args.previous)

@@ -7,6 +7,7 @@ Markdown и HTML строятся из состояния. Сохраняй пе
 Версия перехода agent-sdlc/transition/v2. Запись перехода содержит `schema_version`, имена шагов `from` и `to`, основание `reason`, хеш входов `inputs` и время `recordedAt`, которое пишет `proof_cycle.py`.
 Каноническая история `--advance` хранит снимки `state.json` в `history/<sha256>.json`. Отдельный файл перехода пишется рядом, если передан `--previous`.
 Используй общий инструмент proof_cycle.py из sdlc-verify/tools для проверки записи.
+Постоянный пакет доказательств собирай командой `python proof_cycle.py state.json --export-archive evidence.zip`. Манифест хранит версии инструментов, хеши, сценарии, итог и A3. Исходное состояние витка не изменяется. Проверка ` --verify-archive` обнаруживает изменённый файл. В архив не входят секреты, локальные пути, персональные данные и сырые транскрипты.
 
 Статусы требований — UNVERIFIED, PROVEN, REFUTED, INCONCLUSIVE, BLOCKED_ENV, NEEDS_DECISION.
 Только PROVEN закрывает требование. Для verified нужны все требования, гейты и независимое ревью.

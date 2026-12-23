@@ -341,8 +341,36 @@ def preview(root=ROOT):
             print(line, end='')
 
 
+def _proof_cycle_contract(data):
+    """Верни редакцию proof_cycle.py: 2.2, если файл объявляет CURRENT_CONTRACT."""
+    if data is None:
+        return None
+    text = data.decode('utf-8', errors='replace') if isinstance(data, (bytes, bytearray)) else str(data)
+    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in text else '2.0'
+
+
+def _guard_c_v22_kits(root, desired, changes, removed):
+    """Не подменяй комплект C v2.2 редакцией без contractVersion 2.2."""
+    for path in list(changes) + list(removed):
+        if path.name != 'proof_cycle.py':
+            continue
+        current = root / path
+        if not current.is_file():
+            continue
+        installed = _proof_cycle_contract(current.read_bytes())
+        incoming = _proof_cycle_contract(desired.get(path))
+        if installed == '2.2' and incoming != '2.2':
+            raise ValueError(
+                'В комплекте ' + path.as_posix() + ' установлен proof_cycle.py C v2.2, '
+                'а синхронизация из текущей ветки не содержит contractVersion 2.2. '
+                'Запись остановлена, чтобы не смешать версии файлов. '
+                'Пока C v2.2 не влита в main, источник инструментов C v2.2 — ветка sdlc/retro-four-integration.'
+            )
+
+
 def sync(root=ROOT, check=False):
     root, desired, changes, removed = _planned_changes(root)
+    _guard_c_v22_kits(root, desired, changes, removed)
     if check:
         for path in changes + removed:
             print(f'РАСХОЖДЕНИЕ: {path}')

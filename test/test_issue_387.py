@@ -1,0 +1,78 @@
+"""Синхронизация не откатывает установленный proof_cycle.py C v2.2."""
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+KIMI = ROOT / "implementations/kimi-code"
+MARKER = 'CURRENT_CONTRACT = "2.2"\n'
+
+spec = importlib.util.spec_from_file_location("distribution", ROOT / "tools/distribution.py")
+distribution = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(distribution)
+
+
+class Issue387Tests(unittest.TestCase):
+    def test_kimi_install_refuses_c_v22_downgrade(self):
+        with tempfile.TemporaryDirectory(prefix="sdlc-387-kimi-") as temp:
+            project = Path(temp) / "project"
+            install = subprocess.run(
+                [sys.executable, str(KIMI / "install-kimi-code.py"), "--project", str(project)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(install.returncode, 0, install.stderr)
+            tool = project / ".kimi-code/skills/sdlc-verify/tools/proof_cycle.py"
+            original = tool.read_text(encoding="utf-8")
+            tool.write_text(MARKER + original, encoding="utf-8")
+            refused = subprocess.run(
+                [sys.executable, str(KIMI / "install-kimi-code.py"), "--project", str(project)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("C v2.2", refused.stderr)
+            self.assertTrue(tool.read_text(encoding="utf-8").startswith(MARKER))
+
+    def test_kimi_install_refuses_unfinished_c_v22_cycle(self):
+        with tempfile.TemporaryDirectory(prefix="sdlc-387-cycle-") as temp:
+            project = Path(temp) / "project"
+            cycle = project / ".sdlc/cycle-1"
+            cycle.mkdir(parents=True)
+            (cycle / "state.json").write_text(json.dumps({
+                "schema_version": "agent-sdlc/state/v2",
+                "step": "checks",
+                "contract": {"contractVersion": "2.2"},
+            }), encoding="utf-8")
+            refused = subprocess.run(
+                [sys.executable, str(KIMI / "install-kimi-code.py"), "--project", str(project)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("незавершённый виток C v2.2", refused.stderr)
+            self.assertFalse((project / ".kimi-code/skills/sdlc-verify/tools/proof_cycle.py").exists())
+
+    def test_distribution_sync_refuses_kit_downgrade(self):
+        with tempfile.TemporaryDirectory(prefix="sdlc-387-sync-") as temp:
+            root = Path(temp) / "repo"
+            root.mkdir()
+            for name in ("templates", "implementations"):
+                shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.zip"))
+            for name in (*distribution.GUIDES, "archive/v1/SDLC.md", "archive/v1/run.md", "stage-roles.json",
+                         "sdlc-constants.json", "install.sh", "junk-names.sh", "distribution-files.json"):
+                (root / name).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copy2(ROOT / name, root / name)
+            distribution.sync(root)
+            target = root / "implementations/kimi-code/skills/sdlc-verify/tools/proof_cycle.py"
+            target.write_text(MARKER + target.read_text(encoding="utf-8"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "C v2.2"):
+                distribution.sync(root)
+            self.assertTrue(target.read_text(encoding="utf-8").startswith(MARKER))
+
+
+if __name__ == "__main__":
+    unittest.main()

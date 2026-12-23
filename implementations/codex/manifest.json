@@ -6,7 +6,7 @@
     "agents/sdlc-methodologist.toml": "99b2d9507b9aff22084c149df1c72ce9d97dbab68cde13ea118552fe0fc5c634",
     "agents/sdlc-reviewer.toml": "cd2755402d3e39b865b1724f0ab01985b0a01d6c1aaa5d982912e7c2002350f3",
     "generated-resources.json": "4d3de6b8f5c4f19b1b5608cecbf7a2e0049ad448a91e981c6cf43791c6037d0b",
-    "install-codex.py": "7f661a0d0ad23b15405870a506c47b9c28994678c08720896885e65a055cc78e",
+    "install-codex.py": "6a47c6110b065b31718e387119a82e21f264ba662e565ac503f1a64b994759a9",
     "package.py": "2f695db413d953645f57b582fded90a36c691efd28ab352eef3d501e85a357cb",
     "skills/sdlc-ask/SKILL.md": "a8bbe5c3b18c268cf1ab45ebe5647a97330bcd064382795e4d653b1c56c6f7df",
     "skills/sdlc-chunk/SKILL.md": "a9308ec68c0fe7412ef622d11fdc8c817308ff91e2cdc2fff9018281fc40407d",

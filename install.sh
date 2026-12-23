@@ -79,6 +79,29 @@ done
 total=$(( ${#stale_skills[@]} + ${#stale_agents[@]} + ${#orphan_skills[@]} + ${#orphan_agents[@]} + ${#stale_hooks[@]} + ${#orphan_hooks[@]} ))
 orphans="${orphan_skills[*]:-}${orphan_skills[*]:+ }${orphan_agents[*]:-}${orphan_agents[*]:+ }${orphan_hooks[*]:-}"
 
+# Не откатывай установленный proof_cycle.py C v2.2 комплектом без contractVersion 2.2.
+PYBIN=python3
+command -v python3 >/dev/null 2>&1 || PYBIN=python
+"$PYBIN" - "$SKILLS_DST/sdlc-verify/tools/proof_cycle.py" "$IMPL/skills/sdlc-verify/tools/proof_cycle.py" <<'PY'
+import sys
+from pathlib import Path
+
+def contract(path):
+    file = Path(path)
+    if not file.is_file():
+        return None
+    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in file.read_text(encoding='utf-8', errors='replace') else '2.0'
+
+installed, incoming = contract(sys.argv[1]), contract(sys.argv[2])
+if installed == '2.2' and incoming != '2.2':
+    sys.stderr.write(
+        'Установлен proof_cycle.py C v2.2, а комплект не содержит contractVersion 2.2. '
+        'Обновление остановлено, чтобы не откатить инструмент и не смешать версии. '
+        'Пока C v2.2 не влита в main, источник — ветка sdlc/retro-four-integration.\n'
+    )
+    raise SystemExit(2)
+PY
+
 if [ "${1:-}" = "--check" ]; then
   if [ "$total" -eq 0 ]; then echo "глобальные sdlc-* совпадают с репозиторием"; exit 0; fi
   [ -z "$orphans" ] || echo "сироты (нет в репо): $orphans"

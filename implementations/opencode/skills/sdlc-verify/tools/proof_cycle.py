@@ -415,7 +415,7 @@ def promote(project, root, branch, expected, revision):
     return record
 
 
-def completion(state, root, register=False, *, historical=False):
+def completion(state, root, register=False, *, historical=False, legacy_archive=False):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
     validate(state, root)
     verified_chain(state, root)
@@ -481,9 +481,13 @@ def completion(state, root, register=False, *, historical=False):
         fact(ref)
     for rejection in summary["negativeReviews"]:
         require(rejection in text, "Пропущено отрицательное ревью " + rejection)
+    if not legacy_archive:
+        mentioned = set(re.findall(r"(?<![\w-])RC-[0-9]{3,}(?!\w)", text))
+        require(mentioned == {cause["id"] for cause in causes},
+                "Ссылки RC в A3 расходятся с retro.json.causes")
     registry = root.parent / "root-causes.json"
     require(not registry.is_symlink(), "Неверный реестр")
-    data = load(registry) if not historical and registry.exists() else {}
+    data = load(registry) if registry.exists() else {}
     def normalized(description):
         return " ".join(description.casefold().split()).rstrip(".")
     seen = set()
@@ -1182,7 +1186,7 @@ def export_archive(state, root, dest):
     manifest = {
         "schema_version": "agent-sdlc/evidence-archive/v2",
         "contractVersion": archive_version(state),
-        "sealed": sealed, "slug": root.name,
+        "sealed": sealed, "slug": root.name, "causeReferences": 1,
         "revision": state.get("candidate", {}).get("revision"),
         "step": state["step"],
         "tools": {"proof_cycle.py": digest(Path(__file__))},
@@ -1252,7 +1256,7 @@ def restore_archive(dest, target):
             shutil.copytree(target, copy)
             if (target / "series").exists():
                 shutil.copytree(target / "series", copy.parent, dirs_exist_ok=True)
-            completion(packed, copy, historical=True)
+            completion(packed, copy, historical=True, legacy_archive="causeReferences" not in manifest)
     return packed
 
 

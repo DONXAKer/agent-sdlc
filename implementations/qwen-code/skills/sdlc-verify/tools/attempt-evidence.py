@@ -134,14 +134,17 @@ def read_bytes_text(path: Path) -> str:
     return path.read_bytes().decode("utf-8", errors="surrogateescape")
 
 
-def regenerate_diff(root: Path, base_sha: str, canonical=True, d=None) -> str:
+def regenerate_diff(root: Path, base_sha: str, canonical=True, d=None, candidate=False) -> str:
     """git diff от базы без .sdlc/** плюс новые нетракованные файлы (как добавленные)."""
     formatting = (['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/',
                    '--output-indicator-new=+', '--output-indicator-old=-', '--output-indicator-context= ']
                   if canonical else [])
-    rc, diff, err = git_run(["diff", *formatting, base_sha, "--", ".", f":(exclude){ARTIFACTS_DIR}"], root)
+    revisions = ['--binary', base_sha, 'HEAD'] if candidate else [base_sha]
+    rc, diff, err = git_run(["diff", *formatting, *revisions, "--", ".", f":(exclude){ARTIFACTS_DIR}"], root)
     if rc != 0:
         raise SystemExit(f"git diff {base_sha}: код {rc}\n{err}")
+    if candidate:
+        return diff
     targets = artifact_targets(root, d) if d else []
     observed = set(targets)
     if targets:
@@ -178,14 +181,48 @@ def paths_for(d: Path, n: str, k: str):
             d / f"chunk-{n}-attempt-{k}-evidence.json")
 
 
+def candidate_base(root, d):
+    """Для Git-кандидата C v2 проверяем оба коммита и дерево при каждом чтении."""
+    path = d / 'state.json'
+    if path.is_symlink():
+        raise ValueError('Ссылка вместо состояния витка')
+    if not path.is_file():
+        return None
+    state = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(state, dict) or state.get('schema_version') != 'agent-sdlc/state/v2':
+        return None
+    base = state.get('baseline', {}).get('revision')
+    head = state.get('candidate', {}).get('revision')
+    if not all(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', x) for x in (base, head)):
+        raise ValueError('Нужны редакции Git для baseline и candidate')
+    if (git_out(['rev-parse', 'HEAD'], root) or '').strip() != head:
+        raise ValueError('HEAD не соответствует candidate.revision')
+    if git_run(['merge-base', '--is-ancestor', base, head], root)[0]:
+        raise ValueError('База не является предком кандидата')
+    if (git_out(['status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude).sdlc'], root) != ''
+            or git_run(['diff', '--quiet', 'HEAD', '--', '.sdlc/gates.md', '.sdlc/gate-context.json'], root)[0]):
+        raise ValueError('Дерево кандидата изменено')
+    return {'kind': 'git', 'id': base}
+
+
+def attempt_base(root, d):
+    base = candidate_base(root, d)
+    return (base, None) if base else snapshot_base.load(root, d)
+
+
 def current_diff(root, d, base, snapshot):
+    current_base = candidate_base(root, d)
+    if current_base:
+        if current_base != base:
+            raise ValueError('База изменилась во время проверки')
+        return regenerate_diff(root, base['id'], candidate=True)
     if snapshot is None:
         return regenerate_diff(root, base['id'], d=d)
     return snapshot_base.snapshot_diff(root, snapshot, d=d)
 
 
 def current_revision(root, d):
-    base, snapshot = snapshot_base.load(root, d)
+    base, snapshot = attempt_base(root, d)
     return base, sha256(current_diff(root, d, base, snapshot))
 
 
@@ -219,7 +256,7 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
     branch_errors = chunk_preconditions.branch_errors(root, read(d / 'intent.md', ''), read(d / 'plan.md', ''))
     if branch_errors:
         raise ValueError('; '.join(branch_errors))
-    base, snapshot = snapshot_base.load(root, d)
+    base, snapshot = attempt_base(root, d)
     base_sha = base['id'] if base['kind'] == 'git' else None
     tests_cmd = tests_cmd or require_tests_cmd(read(root / ARTIFACTS_DIR / "gates.md", ""))
     context = gate_context(root, d, tests_cmd, n, k, layer, allow_pending_patch=True)
@@ -253,6 +290,8 @@ def write_mode(root: Path, slug: str, n: str, k: str, tests_cmd, executor_model,
     pending_record = d / f'chunk-{n}-attempt-{k}-pre-test.json'
 
     def current_chunk_diff():
+        if candidate_base(root, d):
+            return current_diff(root, d, base, snapshot)
         if not chunk_preconditions.receipt_path(d, n).is_file():
             return None
         receipt = json.loads(chunk_preconditions.receipt_path(d, n).read_bytes())
@@ -395,7 +434,7 @@ def compare_mode(root: Path, slug: str, n: str, k1: str, k2: str) -> int:
 
 def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
     d = root / ARTIFACTS_DIR / slug
-    base, snapshot = snapshot_base.load(root, d)
+    base, snapshot = attempt_base(root, d)
     patch, tests_out, evidence = paths_for(d, n, k)
     if not patch.exists():
         print(json.dumps({"error": f"нет {patch.name} — верификация не начинается"}, ensure_ascii=False))
@@ -432,6 +471,12 @@ def verify_mode(root: Path, slug: str, n: str, k: str) -> int:
         "diffstat": diffstat(current),
         "produced_by": (rec or {}).get("tool", "не программой — файлы написал агент, свидетельством не считаются"),
     }
+    if candidate_base(root, d):
+        chunk = d / f'chunk-{n}-attempt-{k}-chunk.patch'
+        if (chunk.is_symlink() or not chunk.is_file() or chunk.read_bytes() != patch.read_bytes()
+                or (rec or {}).get('chunk_diff', {}).get('sha256') != patch_hash
+                or (rec or {}).get('head_sha') != (git_out(['rev-parse', 'HEAD'], root) or '').strip()):
+            problems.append('Патч C v2 не соответствует кандидату')
     if problems:
         result['precondition_errors'] = problems
     print(json.dumps(result, ensure_ascii=False, indent=2))

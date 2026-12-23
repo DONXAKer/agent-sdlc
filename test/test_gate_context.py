@@ -15,6 +15,40 @@ class GateContextTests(unittest.TestCase):
     git = fixtures.SnapshotTests.git
     tool = fixtures.SnapshotTests.tool
 
+    def test_committed_candidate_supplies_applicable_chunk_for_legacy_gate(self):
+        self.plan.unlink()
+        (self.root / 'app.py').write_bytes(b'answer = 1\r\nanswer += 2\r\n')
+        self.git('commit', '-qam', 'Кандидат')
+        head = self.git('rev-parse', 'HEAD').stdout.strip()
+        state = dict(schema_version='agent-sdlc/state/v2', step='candidate',
+                     baseline=dict(revision=self.base), candidate=dict(revision=head, paths=['app.py']),
+                     contract=dict(allowed=['app.py']))
+        (self.d / 'state.json').write_text(json.dumps(state), encoding='utf-8')
+        name = 'Scope: файлы вне плана'
+        cmd = 'py -3 "C:/Example/skills/sdlc-verify/tools/gates/scope.py" outside . "$SLUG" "$PATCH"'
+        self.contract({'SLUG': 'slug', 'PATCH': 'chunk_patch'}, cmd)
+        (self.root / '.sdlc/gates.md').write_text(f'| {name} | да | этап 6 | `{cmd}` |', encoding='utf-8')
+
+        def run(mode, *args):
+            return self.tool('attempt-evidence.py', mode, self.root, self.d.name, 1, 1, *args)
+        for result in (run('write', '--tests-cmd', 'git --version'), run('verify'),
+                       run('run-gate', '--gate', name)):
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        patch = self.d / 'chunk-1-attempt-1-chunk.patch'
+        self.git('apply', '--reverse', '--check', str(patch))
+        original = patch.read_bytes()
+        patch.write_bytes(b'')
+        self.assertNotEqual(run('verify').returncode, 0)
+        patch.write_bytes(original)
+        (self.root / 'app.py').write_bytes(b'changed')
+        self.assertNotEqual(run('run-gate', '--gate', name).returncode, 0)
+        self.git('restore', 'app.py')
+        self.git('commit', '--allow-empty', '-qm', 'Чужая редакция')
+        self.assertNotEqual(run('verify').returncode, 0)
+        state['candidate']['revision'] = self.git('rev-parse', 'HEAD').stdout.strip()
+        (self.d / 'state.json').write_text(json.dumps(state), encoding='utf-8')
+        self.assertNotEqual(run('run-gate', '--gate', name).returncode, 0)
+
     def test_runner_attempt_identity_requires_supported_version_and_patch(self):
         patch = self.d / 'chunk-1-attempt-1-diff.patch'
         patch.write_bytes(b'patch')

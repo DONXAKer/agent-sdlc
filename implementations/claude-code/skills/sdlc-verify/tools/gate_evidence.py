@@ -81,6 +81,12 @@ def identity(d, n, k, name, command, context=None, invocation=None):
             or source.get('slug') != d.name or source.get('chunk') != n or source.get('attempt') != k
             or source.get('diff_sha256') != patch_hash):
         raise ValueError('Патч и evidence не подтверждают текущую попытку')
+    state = d / 'state.json'
+    if state.is_file() and not state.is_symlink():
+        data = json.loads(state.read_bytes())
+        if (isinstance(data, dict) and data.get('schema_version') == 'agent-sdlc/state/v2'
+                and (not source.get('head_sha') or source['head_sha'] != data.get('candidate', {}).get('revision'))):
+            raise ValueError('Квитанция относится к другой редакции кандидата')
     base = source.get('base', {'kind': 'git', 'id': source.get('base_sha')})
     result = {'version': 2, 'tool': 'attempt-evidence.py run-gate', 'slug': d.name, 'base': base,
               'chunk': n, 'attempt': k, 'gate': name, 'command': command,

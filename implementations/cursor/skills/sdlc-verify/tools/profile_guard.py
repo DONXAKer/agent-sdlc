@@ -76,6 +76,10 @@ def check(base, manifest_path, active_tools=None):
 
 def resolve_gate_command(command, tools, root, context):
     """Разреши объявленный helper относительно активной установки."""
+    # Старые таблицы задают путь py -3 на машине автора. Допускаем только штатные гейты.
+    legacy = re.fullmatch(r'py -3 "[A-Za-z]:/[^"]*/sdlc-verify/tools/gates/(scope|anti_bypass|tests_claims)\.py"( .*)?', command)
+    if legacy:
+        command = 'profile-gate ' + legacy[1] + '.py' + (legacy[2] or '')
     if command.split(maxsplit=1)[:1] != ['profile-gate']:
         return None
     parts = shlex.split(command)
@@ -102,6 +106,12 @@ def resolve_gate_command(command, tools, root, context):
                         or digest(plain(vendor, component).read_bytes()) != expected):
                     raise ValueError('Компонент отличается от проверенного Qwen-профиля: ' + component)
         version, release = manifest['version'], digest(raw)
+    elif legacy and vendor.name not in ('.agents', '.codex'):
+        target = plain(vendor, key)
+        version = 'local-tools-v1'
+        release = digest(b''.join(digest(plain(tools, name).read_bytes()).encode('ascii')
+                                  for name in ('attempt-evidence.py', 'gate_evidence.py', 'profile_guard.py',
+                                               'sdlc_common.py', 'gates/_common.py', 'gates/' + parts[1])))
     else:
         profile = before_prepare(tools, root)
         if not profile or key not in profile['paths']:

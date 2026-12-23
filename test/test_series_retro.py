@@ -457,6 +457,15 @@ class SeriesTest(unittest.TestCase):
         report.write_text(f"Редакция: {revision}\n" + "".join("## " + title + "\nscope RC-001\n"
                           for title in tools["RETRO_HEADINGS"]), encoding="utf8")
         save()
+        declared = receipt["causes"]
+        receipt["causes"] = []
+        save()
+        with self.assertRaisesRegex(ValueError, "Ссылки RC"):
+            tools["completion"](state, root)
+        with self.assertRaisesRegex(ValueError, "Ссылки RC"):
+            tools["completion"](state, root, historical=True)
+        receipt["causes"] = declared
+        save()
         registry = root.parent / "root-causes.json"
         registry.write_text(json.dumps({"RC-001":dict(description="Неполная проверка",
             runs={"former":"2025-01-01"}, status="transferred",transferRun="former",transfer={"id":"old"})}))

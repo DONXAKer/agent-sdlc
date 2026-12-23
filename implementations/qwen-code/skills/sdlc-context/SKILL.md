@@ -39,5 +39,12 @@ description: Создай, проверь или обнови карту про�
 Перед записью перечитай документ, сохрани ручные правки. Точечно обнови факты и строки source по правилам SDLC.md.
 Повтори check и перечисли изменённые документы и оставшиеся пробелы. Не изменяй business-rules.md.
 
+## Файл истории для загрузки в Runner
+
+Завершив работу навыка или остановившись по причине, добавь результат в `.sdlc/<slug>/history.json` — единый файл истории витка для загрузки в Agent Runner. Записывай только через общий инструмент `../sdlc-verify/tools/skill-history.py` с полным путём к нему, а не ручной правкой JSON:
+`python skill-history.py append .sdlc/<slug> --skill sdlc-context --status completed --summary "<краткий итог>" [--files <файлы результата через запятую>]` (путь `skill-history.py` подставь полный; `--files` укажи для всех файлов, которые должен видеть просматривающий).
+При остановке, отказе или необходимости решения укажи `--status stopped`, `needs_decision` или `refuted` и причину в `--summary`. Перед передачей результата проверь целостность цепочки: `python skill-history.py check .sdlc/<slug>`.
+Для загрузки в Agent Runner передай сам файл `.sdlc/<slug>/history.json` целиком либо собери ZIP командой `python skill-history.py export .sdlc/<slug> --out history-export.zip`. Не перезаписывай прошлые записи `history.json` — инструмент только дописывает новые и считает хеши сам.
+
 Навыки вызываются как /sdlc-<этап> или инструментом skill по имени sdlc-*.
 Роли вызываются инструментом agent с subagent_type sdlc-claims, sdlc-locator, sdlc-reviewer или sdlc-methodologist.

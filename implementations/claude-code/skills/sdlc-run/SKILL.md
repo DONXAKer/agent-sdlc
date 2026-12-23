@@ -16,6 +16,9 @@ description: Запусти или продолжи маршрут C по зад
 Замени пример фактами задачи. Создавай записи шагов contract → evidencePlan → controls → baseline → candidate → checks → review → verified → approved → applied.
 Проверяй следующую запись командой python proof_cycle.py next.json --previous state.json --advance из каталога витка с полным путём к инструменту.
 Для первой записи опусти --previous. Инструмент сохраняет историю перед заменой. Для отчёта выполни python proof_cycle.py state.json --report. При ошибке не переходи дальше.
+При каждом `--advance` инструмент дописывает состояние и встроенные свидетельства в единый файл истории `.sdlc/<slug>/history.json` (`agent-sdlc/history/v1`, хеш-цепочка записей). Не редактируй `history.json` вручную.
+Проверяй целостность перед передачей командой `python proof_cycle.py state.json --check-history` из каталога витка с полным путём к инструменту `../sdlc-verify/tools/proof_cycle.py`.
+Для загрузки в Agent Runner собери пакет командой `python proof_cycle.py state.json --export history-export.zip` из каталога витка с полным путём к инструменту. Если загрузчик принимает один файл, передавай сам `.sdlc/<slug>/history.json`. Обновляй `history.json` и пакет при каждой паузе владельца и остановке.
 Ссылки на свидетельства содержат path относительно витка, sha256, revision и passed. Формируй их по фактическим результатам.
 Храни попытки с inputs, hypothesis и revision. Перед проверкой фиксируй SHA-256 снимка, включая имена и содержимое файлов.
 Не генерируй решения владельца и рецензента за них. Если независимый исполнитель недоступен, сохрани причину остановки.

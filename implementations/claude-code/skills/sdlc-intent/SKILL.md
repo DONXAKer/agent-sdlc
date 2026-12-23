@@ -245,3 +245,10 @@ allowed-tools: Read, Grep, Glob, Write, Edit, AskUserQuestion, Bash(git checkout
 - **Задача не готова** — перечисли, что именно чинить, и остановись. В виток не входим.
 
 Промежуточных состояний нет. «Почти готова» — это не готова.
+
+## Файл истории для загрузки в Runner
+
+Завершив работу навыка или остановившись по причине, добавь результат в `.sdlc/<slug>/history.json` — единый файл истории витка для загрузки в Agent Runner. Записывай только через общий инструмент `../sdlc-verify/tools/skill-history.py` с полным путём к нему, а не ручной правкой JSON:
+`python skill-history.py append .sdlc/<slug> --skill sdlc-intent --status completed --summary "<краткий итог>" [--files <файлы результата через запятую>]` (путь `skill-history.py` подставь полный; `--files` укажи для всех файлов, которые должен видеть просматривающий).
+При остановке, отказе или необходимости решения укажи `--status stopped`, `needs_decision` или `refuted` и причину в `--summary`. Перед передачей результата проверь целостность цепочки: `python skill-history.py check .sdlc/<slug>`.
+Для загрузки в Agent Runner передай сам файл `.sdlc/<slug>/history.json` целиком либо собери ZIP командой `python skill-history.py export .sdlc/<slug> --out history-export.zip`. Не перезаписывай прошлые записи `history.json` — инструмент только дописывает новые и считает хеши сам.

@@ -6,6 +6,7 @@
 Markdown и HTML строятся из состояния. Сохраняй первичные свидетельства отдельно с SHA-256.
 Версия перехода agent-sdlc/transition/v2. Запиши исходное и целевое состояние, основание и хеш входов.
 Используй общий инструмент proof_cycle.py из sdlc-verify/tools для проверки записи.
+При каждом `--advance` `proof_cycle.py` дописывает состояние и встроенные свидетельства в `.sdlc/<slug>/history.json` (`agent-sdlc/history/v1`), а результат других навыков дописывает общий `skill-history.py` из `sdlc-verify/tools`. Проверка целостности — `proof_cycle.py state.json --check-history` (или `skill-history.py check <каталог>`); загружаемый в UI Runner ZIP собирается `--export <файл.zip>` (или `skill-history.py export`). Формат — раздел «Файл истории для загрузки» в `implementation-contract.md`.
 
 Статусы требований — UNVERIFIED, PROVEN, REFUTED, INCONCLUSIVE, BLOCKED_ENV, NEEDS_DECISION.
 Только PROVEN закрывает требование. Для verified нужны все требования, гейты и независимое ревью.

@@ -331,6 +331,23 @@ def check_tree(state, base_root, candidate_root):
     return rev
 
 
+RETRO_HEADINGS = ("Фон", "Текущее состояние", "Цель", "Анализ", "Контрмеры", "Проверка")
+
+
+def check_retro(state, root):
+    """Завершение витка C v2 требует A3 той же редакции, что и applied."""
+    require(state.get("step") == "applied", "Ретро проверяется после applied")
+    revision = state.get("candidate", {}).get("revision", "")
+    require(isinstance(revision, str) and revision.strip(), "Нет редакции кандидата")
+    path = Path(root) / "retro-a3.md"
+    require(path.is_file() and not path.is_symlink(), "Нет отчёта retro-a3.md")
+    text = path.read_text(encoding="utf8")
+    require("Редакция: " + revision in text, "A3 не привязан к редакции кандидата")
+    for heading in RETRO_HEADINGS:
+        require(heading in text, "В A3 нет раздела " + heading)
+    return path
+
+
 def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
@@ -349,6 +366,7 @@ def main():
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
+    parser.add_argument("--check-retro", action="store_true")
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
@@ -358,6 +376,8 @@ def main():
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
         check_tree(state, args.base, args.work)
+    if args.check_retro:
+        check_retro(state, root)
     if args.previous:
         require(args.previous.parent.resolve() == root, "Файлы должны находиться в одном витке")
         old = load(args.previous)

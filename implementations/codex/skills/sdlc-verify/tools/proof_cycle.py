@@ -66,6 +66,14 @@ def validate(state, root):
                 and ":" not in path and path.split("/")[0] not in (".git", ".sdlc"), "Недопустимый путь")
     attempts = state["attempts"]
     require(0 < state["budget"]["limit"] and len(attempts) <= state["budget"]["limit"], "Исчерпан бюджет")
+    for attempt in attempts:
+        require(isinstance(attempt, dict), "Попытка должна быть объектом")
+        require(isinstance(attempt.get("inputs"), str) and attempt["inputs"].strip(),
+                "Поле попытки inputs должно быть непустой строкой")
+        require(isinstance(attempt.get("hypothesis"), str) and attempt["hypothesis"].strip(),
+                "Поле попытки hypothesis должно быть непустой строкой")
+        require(isinstance(attempt.get("revision"), str) and attempt["revision"].strip(),
+                "Поле попытки revision должно быть непустой строкой")
     require(len({(a["inputs"], a["hypothesis"].strip()) for a in attempts}) == len(attempts),
             "Повтор гипотезы без изменения входов")
 

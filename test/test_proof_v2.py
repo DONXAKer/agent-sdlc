@@ -50,11 +50,28 @@ class ProofTest(unittest.TestCase):
                            dict(open=False, openObservation=dict(pair["open"],revision="old")))
             if kind != "candidate":
                 self.store(s["controls"]["format"][kind], pair)
+        self.fill_independent(s)
 
     def store(self, ref, value):
         path = self.root / ref["path"]
         path.write_text(json.dumps(value))
         ref["sha256"] = tools["digest"](path)
+
+    def fill_independent(self, state):
+        contract = state["contract"]
+        if contract.get("verificationProfile") != "independent-v1":
+            return
+        contract.setdefault("coverage", {"format": ["описание формата"]})
+        contract.setdefault("protectedChecks", ["rules.md"])
+        for kind in ("regression", "compatibility"):
+            if kind not in contract:
+                contract[kind] = [dict(name=kind, command="check-" + kind)]
+            if state.get("step") in ("checks", "review", "verified", "approved", "applied"):
+                command = contract[kind][0]["command"]
+                path = self.root / (kind + ".json")
+                path.write_text(json.dumps([dict(kind=kind, command=command, passed=True, output="OK")]))
+                state.setdefault("gates", {})[kind] = dict(
+                    path=path.name, sha256=tools["digest"](path), passed=True, revision=state["candidate"]["revision"])
 
     def test_dependencies(self):
         dep = dict(id="db", type="postgres", version="16", port=5432)

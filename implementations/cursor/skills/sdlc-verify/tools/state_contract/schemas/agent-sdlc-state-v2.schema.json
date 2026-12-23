@@ -50,8 +50,10 @@
               "status"
             ],
             "properties": {
+              "id": {"type": "string", "minLength": 1},
               "observationInterface": {"type": "string", "minLength": 1},
               "action": {"type": "string", "minLength": 1},
+              "expected": {"type": "string", "minLength": 1},
               "status": {
                 "enum": [
                   "UNVERIFIED",
@@ -64,11 +66,74 @@
               }
             }
           }
+        },
+        "verificationProfile": {"enum": ["independent-v1"]},
+        "coverage": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          }
+        },
+        "uncovered": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "protectedChecks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "regression": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "command"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "command": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "compatibility": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "command"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "command": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "required": ["model", "codec", "roundTrip"],
+          "properties": {
+            "model": {"type": "string", "minLength": 1},
+            "codec": {"type": "string", "minLength": 1},
+            "roundTrip": {"type": "string", "minLength": 1}
+          }
         }
       }
     },
     "attempts": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["inputs", "hypothesis", "revision"],
+        "properties": {
+          "inputs": {"type": "string", "minLength": 1},
+          "hypothesis": {"type": "string", "minLength": 1},
+          "revision": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "usage": {
+      "type": ["object", "null"]
     },
     "budget": {
       "type": "object",

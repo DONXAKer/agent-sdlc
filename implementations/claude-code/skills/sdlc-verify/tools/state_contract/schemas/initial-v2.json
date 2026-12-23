@@ -10,6 +10,28 @@
       "rules.md"
     ],
     "author": "author",
+    "verificationProfile": "independent-v1",
+    "coverage": {
+      "format": [
+        "описание формата"
+      ]
+    },
+    "uncovered": [],
+    "protectedChecks": [
+      "rules.md"
+    ],
+    "regression": [
+      {
+        "name": "регрессия",
+        "command": "python -m unittest"
+      }
+    ],
+    "compatibility": [
+      {
+        "name": "совместимость",
+        "command": "python -m unittest discover"
+      }
+    ],
     "claims": [
       {
         "id": "format",
@@ -23,5 +45,6 @@
   "attempts": [],
   "budget": {
     "limit": 3
-  }
+  },
+  "usage": null
 }

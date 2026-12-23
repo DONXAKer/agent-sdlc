@@ -824,6 +824,8 @@ def restore_archive(dest, target):
 def summarize_operations(events, usage=None, cycles=1):
     require(isinstance(events, list) and events, "Нет журнала операций")
     stages = {}
+    work_stages = {}
+    wall_stages = {}
     retries = 0
     pauses = 0
     for event in events:
@@ -837,6 +839,15 @@ def summarize_operations(events, usage=None, cycles=1):
             pauses += 1
         if type(event.get("durationSec")) in (int, float):
             stages[stage] += event["durationSec"]
+        if "workDurationSec" in event:
+            require(type(event["workDurationSec"]) in (int, float) and event["workDurationSec"] >= 0,
+                    "Неверное время работы этапа")
+            work_stages[stage] = (work_stages.get(stage) or 0) + event["workDurationSec"]
+        if event.get("started") and event.get("finished"):
+            started, finished = (datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                                 for value in (event["started"], event["finished"]))
+            require(started.tzinfo and finished.tzinfo and finished >= started, "Неверный интервал этапа")
+            wall_stages[stage] = (wall_stages.get(stage) or 0) + (finished - started).total_seconds()
     usage_text = "не измерено" if usage in (None, "", {}) else json.dumps(usage, ensure_ascii=False, sort_keys=True)
     productivity = "не измерено"
     if cycles >= 2:
@@ -845,6 +856,8 @@ def summarize_operations(events, usage=None, cycles=1):
         "retries": retries,
         "pauses": pauses,
         "stages": stages,
+        "workStagesSec": {key: round(value, 6) for key, value in work_stages.items()},
+        "stageWallSec": {key: round(value, 6) for key, value in wall_stages.items()},
         "usage": usage_text,
         "productivity": productivity,
     }

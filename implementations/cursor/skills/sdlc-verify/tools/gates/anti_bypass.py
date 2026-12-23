@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (JAVA_JUNIT_TEST, emit, is_test_or_config_path, is_test_path, patch_files,  # noqa: E402
-                     patch_hunks, read, read_required)
+                     patch_hunks, read, read_required, v2_state, confirmed_unchanged_v2)
 
 GATE = "Анти-обход тест-гейта"
 
@@ -134,13 +134,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('patch')
     parser.add_argument('--allow-net-loss', action='store_true')
+    parser.add_argument('--root')
+    parser.add_argument('--slug')
     parser.add_argument('--test-path', action='append', default=[],
                         help='Дополнительный glob тестовых путей проекта; можно повторять')
     args = parser.parse_args()
     allow_loss = args.allow_net_loss
     extra_test = lambda path: any(fnmatch.fnmatchcase(path.replace('\\', '/'), pattern) for pattern in args.test_path)
     test_path = lambda path: is_test_path(path) or extra_test(path)
-    patch = read_required(Path(args.patch), GATE, "патч попытки")
+    patch_path = Path(args.patch)
+    if args.root and args.slug and patch_path.is_file() and not patch_path.read_text(encoding="utf-8").strip():
+        state = v2_state(Path(args.root).resolve(), args.slug)
+        if state is not None and confirmed_unchanged_v2(Path(args.root).resolve(), state):
+            return emit(GATE, "pass", [], "подтверждённый unchanged-режим C v2: дерево совпадает с базой")
+    patch = read_required(patch_path, GATE, "патч попытки")
     if patch is None:
         return 2
     evidence = []

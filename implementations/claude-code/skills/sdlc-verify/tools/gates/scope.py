@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (ARTIFACTS_DIR, emit, files_to_touch, patch_files, read,  # noqa: E402
-                     read_required, require_cycle, sha256, v2_state)
+                     read_required, require_cycle, sha256, v2_state, confirmed_unchanged_v2)
 import snapshot_base
 
 
@@ -39,10 +39,13 @@ def main() -> int:
         print(f"❌ {gate}: виток «{slug}» не найден — {cycle}")
         print(f"Ошибка использования: ожидается каталог витка {cycle}")
         return 2
+    state = v2_state(root, slug)
+    if (state is not None and patch_path.is_file() and not patch_path.read_text(encoding="utf-8").strip()
+            and confirmed_unchanged_v2(root, state)):
+        return emit(gate, "pass", [], "подтверждённый unchanged-режим C v2: дерево совпадает с базой")
     patch_text = read_required(patch_path, gate, "патч попытки")
     if patch_text is None:
         return 2
-    state = v2_state(root, slug)
     if state is not None:
         planned = list(state.get("contract", {}).get("allowed") or [])
         touched = [f["path"] for f in patch_files(patch_text) if not f["path"].startswith(ARTIFACTS_DIR + "/")]

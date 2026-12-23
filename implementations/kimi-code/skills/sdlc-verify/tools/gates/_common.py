@@ -67,6 +67,22 @@ def v2_state(root: Path, slug: str):
     return None
 
 
+def confirmed_unchanged_v2(root: Path, state: dict) -> bool:
+    """Явно подтверждённый unchanged-режим C v2: пустые paths, ревизия базы, чистое дерево."""
+    candidate = state.get("candidate") or {}
+    baseline = state.get("baseline") or {}
+    if candidate.get("paths") != []:
+        return False
+    revision = candidate.get("revision")
+    if not revision or revision != baseline.get("revision"):
+        return False
+    status = git_out(["status", "--porcelain"], root)
+    if status is None:
+        return False
+    dirty = [line for line in status.splitlines() if line[3:] and not line[3:].startswith(ARTIFACTS_DIR + "/")]
+    return not dirty
+
+
 def require_cycle(root: Path, slug: str, gate: str, artifact: str):
     """Виток и её обязательный артефакт должны существовать: иначе это ошибка вызова, не pass."""
     cycle = root / ARTIFACTS_DIR / slug

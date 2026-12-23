@@ -452,6 +452,35 @@ def restore_archive(dest, target):
     return packed
 
 
+def summarize_operations(events, usage=None, cycles=1):
+    require(isinstance(events, list) and events, "Нет журнала операций")
+    stages = {}
+    retries = 0
+    pauses = 0
+    for event in events:
+        require(isinstance(event, dict) and event.get("stage") and event.get("kind"), "Неполная запись журнала")
+        require("mtime" not in event, "Время берут из журнала операций, не из mtime")
+        stage = event["stage"]
+        stages.setdefault(stage, 0)
+        if event["kind"] == "retry":
+            retries += 1
+        elif event["kind"] == "pause":
+            pauses += 1
+        if type(event.get("durationSec")) in (int, float):
+            stages[stage] += event["durationSec"]
+    usage_text = "не измерено" if usage in (None, "", {}) else json.dumps(usage, ensure_ascii=False, sort_keys=True)
+    productivity = "не измерено"
+    if cycles >= 2:
+        productivity = "считается по серии витков"
+    return {
+        "retries": retries,
+        "pauses": pauses,
+        "stages": stages,
+        "usage": usage_text,
+        "productivity": productivity,
+    }
+
+
 def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
@@ -474,6 +503,8 @@ def main():
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
     parser.add_argument("--restore-archive", type=Path)
+    parser.add_argument("--ops-summary", type=Path)
+    parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
@@ -485,6 +516,9 @@ def main():
         check_tree(state, args.base, args.work)
     if args.check_retro:
         check_retro(state, root)
+    if args.ops_summary:
+        events = [json.loads(line) for line in args.ops_summary.read_text(encoding="utf8").splitlines() if line.strip()]
+        print(json.dumps(summarize_operations(events, state.get("usage"), args.cycles), ensure_ascii=False, indent=2))
     if args.export_archive:
         export_archive(state, root, args.export_archive)
     if args.verify_archive:

@@ -409,15 +409,38 @@ def answer_constraints(question: str, answer: str) -> dict:
     for match in FALSE_ASSIGN.finditer(answer):
         rejected.add(match.group(1))
 
-    chosen = set(_quoted_values(answer)) | set(_number_values(answer))
-    chosen -= rejected
-    chosen -= forbidden
+    chosen = set()
+    if _choice_question(question) or _explicit_selection(answer):
+        chosen = set(_quoted_values(answer)) | set(_number_values(answer))
+        chosen -= rejected
+        chosen -= forbidden
 
     # варианты вопроса отвергаются только при явной паре «A или B»
     if ALTERNATIVE_PAIR.search(question or "") and chosen:
         rejected |= set(_quoted_values(question)) - chosen
 
     return {"chosen": sorted(chosen), "rejected": sorted(rejected), "forbidden": sorted(forbidden)}
+
+
+def _choice_question(question: str) -> bool:
+    text = question or ""
+    return bool(ALTERNATIVE_PAIR.search(text) or re.search(r"(?i)\boptions?\b|вариант", text)
+                or " или " in text.casefold())
+
+
+def _explicit_selection(answer: str) -> bool:
+    """Короткий ответ, который сам является выбранным значением, а не пояснением."""
+    text = (answer or "").strip()
+    if not text or len(text) > 80:
+        return False
+    quoted = _quoted_values(text)
+    numbers = _number_values(text)
+    compact = re.sub(r"[`«»\"'\s.]+", "", text)
+    if len(quoted) == 1 and compact == re.sub(r"\s+", "", quoted[0]):
+        return True
+    if len(numbers) == 1 and compact == numbers[0].replace("%", ""):
+        return True
+    return False
 
 
 def _literal_hit(literal: str, text: str) -> bool:

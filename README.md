@@ -12,6 +12,7 @@
 При смене кандидата сохрани историю попыток. Удали прежние evidence, gates, review, decision и application.
 Для проверки архива Runner распакуй ZIP и выполни `python <путь-к-proof_cycle.py> state.json --report`.
 Сохрани файлы свидетельств рядом с записью. Инструмент проверяет хеши и связь с редакцией.
+Для шага approved и applied запись содержит `decision.revision`, `decision.evidence` и `decision.authorization.source` с путём и SHA-256 файла решения владельца. Для applied нужны `application.base` и `application.passed`. Отсутствие или подмена источника решения отклоняются.
 Команда `state_contract.py list-versions` разделяет схемы v1 и схемы `proof_cycle.py`.
 
 ## Быстрый старт
@@ -52,6 +53,8 @@ Claude Code устанавливается в `~/.claude/`. Для новой з
 
 Выполни python tools/distribution.py preview, затем sync, python check.py и python tools/distribution.py package.
 Проверяй обновление на временном проекте. Сохраняй установленные версии для незавершённых витков.
+
+Пока C v2.2 не влита в `main`, единый источник инструментов C v2.2 — ветка `sdlc/retro-four-integration`. `main` остаётся источником комплектов C v2.0. `python tools/distribution.py sync` и установщики комплектов не перезаписывают установленный `proof_cycle.py` с `CURRENT_CONTRACT = "2.2"` редакцией без `contractVersion` 2.2 и не продолжают обновление при незавершённом витке C v2.2 в проекте. Остановка сопровождается явным сообщением; файлы разных версий в одном каталоге навыков не смешиваются.
 
 
 ## Проверка состояния C

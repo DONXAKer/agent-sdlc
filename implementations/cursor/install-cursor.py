@@ -37,6 +37,48 @@ def plain_path(base, name):
     return target
 
 
+def proof_cycle_contract(path):
+    if not path.is_file():
+        return None
+    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in path.read_text(encoding='utf-8', errors='replace') else '2.0'
+
+
+def unfinished_c_v22(project):
+    root = Path(project) / '.sdlc'
+    if not root.is_dir():
+        return False
+    for state in root.glob('*/state.json'):
+        try:
+            data = json.loads(state.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        contract = data.get('contract') if isinstance(data, dict) else None
+        version = None
+        if isinstance(contract, dict):
+            version = contract.get('contractVersion')
+        if version is None and isinstance(data, dict):
+            version = data.get('contractVersion')
+        if version == '2.2' and data.get('step') != 'applied':
+            return True
+    return False
+
+
+def refuse_incompatible_update(installed, incoming, project=None):
+    current = proof_cycle_contract(installed)
+    nxt = proof_cycle_contract(incoming)
+    if current == '2.2' and nxt != '2.2':
+        raise ValueError(
+            'Установлен proof_cycle.py C v2.2, а комплект не содержит contractVersion 2.2. '
+            'Обновление остановлено, чтобы не откатить инструмент и не смешать версии. '
+            'Пока C v2.2 не влита в main, источник — ветка sdlc/retro-four-integration.'
+        )
+    if project is not None and nxt != '2.2' and unfinished_c_v22(project):
+        raise ValueError(
+            'В проекте есть незавершённый виток C v2.2. '
+            'Обновление комплекта без contractVersion 2.2 остановлено.'
+        )
+
+
 def install(project, check=False):
     project = Path(project).resolve()
     if not project.is_dir():
@@ -58,6 +100,11 @@ def install(project, check=False):
             raise ValueError(f'Вместо файла найден каталог: {target}')
         if not target.exists() or target.read_bytes() != source.read_bytes():
             changes.append((source, target))
+    refuse_incompatible_update(
+        project / '.cursor/skills/sdlc-verify/tools/proof_cycle.py',
+        SOURCE / 'skills/sdlc-verify/tools/proof_cycle.py',
+        project,
+    )
     if check:
         return not changes
     backup = None

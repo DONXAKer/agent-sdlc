@@ -310,12 +310,46 @@ def verify_decision(state, root):
             and record.get("approved") is True, "Решение не соответствует задаче и результатам проверки")
 
 
+def review_incidents(state):
+    events = []
+    for cid, review in state.get("review", {}).get("claims", {}).items():
+        defect = review.get("confirmedFinding", "")
+        require(isinstance(defect, str), "Находка должна содержать описание и ссылку на факт")
+        if defect.strip():
+            events.append(dict(kind="other", detail=cid + " — " + defect.strip()))
+    return events
+
+
+def check_finding_facts(state, facts):
+    for event in review_incidents(state):
+        detail = event["detail"].split(" — ", 1)[1]
+        require(any(ref["path"] in detail.split() for ref in facts),
+                "Находка без ссылки на проверенный факт " + event["detail"])
+
+
+def verify_observation(claim, channel, value):
+    actual = value.get("actual")
+    if "expectedMeasured" in claim:
+        examples = claim["expectedMeasured"]
+        require(isinstance(examples, dict) and set(examples) == {"open", "hidden"}, "Нет обоих эталонов")
+        expected = examples[channel]
+        measured = actual.get("measured") if isinstance(actual, dict) else None
+        require(isinstance(expected, dict) and expected and isinstance(measured, dict)
+                and all(k in measured and canonical(measured[k]) == canonical(v) for k, v in expected.items()),
+                "Измерения расходятся с числовым примером " + claim["id"])
+    if "entryPoint" in claim:
+        require(isinstance(claim["entryPoint"], str) and claim["entryPoint"].strip()
+                and isinstance(actual, dict) and actual.get("entryPoint") == claim["entryPoint"]
+                and isinstance(actual.get("effect"), dict) and actual["effect"],
+                "Нет наблюдаемого эффекта штатного вызова " + claim["id"])
+
+
 def process_incidents(state, root):
     if archive_version(state) != CURRENT_CONTRACT:
         return []
     application = load(root / state["application"]["path"])
     require(application.get("appliedRevision") == state["candidate"]["revision"], "Применена чужая редакция")
-    events = []
+    events = review_incidents(state)
     if application.get("recovered"):
         events.append(dict(kind="recovery", detail="Восстановление при применении"))
     if application.get("foreignBranch"):
@@ -479,6 +513,8 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
                 for ref in receipt["facts"] for origin in primary), "Нет первичных свидетельств ретро")
     for ref in receipt["facts"]:
         fact(ref)
+    if archive_version(state) == CURRENT_CONTRACT:
+        check_finding_facts(state, receipt["facts"])
     for rejection in summary["negativeReviews"]:
         require(rejection in text, "Пропущено отрицательное ревью " + rejection)
     if not legacy_archive:
@@ -771,7 +807,10 @@ def validate(state, root, *, archive=None):
         for cid, result in state["evidence"].items():
             for key in ("open", "hidden"):
                 evidence(result[key], rev)
-                observe(cid, key, load(root / result[key]["path"]), rev, result[key]["passed"])
+                value = load(root / result[key]["path"])
+                observe(cid, key, value, rev, result[key]["passed"])
+                if result[key]["passed"]:
+                    verify_observation(by_id[cid], key, value)
                 if step >= 6:
                     require(result[key]["passed"] is True, "Проверка не пройдена")
         require(set(state["gates"]) >= {"scope", "secrets", "regression", "antiBypass", "project"}, "Нет гейтов")
@@ -1281,6 +1320,8 @@ def summarize_operations(events, usage=None, cycles=1):
     stages = {}
     work_stages = {}
     wall_stages = {}
+    intervals = {}
+    work_counts = {}
     counts = {key: 0 for key in ("preparation", "procedure", "solution", "environment")}
     retries = 0
     pauses = 0
@@ -1303,19 +1344,31 @@ def summarize_operations(events, usage=None, cycles=1):
         if "workDurationSec" in event:
             require(type(event["workDurationSec"]) in (int, float) and event["workDurationSec"] >= 0,
                     "Неверное время работы этапа")
+            work_counts[stage] = work_counts.get(stage, 0) + 1
             work_stages[stage] = (work_stages.get(stage) or 0) + event["workDurationSec"]
         if event.get("started") and event.get("finished"):
             started, finished = (datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
                                  for value in (event["started"], event["finished"]))
             require(started.tzinfo and finished.tzinfo and finished >= started, "Неверный интервал этапа")
-            wall_stages[stage] = (wall_stages.get(stage) or 0) + (finished - started).total_seconds()
+            intervals.setdefault(stage, []).append((started, finished))
+    overlaps = []
+    for stage, spans in intervals.items():
+        end = None
+        total = 0.0
+        for start, finish in sorted(spans):
+            if end is not None and start < end:
+                overlaps.append(stage)
+                start = end
+            if finish > start:
+                total += (finish - start).total_seconds()
+            end = max(end, finish) if end is not None else finish
+        wall_stages[stage] = total
     elapsed = None
-    if events[0]["stage"] in ("preparation", "contract") and events[-1]["stage"] == "retro":
-        start, end = events[0].get("started"), events[-1].get("finished")
-        if start and end:
-            first, last = (datetime.datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (start, end))
-            require(first.tzinfo and last.tzinfo and last >= first, "Неверные границы витка")
-            elapsed = (last - first).total_seconds()
+    start, end = events[0].get("started"), events[-1].get("finished")
+    if start and end:
+        first, last = (datetime.datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (start, end))
+        require(first.tzinfo and last.tzinfo and last >= first, "Неверные границы витка")
+        elapsed = (last - first).total_seconds()
     usage_text = "не измерено" if usage in (None, "", {}, []) else json.dumps(usage, ensure_ascii=False, sort_keys=True)
     productivity = "не измерено"
     if cycles >= 2:
@@ -1327,6 +1380,11 @@ def summarize_operations(events, usage=None, cycles=1):
         "workStagesSec": {key: round(value, 6) for key, value in work_stages.items()},
         "stageWallSec": {key: round(value, 6) for key, value in wall_stages.items()},
         "elapsedSec": elapsed,
+        "overlappingStages": sorted(set(overlaps)),
+        "workDurationWarnings": sorted(stage for stage, n in work_counts.items()
+                                       if n > 1 and (stage in overlaps or len(intervals.get(stage, [])) != n)),
+        "preSeriesAttempts": sum(e["kind"] in ("attempt", "retry") and e["stage"] == "pre-series-smoke"
+                                 for e in events),
         "attemptsByKind": counts,
         "modelCalls": sum(e["kind"] == "model" for e in events) if any(e["kind"] == "model" for e in events) else None,
         "measuredTotals": measured_totals(events),
@@ -1371,7 +1429,7 @@ def main():
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
     parser.add_argument("--restore-archive", type=Path)
-    parser.add_argument("--ops-summary", type=Path)
+    parser.add_argument("--ops-summary", type=Path, help="workDurationSec — работа одной записи, без накопления. Проверяйте workDurationWarnings")
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)

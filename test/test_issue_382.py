@@ -14,7 +14,7 @@ class Issue382Test(unittest.TestCase):
         self.assertIn("pushVerified", CONTRACT)
         self.assertIn("git ls-remote", CONTRACT)
         self.assertIn("origin/<default>", CONTRACT)
-        self.assertIn("`--check-completed` не заменяет `git push`", SDLC)
+        self.assertIn("`--check-completed` не выполняет `git push`", SDLC)
         self.assertIn("Не считай локальный promote публикацией", SDLC)
 
 

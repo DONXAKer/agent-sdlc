@@ -24,12 +24,13 @@ class Issue388Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             proof_v2.validate(self.fixture.s, self.fixture.root)
 
-    def test_hashed_decision_file_is_accepted_as_authorization_source(self):
+    def test_hashed_decision_file_is_rejected_as_authorization_source(self):
         decision = json.loads(json.dumps(self.fixture.s["decision"]))
         hashed = {key: decision[key] for key in ("path", "sha256", "revision")}
         self.fixture.s["decision"]["evidence"] = hashed
         self.fixture.s["decision"]["authorization"] = {"source": hashed}
-        self.assertEqual(proof_v2.validate(self.fixture.s, self.fixture.root), proof_v2.tools["STEPS"].index("applied"))
+        with self.assertRaisesRegex(ValueError, "сам файл решения"):
+            proof_v2.validate(self.fixture.s, self.fixture.root)
 
 
 if __name__ == "__main__":

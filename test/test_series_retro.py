@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import unittest
@@ -498,6 +499,21 @@ class SeriesTest(unittest.TestCase):
         decision["authorization"] = dict(source=dict(decision, path=instruction.name, sha256=tools["digest"](instruction)))
         tools["validate"](self.state, self.root)
         self.assertNotEqual(Path(decision["authorization"]["source"]["path"]).name, Path(decision["path"]).name)
+        decision["authorization"] = dict(source=dict(path=decision["path"], sha256=decision["sha256"],
+                                                     revision=decision["revision"]))
+        with self.assertRaisesRegex(ValueError, "сам файл решения"):
+            tools["validate"](self.state, self.root)
+
+    def test_attempt_uniqueness_includes_candidate_revision(self):
+        current = dict(self.state["attempts"][0])
+        first = dict(inputs="base+" + "rev-a", hypothesis=current["hypothesis"], revision="rev-a")
+        second = dict(current, inputs="base+" + current["revision"])
+        self.state["budget"]["limit"] = max(self.state["budget"]["limit"], 3)
+        self.state["attempts"] = [first, second]
+        tools["validate"](self.state, self.root)
+        self.state["attempts"] = [dict(second), dict(second, hypothesis="Другая формулировка")]
+        with self.assertRaisesRegex(ValueError, "Повтор"):
+            tools["validate"](self.state, self.root)
 
     def test_completed_artifacts_are_lf_and_match_canonical_json_bytes(self):
         project = self.root / "portable-product"
@@ -513,6 +529,10 @@ class SeriesTest(unittest.TestCase):
             path.write_text(path.read_text().replace('"new"', '"' + revision + '"'))
             ref["sha256"] = tools["digest"](path)
         self.bind_decision()
+        instruction = self.root / "owner-instruction.json"
+        instruction.write_bytes(tools["encoded"](dict(candidateHash=revision, origin="owner-request")))
+        self.state["decision"]["authorization"] = dict(source=dict(
+            path=instruction.name, sha256=tools["digest"](instruction), revision=revision, passed=True))
         root = project / ".sdlc" / "portable"
         root.mkdir(parents=True)
         for file in self.root.iterdir():
@@ -563,6 +583,27 @@ class SeriesTest(unittest.TestCase):
         registry = root.parent / "root-causes.json"
         assert_canonical(registry)
         self.assertIn(cause_id, tools["load"](registry))
+        self.assertTrue((root / "owner-instruction.json").is_file())
+        self.assertEqual(tools["load"](current)["decision"]["authorization"]["source"]["path"],
+                         "owner-instruction.json")
+
+        broken = project / ".sdlc" / "broken-history"
+        shutil.copytree(root, broken)
+        shutil.rmtree(broken / "history")
+        self.assertNotEqual(subprocess.run(
+            [sys.executable, str(TOOL), str(broken / "state.json"), "--check-completed"],
+            capture_output=True).returncode, 0)
+
+        self_ref_dir = project / ".sdlc" / "self-ref"
+        shutil.copytree(root, self_ref_dir)
+        self_ref = tools["load"](self_ref_dir / "state.json")
+        self_ref["decision"]["authorization"] = dict(source=dict(
+            path=self_ref["decision"]["path"], sha256=self_ref["decision"]["sha256"],
+            revision=revision, passed=True))
+        (self_ref_dir / "state.json").write_bytes(tools["encoded"](self_ref))
+        self.assertNotEqual(subprocess.run(
+            [sys.executable, str(TOOL), str(self_ref_dir / "state.json"), "--check-completed"],
+            capture_output=True).returncode, 0)
 
 
 if __name__ == "__main__":

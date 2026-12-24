@@ -700,6 +700,8 @@ def validate(state, root, *, archive=None):
                 "Поле попытки revision должно быть непустой строкой")
     require(len({(a["inputs"], a["hypothesis"].strip()) for a in attempts}) == len(attempts),
             "Повтор гипотезы без изменения входов")
+    require(len({(a["inputs"], a["revision"]) for a in attempts}) == len(attempts),
+            "Повтор редакции кандидата без изменения входов")
 
     def evidence(ref, revision=None):
         path = (root / ref["path"]).resolve()
@@ -911,6 +913,8 @@ def validate(state, root, *, archive=None):
         source = authorization.get("source") or authorization.get("evidence")
         require(isinstance(source, dict) and source.get("path") and source.get("sha256"),
                 "Нет проверяемого источника решения владельца")
+        require(source.get("path") != decision.get("path"),
+                "Источник решения не должен ссылаться на сам файл решения")
         evidence(source, rev)
         if strict:
             verify_decision(state, root)

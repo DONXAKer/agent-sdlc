@@ -103,7 +103,7 @@ class SeriesTest(unittest.TestCase):
         (root.parent / "gates.md").write_text(
             "| Сборка | да | этап 6 | \x60build\x60 |\n"
             "| Тесты | да — минимум | этап 6 | \x60run suite\x60 |\n"
-            "| Лишний | нет | этап 6 | \x60disabled\x60 |\n")
+            "| Лишний | нет | этап 6 | \x60disabled\x60 |\n", encoding="utf8")
         contract = self.state["contract"]
         contract["projectGates"] = tools["project_gates"](root)
         self.assertEqual(contract["projectGates"], {"Сборка":"build", "Тесты":"run suite"})
@@ -487,6 +487,82 @@ class SeriesTest(unittest.TestCase):
         report.write_text("Изменение",encoding="utf8")
         with self.assertRaises(ValueError):
             tools["completion"](state, root)
+
+    def test_authorization_source_points_to_separate_owner_instruction(self):
+        instruction = self.root / "owner-instruction.json"
+        instruction.write_bytes(tools["encoded"](dict(candidateHash=self.state["candidate"]["revision"],
+                                                     origin="owner-request")))
+        decision = self.state["decision"]
+        saved = decision.get("authorization")
+        self.addCleanup(lambda: decision.__setitem__("authorization", saved) if saved is not None else decision.pop("authorization", None))
+        decision["authorization"] = dict(source=dict(decision, path=instruction.name, sha256=tools["digest"](instruction)))
+        tools["validate"](self.state, self.root)
+        self.assertNotEqual(Path(decision["authorization"]["source"]["path"]).name, Path(decision["path"]).name)
+
+    def test_completed_artifacts_are_lf_and_match_canonical_json_bytes(self):
+        project = self.root / "portable-product"
+        project.mkdir()
+        (project / "guide.md").write_text("Описание", encoding="utf8")
+        (project / "rules.md").write_text("Правила", encoding="utf8")
+        revision = tools["revision_of"](tools["snapshot_files"](project))
+        self.state = json.loads(json.dumps(self.state).replace('"new"', '"' + revision + '"'))
+        refs = []
+        tools["collect_refs"](self.state, refs)
+        for ref in refs:
+            path = self.root / ref["path"]
+            path.write_text(path.read_text().replace('"new"', '"' + revision + '"'))
+            ref["sha256"] = tools["digest"](path)
+        self.bind_decision()
+        root = project / ".sdlc" / "portable"
+        root.mkdir(parents=True)
+        for file in self.root.iterdir():
+            if file.is_file():
+                (root / file.name).write_bytes(file.read_bytes())
+        entry, current = root / "next.json", root / "state.json"
+        state = tools["load"](TEMPLATE)
+        state["contract"]["independence"]["externalValidation"] = "local-analog"
+        stages = ((), ("evidencePlan",), ("controls",), ("baseline",), ("candidate", "attempts"),
+                  ("evidence", "gates"), ("review", "reviewCounts"), (), ("decision",), ("application",))
+        for step, fields in zip(tools["STEPS"], stages, strict=True):
+            state["step"] = step
+            for key in fields:
+                state[key] = self.state[key]
+            if step == "verified":
+                state["contract"]["claims"][0]["status"] = "PROVEN"
+            entry.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
+            args = ["--previous", str(current)] if current.exists() else []
+            subprocess.run([sys.executable, str(TOOL), str(entry), "--advance", *args], check=True)
+
+        cause_id = "RC-002"
+        report = root / "retro-a3.md"
+        receipt = dict(revision=revision, stateSha256=tools["digest"](current), methodologist="reader",
+                       contextId="fresh", mode="full", acceptanceDisputed=False,
+                       series=tools["series_summary"](state, root), facts=[state["gates"]["scope"]],
+                       causes=[dict(id=cause_id, description="Портативная запись состояния")])
+        report.write_text(f"Редакция: {revision}\n" + "".join(
+            "## " + title + f"\nСверено по {state['gates']['scope']['path']} ({cause_id})\n"
+            for title in tools["RETRO_HEADINGS"]), encoding="utf8")
+        receipt["reportSha256"] = tools["digest"](report)
+        (root / "retro.json").write_bytes(tools["encoded"](receipt))
+        subprocess.run([sys.executable, str(TOOL), str(current), "--check-completed"], check=True)
+
+        def assert_canonical(path):
+            raw = path.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            self.assertEqual(tools["digest"](path),
+                             hashlib.sha256(tools["encoded"](tools["load"](path))).hexdigest())
+            return raw
+
+        assert_canonical(current)
+        for transition_path in (root / "history").glob("transition-*.json"):
+            row = json.loads(assert_canonical(transition_path))
+            key = transition_path.stem.removeprefix("transition-")
+            snapshot = root / "history" / (key + ".json")
+            assert_canonical(snapshot)
+            self.assertTrue((key == row["from"] or snapshot.exists()))
+        registry = root.parent / "root-causes.json"
+        assert_canonical(registry)
+        self.assertIn(cause_id, tools["load"](registry))
 
 
 if __name__ == "__main__":

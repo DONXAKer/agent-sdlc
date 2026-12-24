@@ -1,4 +1,8 @@
-"""Проверка записей C. Запуск из каталога витка с доверенными свидетельствами."""
+"""Проверка записей C. Запуск из каталога витка с доверенными свидетельствами.
+
+Без флагов выполняется только проверка validate текущего снимка; для проверки
+завершения, истории и ретроспективы используйте --check-completed или --check-retro.
+"""
 import argparse
 import datetime
 import re
@@ -415,25 +419,27 @@ def promote(project, root, branch, expected, revision):
     require("branch " + ref not in git("worktree", "list", "--porcelain").splitlines(),
             "Целевая ветка занята в рабочем дереве")
     receipt = root / "promotion.json"
-    with receipt.open("x", encoding="utf8") as handle:
+    with receipt.open("xb") as handle:
         record = dict(branch=branch, before=expected, after=revision, status="pending")
-        json.dump(record, handle)
+        handle.write(encoded(record))
         handle.flush()
         os.fsync(handle.fileno())
     # Проверяем занятость, пока Git удерживает блокировку целевой ссылки.
     try:
         with subprocess.Popen(["git", "update-ref", "--no-deref", "--stdin"], cwd=project,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
-                proc.stdin.write(f"start\nupdate {ref} {revision} {expected}\nprepare\n")
+                proc.stdin.write(f"start\nupdate {ref} {revision} {expected}\nprepare\n".encode("utf8"))
                 proc.stdin.flush()
-                require(proc.stdout.readline().strip() == "start: ok" and proc.stdout.readline().strip() == "prepare: ok",
+                require(proc.stdout.readline().decode("utf8").strip() == "start: ok"
+                        and proc.stdout.readline().decode("utf8").strip() == "prepare: ok",
                         "Целевая ветка изменилась")
                 require("branch " + ref not in git("worktree", "list", "--porcelain").splitlines(),
                         "Целевая ветка занята в рабочем дереве")
-                proc.stdin.write("commit\n")
+                proc.stdin.write(b"commit\n")
                 proc.stdin.flush()
-                require(proc.stdout.readline().strip() == "commit: ok", "Git не подтвердил продвижение")
+                require(proc.stdout.readline().decode("utf8").strip() == "commit: ok",
+                        "Git не подтвердил продвижение")
             finally:
                 proc.stdin.close()
         require(proc.returncode == 0 and git("rev-parse", ref) == revision, "Не подтверждена редакция после продвижения")
@@ -568,8 +574,8 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
                 copy.write(archive.read_bytes())
             os.replace(copy.name, root / "history-export.zip")
     if register and causes:
-        with tempfile.NamedTemporaryFile(mode="w", dir=root.parent, encoding="utf8", delete=False) as tmp:
-            json.dump(data, tmp, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(dir=root.parent, delete=False) as tmp:
+            tmp.write(encoded(data))
         os.replace(tmp.name, registry)
     return summary
 
@@ -1603,8 +1609,8 @@ def main():
                 transition_path = history / ("transition-" + digest(target) + ".json")
                 require(not transition_path.is_symlink(), "Ссылка вместо записи перехода")
                 # При обрыве между записью ссылки и сменой state.json повторяем только незавершённый переход.
-                with tempfile.NamedTemporaryFile(mode="w", dir=history, encoding="utf8", delete=False) as stream:
-                    json.dump(record, stream, ensure_ascii=False, indent=2)
+                with tempfile.NamedTemporaryFile(dir=history, delete=False) as stream:
+                    stream.write(encoded(record))
                 os.replace(stream.name, transition_path)
             else:
                 require("sourceTextRef" in state["contract"], "Для нового витка нужен первоисточник")
@@ -1614,8 +1620,8 @@ def main():
                         and not state.get("envRetries"), "Начальные счётчики должны быть пустыми")
                 require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
                         "Уже существует виток или пропущен контракт")
-            with tempfile.NamedTemporaryFile(mode="w", dir=root, encoding="utf8", delete=False) as tmp:
-                json.dump(state, tmp, ensure_ascii=False, indent=2)
+            with tempfile.NamedTemporaryFile(dir=root, delete=False) as tmp:
+                tmp.write(encoded(state))
             os.replace(tmp.name, target)
         finally:
             lock.unlink()

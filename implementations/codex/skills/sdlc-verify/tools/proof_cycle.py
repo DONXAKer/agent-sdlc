@@ -163,8 +163,15 @@ def series_summary(state, root, *, archive=None):
                 rejected.append(f"{slug}/{i + 1}")
         if any(c.get("approved") is False for c in run.get("review", {}).get("claims", {}).values()):
             rejected.append(f"{slug}/{len(changes) + 1}")
-    return dict(seriesId=series, runNumber=len(runs), solutionAttempts=attempts, procedureVersions=versions,
-                negativeReviews=rejected, environmentRetries=retries)
+    summary = dict(seriesId=series, runNumber=len(runs), solutionAttempts=attempts, procedureVersions=versions,
+                   negativeReviews=rejected, environmentRetries=retries)
+    builds = {(s.get("runnerBuild") or {}).get("sha", "") + ":" + (s.get("runnerBuild") or {}).get("jarSha256", "")
+              for _, s in runs if isinstance(s.get("runnerBuild"), dict) and (s.get("runnerBuild") or {}).get("sha")}
+    if len(builds) > 1:
+        if contract.get("contractVersion") == "2.3":
+            raise ValueError("Серия содержит витки на разных сборках Runner")
+        summary["mixedRunnerBuild"] = True
+    return summary
 
 
 def verify_series_head(state, root):
@@ -384,6 +391,10 @@ def _valid_inspect_url_or_command(value):
 
 
 def validate_optional_common(contract):
+    if "targetBranch" in contract:
+        target = contract["targetBranch"]
+        require(isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", target)
+                and ".." not in target and not target.endswith("/"), "Недопустимый targetBranch")
     if "authorCallLimit" in contract:
         require(type(contract["authorCallLimit"]) is int and 1 <= contract["authorCallLimit"] <= 200,
                 "authorCallLimit должен быть целым от 1 до 200")

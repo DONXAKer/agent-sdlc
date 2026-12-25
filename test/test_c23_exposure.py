@@ -279,6 +279,41 @@ class C23ExposureTest(unittest.TestCase):
         state["contract"]["migrationRegistry"] = {"registry": "changelog.xml"}
         self.assertInvalid(state, "migrationRegistry")
 
+    def test_author_limits_range_enforced(self):
+        for bad in (0, 201, True):
+            state = self.build()
+            state["contract"]["authorCallLimit"] = bad
+            self.assertInvalid(state, "authorCallLimit")
+        state = self.build()
+        state["contract"]["authorReadLimits"] = {"maxTurns": 100, "maxToolCalls": 10}
+        self.assertInvalid(state, "authorReadLimits")
+
+    def test_series_summary_runner_build_mixing(self):
+        state = self.build()
+        sdlc_root = self.slug.parent
+        prev_dir = sdlc_root / "run-prev"
+        prev_dir.mkdir()
+        prev = {
+            "contract": {"seriesId": "series-c23",
+                         "sourceTextRef": state["contract"]["sourceTextRef"]},
+            "previousRuns": [],
+            "budget": {"limit": 3},
+            "attempts": [{"inputs": "i1", "hypothesis": "h1", "revision": "r1"}],
+            "runnerBuild": {"sha": "build-A", "jarSha256": "aa"},
+        }
+        prev_path = prev_dir / "state.json"
+        prev_path.write_bytes(TOOLS["encoded"](prev))
+        state["previousRuns"] = [{"slug": "run-prev", "sha256": TOOLS["digest"](prev_path)}]
+        state["runnerBuild"] = {"sha": "build-B", "jarSha256": "bb"}
+        with self.assertRaisesRegex(ValueError, "сборках Runner"):
+            TOOLS["series_summary"](state, self.slug)
+        state["contract"]["contractVersion"] = "2.2"
+        summary = TOOLS["series_summary"](state, self.slug)
+        self.assertTrue(summary["mixedRunnerBuild"])
+        state["runnerBuild"] = {"sha": "build-A", "jarSha256": "aa"}
+        summary = TOOLS["series_summary"](state, self.slug)
+        self.assertNotIn("mixedRunnerBuild", summary)
+
     def test_v22_contract_does_not_require_exposure(self):
         state = self.build()
         state["contract"]["contractVersion"] = "2.2"

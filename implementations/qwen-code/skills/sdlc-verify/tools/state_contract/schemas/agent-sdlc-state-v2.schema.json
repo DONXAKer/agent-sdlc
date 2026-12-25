@@ -46,6 +46,7 @@
         "contractVersion": {"enum": ["2.1", "2.2", "2.3"]},
         "projectGates": {"type": "object", "additionalProperties": {"type": "string"}},
         "authorCallLimit": {"type": "integer", "minimum": 1, "maximum": 200},
+        "targetBranch": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},
         "authorReadLimits": {
           "type": "object",
           "properties": {

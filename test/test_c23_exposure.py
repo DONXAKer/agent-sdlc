@@ -274,6 +274,24 @@ class C23ExposureTest(unittest.TestCase):
         state["contract"]["allowed"].append("migrations/V2__quota.sql")
         self.assertInvalid(state, "migrationChecks")
 
+    def test_migration_checks_receipt_positive_and_negative_on_verified(self):
+        state = self.build()
+        state["contract"]["migrationChecks"] = {
+            "clean": {"name": "clean", "command": "sh migrate-clean.sh"},
+            "upgrade": {"name": "upg", "command": "sh migrate-upgrade.sh"},
+        }
+        rows = [
+            {"kind": "migration", "phase": "clean", "command": "sh migrate-clean.sh", "passed": True, "exitCode": 0},
+            {"kind": "migration", "phase": "upgrade", "command": "sh migrate-upgrade.sh", "passed": True, "exitCode": 0},
+        ]
+        state["migrationChecks"] = self.store("mig-ok.json", rows)
+        TOOLS["validate"](state, self.slug)
+        rows[1]["passed"] = False
+        rows[1]["exitCode"] = 1
+        state["migrationChecks"] = self.store("mig-bad.json", rows)
+        state["migrationChecks"]["passed"] = False
+        self.assertInvalid(state, "migrationChecks")
+
     def test_migration_registry_requires_writable_and_required_writable(self):
         state = self.build()
         state["contract"]["migrationRegistry"] = {"registry": "changelog.xml"}

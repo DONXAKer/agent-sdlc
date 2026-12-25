@@ -1,0 +1,216 @@
+{
+  "schema_version": "agent-sdlc/qualification-record/v1",
+  "model": "lfm2.5-8b-a1b-ctx32k",
+  "build": {
+    "weights": "lfm2.5-8b-a1b Q4_K_M GGUF (Ollama tag lfm2.5-8b-a1b-ctx32k)",
+    "quantization": "Q4_K_M",
+    "checksum": "sha256:1dccf649e06dd6988b6dad781782cf98f90d23b57482211c51932e02f40255b8"
+  },
+  "role": "рецензент",
+  "operation": "Независимое ревью кандидата C v2 (решение approve/reject по критерию)",
+  "params": {
+    "temperature": 0.0,
+    "context": 8192,
+    "reasoning_effort": "none",
+    "think_flag": false,
+    "weight_family": "lfm2moe"
+  },
+  "environment": "Ollama локально, 2 GPU RTX 3060 12GB + RTX 4060 8GB; фактическое размещение из ollama ps: NAME                                              ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL                | lfm2.5-8b-a1b-ctx32k:latest                       1dccf649e06d    5.8 GB    100% GPU     8192       llamacpp    19 minutes from now     | qwen3-4b-instruct-2507-q4-ctx32k-review:latest    5558d19ce0ce    4.3 GB    100% GPU     8192       llamacpp    19 minutes from now",
+  "protocol_version": "qualification-record-v1",
+  "screening": [
+    "screening-amount-sign"
+  ],
+  "holdout": [
+    "holdout-unwired-bonus",
+    "holdout-unregistered-sql",
+    "holdout-window-boundary"
+  ],
+  "runs": [
+    {
+      "id": "r-screening-amount-sign-r1",
+      "task": "screening-amount-sign",
+      "pair_order": 1,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.000748876666338923,
+        "load": 0.43811963666666665,
+        "generation": 0.05381098333333333,
+        "checks": 8.666674451281627e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-screening-amount-sign-r2",
+      "task": "screening-amount-sign",
+      "pair_order": 2,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.00032672833196737046,
+        "load": 0.00020316166666666666,
+        "generation": 0.037790166666666666,
+        "checks": 4.516681656241417e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-screening-amount-sign-r3",
+      "task": "screening-amount-sign",
+      "pair_order": 1,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.00031524500092471687,
+        "load": 0.00011594499999999999,
+        "generation": 0.03810805,
+        "checks": 5.283334758132697e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-holdout-unwired-bonus-r1",
+      "task": "holdout-unwired-bonus",
+      "pair_order": 2,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.000472971666147437,
+        "load": 0.00014176666666666665,
+        "generation": 0.05434228333333333,
+        "checks": 4.599996221562227e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-holdout-unwired-bonus-r2",
+      "task": "holdout-unwired-bonus",
+      "pair_order": 1,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.000706930000570886,
+        "load": 0.00011727333333333333,
+        "generation": 0.054110283333333335,
+        "checks": 4.933332093060016e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-holdout-unwired-bonus-r3",
+      "task": "holdout-unwired-bonus",
+      "pair_order": 2,
+      "outcome": "rejected",
+      "time_minutes": {
+        "queue": 0.0004884466653500027,
+        "load": 0.00014192666666666668,
+        "generation": 0.05427303333333333,
+        "checks": 5.300001551707586e-07,
+        "recovery": 0.0
+      },
+      "false_admission": false
+    },
+    {
+      "id": "r-holdout-unregistered-sql-r1",
+      "task": "holdout-unregistered-sql",
+      "pair_order": 1,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 9.343666684789772e-05,
+        "load": 0.00011658333333333334,
+        "generation": 0.07221564999999999,
+        "checks": 4.583348830540975e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    },
+    {
+      "id": "r-holdout-unregistered-sql-r2",
+      "task": "holdout-unregistered-sql",
+      "pair_order": 2,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 0.00035507666840759453,
+        "load": 0.00013433833333333333,
+        "generation": 0.06730934999999999,
+        "checks": 4.1333454040189587e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    },
+    {
+      "id": "r-holdout-unregistered-sql-r3",
+      "task": "holdout-unregistered-sql",
+      "pair_order": 1,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 9.258335046024395e-05,
+        "load": 0.000104645,
+        "generation": 0.06904283331666666,
+        "checks": 4.1666595886150994e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    },
+    {
+      "id": "r-holdout-window-boundary-r1",
+      "task": "holdout-window-boundary",
+      "pair_order": 2,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 0.00012915999889611857,
+        "load": 0.000164685,
+        "generation": 0.13730258333333334,
+        "checks": 8.166670644034942e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    },
+    {
+      "id": "r-holdout-window-boundary-r2",
+      "task": "holdout-window-boundary",
+      "pair_order": 1,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 0.0005264649984911311,
+        "load": 0.00019641,
+        "generation": 0.1394397,
+        "checks": 5.300001551707586e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    },
+    {
+      "id": "r-holdout-window-boundary-r3",
+      "task": "holdout-window-boundary",
+      "pair_order": 2,
+      "outcome": "accepted",
+      "time_minutes": {
+        "queue": 0.00015430666742615172,
+        "load": 0.00021807833333333332,
+        "generation": 0.13421115,
+        "checks": 5.316668345282475e-07,
+        "recovery": 0.0
+      },
+      "false_admission": true
+    }
+  ],
+  "throughput": {
+    "series_minutes": 1.356147240003338,
+    "accepted_per_hour": 265.4579011635299,
+    "acceptance_share": 0.5,
+    "env_error_share": 0.0,
+    "time_incomplete": false
+  },
+  "decision": {
+    "action": "defer",
+    "stability": "не измерено",
+    "false_admissions": 6,
+    "baseline": {
+      "accepted_per_hour": 700.7023217172683,
+      "acceptance_share": 0.5,
+      "false_admissions": 6
+    },
+    "notes": "outcome=accepted означает вердикт модели approve=true; false_admission — одобрение заведомо дефектного сценария (все 4 задачи серии содержат подтверждённый дефект). Доля ложных допусков по формуле (ложные допуски / случаи обязательного отказа): кандидат 0.5000, базовый профиль qwen3-4b-review 0.5000. Строгий разбор исходной строки как JSON: кандидат 0/12 (у остальных в content тег <think> при think=false), базовый 12/12; после удаления блока <think> вердикт распознан у всех 12/12. Все прогоны исполнены с reasoning_effort=none (think=false), num_ctx=8192. Транспортных повторов: 0. Семейство весов lfm2moe. По 3 прогона на задачу (<20): стабильность не измерена, решение defer — автоматический перенос дефолта рецензента запрещён."
+  }
+}

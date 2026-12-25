@@ -158,6 +158,30 @@
             }
           }
         },
+        "observationInterfaces": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "anyOf": [
+              {"type": "string", "minLength": 80},
+              {
+                "type": "object",
+                "properties": {
+                  "description": {"type": "string", "minLength": 80},
+                  "schema": {"type": "string", "minLength": 1},
+                  "fields": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1}
+                  }
+                },
+                "anyOf": [
+                  {"required": ["description"]},
+                  {"required": ["schema"]}
+                ]
+              }
+            ]
+          }
+        },
         "persistence": {
           "type": "object",
           "required": ["model", "codec", "roundTrip"],

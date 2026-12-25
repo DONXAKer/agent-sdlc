@@ -639,6 +639,53 @@ def check_baseline_regression(contract):
                 "Проверка «" + name + "» не прошла на базе")
 
 
+def check_observation_interfaces(contract):
+    """Каждый интерфейс наблюдения критерия имеет объявление формы ответа."""
+    declarations = contract.get("observationInterfaces")
+    require(isinstance(declarations, dict),
+            "Нет объявлений формы интерфейсов наблюдения observationInterfaces")
+    used = {c["observationInterface"] for c in contract.get("claims", [])
+            if isinstance(c.get("observationInterface"), str) and c["observationInterface"].strip()}
+    snapshot = (set(contract.get("allowed", [])) | set(contract.get("files", []))
+                | set(contract.get("protectedChecks", [])))
+    for name in sorted(used):
+        require(name in declarations,
+                "Нет объявления формы интерфейса наблюдения " + name + " в observationInterfaces")
+    for name, decl in declarations.items():
+        require(isinstance(name, str) and name.strip(), "Пустое имя интерфейса в observationInterfaces")
+        require(name in used, "Неиспользуемое объявление интерфейса наблюдения: " + str(name))
+        if isinstance(decl, str):
+            require(len(decl.strip()) >= 80,
+                    "Объявление формы интерфейса " + name + " должно содержать не менее 80 символов")
+            continue
+        require(isinstance(decl, dict), "Неверное объявление формы интерфейса " + name)
+        has_description = False
+        if "description" in decl:
+            value = decl["description"]
+            require(isinstance(value, str) and len(value.strip()) >= 80,
+                    "Поле description объявления формы интерфейса " + name
+                    + " должно быть строкой не менее 80 символов")
+            has_description = True
+        has_schema = False
+        if "schema" in decl:
+            path = decl["schema"]
+            require(isinstance(path, str) and path.strip(),
+                    "Некорректный путь schema интерфейса " + name + ": " + str(path))
+            valid_path = (not path.startswith("/") and "\\" not in path and ":" not in path
+                          and ".." not in path.split("/"))
+            require(valid_path, "Недопустимый путь schema интерфейса " + name + ": " + path)
+            require(path in snapshot, "Файл схемы schema интерфейса " + name + " вне снимка: " + path)
+            has_schema = True
+        if "fields" in decl:
+            fields = decl["fields"]
+            require(isinstance(fields, list) and all(isinstance(f, str) and f.strip() for f in fields)
+                    and len(fields) == len(set(fields)),
+                    "Поле fields объявления формы интерфейса " + name
+                    + " должно содержать уникальные непустые строки")
+        require(has_description or has_schema,
+                "Объявление формы интерфейса " + name + " требует description (не менее 80 символов) или schema")
+
+
 def validate(state, root, *, archive=None):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
@@ -665,6 +712,7 @@ def validate(state, root, *, archive=None):
     for c in claims:
         require(all(isinstance(c.get(k), str) and c[k].strip() for k in ("observationInterface", "action")),
                 "Укажите интерфейс и действие для " + c["id"])
+    check_observation_interfaces(contract)
     deps = contract.get("dependencies", [])
     require(isinstance(deps, list) and len(deps) <= 16, "Неверный список зависимостей")
     dep_ids = set()

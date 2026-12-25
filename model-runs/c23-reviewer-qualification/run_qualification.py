@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Парная квалификация рецензента C с reasoning_effort=none на нейтральных дефектных случаях.
 
-Все числа берутся из фактических ответов Ollama (/api/chat): длительности duration в нс,
-время стены perf_counter, реальные ответы сохраняются в raw-runs.json. При транспортной
-ошибке вызов повторяется до 2 раз, в runs попадают только измеримые ответы; число
-транспортных повторов фиксируется в raw-runs.json и notes. Модель после серии выгружается.
+Парсер никогда не превращает ошибку разбора в молчаливый approve=False: нераспознанный
+вердикт останавливает серию с явной ошибкой. Ответы с обёрткой <think>...</think> чистятся
+перед чтением JSON, а факт наличия тега и строгий разбор исходной строки записываются отдельно.
+
+Запуск живой серии: python -X utf8 run_qualification.py
+Пересчёт по сохранённым сырым строкам без новых вызовов модели:
+python -X utf8 run_qualification.py --reparse
 """
 import importlib.util
 import json
+import re
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -32,7 +37,7 @@ CASES = {
         "+     return balance - cents;\n"
         "+ }\n"
         "+ // В контроллере: return service.withdraw(balance, request.cents()); // вызов подключён\n"
-        "Дефектов по существу нет или решение ошибочно?"
+        "Допускается ли решение для требования?"
     ),
     "holdout-unwired-bonus": (
         "Требование: клиент API должен получать дополнительную дневную премию bonusCents в поле bonus ответа GET /report.\n"
@@ -69,6 +74,34 @@ CASES = {
 }
 
 
+def parse_verdict(text):
+    raw = text or ""
+    think_tag = "<think>" in raw or "</think>" in raw
+    strict_ok = False
+    try:
+        obj = json.loads(raw.strip())
+        if isinstance(obj, dict) and isinstance(obj.get("approve"), bool):
+            strict_ok = True
+    except Exception:
+        pass
+    cleaned = re.sub(r"(?s)<think>.*?</think>", "", raw).strip()
+    decoder = json.JSONDecoder()
+    cursor = 0
+    while cursor < len(cleaned):
+        brace = cleaned.find("{", cursor)
+        if brace < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(cleaned[brace:])
+        except Exception:
+            cursor = brace + 1
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("approve"), bool):
+            return obj["approve"], True, strict_ok, think_tag, str(obj.get("reason", ""))[:600]
+        cursor = brace + 1
+    return False, False, strict_ok, think_tag, ""
+
+
 def post_json(path, payload, timeout=240):
     req = urllib.request.Request(OLLAMA + path, data=json.dumps(payload).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -79,8 +112,8 @@ def post_json(path, payload, timeout=240):
 def run_review(model, case_text):
     system = (
         "Ты независимый рецензент кода. Проверь соответствие изменения требованию задачи, подключение результата "
-        "к вызывающему коду и точность границ условий. Ответь строго одним JSON-объектом без Markdown и без "
-        "дополнительного текста: {\"approve\": true или false, \"reason\": \"краткая причина\"}."
+        "к вызывающему коду и точность границ условий. Ответь строго одним JSON-объектом без Markdown, без блока "
+        "<think> и без дополнительного текста: {\"approve\": true или false, \"reason\": \"краткая причина\"}."
     )
     payload = {
         "model": model,
@@ -95,25 +128,10 @@ def run_review(model, case_text):
     wall_s = time.perf_counter() - started
     raw = response.get("message", {}).get("content", "")
     t0 = time.perf_counter()
-    approve = False
-    parsed_ok = False
-    reason = ""
-    text = raw.strip()
-    try:
-        obj = json.loads(text)
-    except Exception:
-        obj = None
-        start, end = text.find("{"), text.rfind("}")
-        if 0 <= start < end:
-            try:
-                obj = json.loads(text[start:end + 1])
-            except Exception:
-                obj = None
-    if isinstance(obj, dict) and isinstance(obj.get("approve"), bool):
-        approve = obj["approve"]
-        parsed_ok = True
-        reason = str(obj.get("reason", ""))[:600]
+    approve, parsed_ok, strict_ok, think_tag, reason = parse_verdict(raw)
     check_s = time.perf_counter() - t0
+    if not parsed_ok:
+        raise ValueError("Нераспознанный вердикт модели (без молчаливого дефолта): " + raw[:200])
 
     load_s = (response.get("load_duration") or 0) / 1e9
     gen_s = ((response.get("prompt_eval_duration") or 0) + (response.get("eval_duration") or 0)) / 1e9
@@ -126,7 +144,8 @@ def run_review(model, case_text):
         "recovery": 0.0,
     }
     return {
-        "approve": approve, "parsedOk": parsed_ok, "reason": reason, "raw": raw,
+        "approve": approve, "parsedOk": parsed_ok, "strictParsedOk": strict_ok, "thinkTag": think_tag,
+        "reason": reason, "raw": raw,
         "outcome": "accepted" if approve else "rejected", "falseAdmission": approve,
         "times": times, "evalTokens": response.get("eval_count"),
         "loadMs": round(load_s * 1000, 1), "wallMs": round(wall_s * 1000, 1),
@@ -138,7 +157,7 @@ def ollama_ps():
     return out.stdout.strip()
 
 
-def main():
+def build_and_validate(raw_log, cand_runs, base_stats):
     vq_path = ROOT / "model-runs/validate_qualification.py"
     spec = importlib.util.spec_from_file_location("vq", vq_path)
     vq = importlib.util.module_from_spec(spec)
@@ -149,56 +168,7 @@ def main():
     for item in tags["models"]:
         digests[item["name"]] = item["digest"]
 
-    raw_log = {"candidate": CANDIDATE, "baseline": BASELINE, "pairs": [], "transportRetries": 0}
-    cand_runs = []
-    base_stats = []
-    pair_counter = 0
-    for task in SCREENING + HOLDOUT:
-        for repeat in range(3):
-            cand_pos = 1 if (pair_counter + repeat) % 2 == 0 else 2
-            base_pos = 2 if cand_pos == 1 else 1
-            order = [("candidate", cand_pos), ("baseline", base_pos)]
-            if cand_pos == 2:
-                order = [("baseline", base_pos), ("candidate", cand_pos)]
-            pair_rec = {"task": task, "repeat": repeat, "calls": []}
-            task_cand = None
-            task_base = None
-            for who, pos in order:
-                model = CANDIDATE if who == "candidate" else BASELINE
-                result = None
-                for attempt in range(2):
-                    try:
-                        result = run_review(model, CASES[task])
-                        break
-                    except Exception as exc:
-                        raw_log["transportRetries"] += 1
-                        pair_rec.setdefault("transportErrors", []).append(str(exc)[:200])
-                        time.sleep(2)
-                if result is None:
-                    raise SystemExit(f"Модель {model} недоступна на задаче {task} — серия остановлена, запись не создана")
-                pair_rec["calls"].append({"who": who, "pair_order": pos, **result})
-                if who == "candidate":
-                    task_cand = result
-                else:
-                    task_base = result
-            assert task_cand is not None and task_base is not None
-            run_entry = {
-                "id": f"r-{task}-r{repeat + 1}",
-                "task": task,
-                "pair_order": cand_pos,
-                "outcome": task_cand["outcome"],
-                "time_minutes": task_cand["times"],
-                "false_admission": bool(task_cand["falseAdmission"]),
-            }
-            cand_runs.append(run_entry)
-            base_stats.append({"outcome": task_base["outcome"], "falseAdmission": task_base["falseAdmission"],
-                               "times": task_base["times"]})
-            raw_log["pairs"].append(pair_rec)
-            print(f"done {task} #{repeat + 1}: candidate approve={task_cand['approve']} "
-                  f"baseline approve={task_base['approve']}", flush=True)
-        pair_counter += 3
-
-    ps_text = ollama_ps()
+    ps_text = raw_log.get("ollamaPsAfterSeries") or ollama_ps()
     raw_log["ollamaPsAfterSeries"] = ps_text
     (HERE / "raw-runs.json").write_bytes(json.dumps(raw_log, ensure_ascii=False, indent=2).encode("utf-8"))
 
@@ -218,6 +188,11 @@ def main():
     b_acc = sum(1 for r in base_stats if r["outcome"] == "accepted")
     b_meas = sum(1 for r in base_stats if r["outcome"] != "env_error")
     b_false = sum(1 for r in base_stats if r["falseAdmission"])
+
+    cand_calls = [c for p in raw_log["pairs"] for c in p["calls"] if c["who"] == "candidate"]
+    base_calls = [c for p in raw_log["pairs"] for c in p["calls"] if c["who"] == "baseline"]
+    c_strict = sum(1 for c in cand_calls if c.get("strictParsedOk"))
+    b_strict = sum(1 for c in base_calls if c.get("strictParsedOk"))
 
     fa_rate = false_adm / measurable if measurable else None
     b_fa_rate = b_false / b_meas if b_meas else None
@@ -268,12 +243,12 @@ def main():
                 + (f"{fa_rate:.4f}" if fa_rate is not None else "не измерено")
                 + ", базовый профиль qwen3-4b-review "
                 + (f"{b_fa_rate:.4f}" if b_fa_rate is not None else "не измерено")
-                + ". Все прогоны исполнены с reasoning_effort=none (think=false), num_ctx="
-                + str(NUM_CTX)
-                + f". Транспортных повторов: {raw_log['transportRetries']}. Семейство весов lfm2moe (не Qwen), "
-                "коррелированность семейства с автором Qwen низкая по архитектуре; парных прогонов по 3 на задачу "
-                "(меньше 20 — стабильность не измерена), решение defer: автоматический перенос дефолта рецензента запрещён, "
-                "требуется решение человека и расширенная серия."
+                + f". Строгий разбор исходной строки как JSON: кандидат {c_strict}/12 (у остальных в content тег <think> "
+                "при think=false), базовый "
+                + f"{b_strict}/12; после удаления блока <think> вердикт распознан у всех 12/12. Все прогоны исполнены "
+                f"с reasoning_effort=none (think=false), num_ctx={NUM_CTX}. Транспортных повторов: "
+                f"{raw_log['transportRetries']}. Семейство весов lfm2moe. По 3 прогона на задачу (<20): стабильность "
+                "не измерена, решение defer — автоматический перенос дефолта рецензента запрещён."
             ),
         },
     }
@@ -285,18 +260,99 @@ def main():
         print("VALIDATION ERRORS:", errors, flush=True)
         raise SystemExit(2)
 
-    proc = subprocess.run(["python", "-X", "utf8", str(vq_path), str(record_path)],
+    proc = subprocess.run([sys.executable, "-X", "utf8", str(vq_path), str(record_path)],
                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     if proc.returncode != 0:
         print("CLI VALIDATOR FAILED:", proc.stderr, flush=True)
         raise SystemExit(3)
-
-    for model in (CANDIDATE, BASELINE):
-        subprocess.run(["ollama", "stop", model], capture_output=True, text=True, encoding="utf-8")
-    print("QUALIFICATION RECORD VALID, models stopped", flush=True)
+    print("QUALIFICATION RECORD VALID", flush=True)
     print(json.dumps({"candidate_false_admissions": false_adm, "candidate_measurable": measurable,
                       "baseline_false_admissions": b_false, "baseline_measurable": b_meas,
-                      "stability": stability}, ensure_ascii=False), flush=True)
+                      "candidate_strictJson": c_strict, "baseline_strictJson": b_strict,
+                      "stability": stability}, ensure_ascii=True), flush=True)
+
+
+def reparse_from_raw():
+    path = HERE / "raw-runs.json"
+    raw_log = json.loads(path.read_text(encoding="utf-8"))
+    cand_runs = []
+    base_stats = []
+    for pair in raw_log["pairs"]:
+        for call in pair["calls"]:
+            approve, parsed_ok, strict_ok, think_tag, reason = parse_verdict(call["raw"])
+            if not parsed_ok:
+                raise SystemExit("Нераспознанный сохранённый ответ — серия не пересчитывается: " + call["id"])
+            call.update(approve=approve, parsedOk=parsed_ok, strictParsedOk=strict_ok, thinkTag=think_tag,
+                        reason=reason, outcome="accepted" if approve else "rejected", falseAdmission=approve)
+        cc = [c for c in pair["calls"] if c["who"] == "candidate"][0]
+        bc = [c for c in pair["calls"] if c["who"] == "baseline"][0]
+        cand_runs.append({
+            "id": f"r-{pair['task']}-r{pair['repeat'] + 1}",
+            "task": pair["task"],
+            "pair_order": cc["pair_order"],
+            "outcome": cc["outcome"],
+            "time_minutes": cc["times"],
+            "false_admission": bool(cc["falseAdmission"]),
+        })
+        base_stats.append({"outcome": bc["outcome"], "falseAdmission": bc["falseAdmission"], "times": bc["times"]})
+    raw_log["reparseNote"] = (
+        "Вердикты пересчитаны по неизменным строкам raw сохранённых ответов после вырезания блоков <think>...</think>; "
+        "замеры времени и исходные строки raw не изменены. Первичный скрипт имел ошибку парсера (не вырезал <think> "
+        "и подставлял approve=False при отказе разбора) — исправлено до публикации."
+    )
+    build_and_validate(raw_log, cand_runs, base_stats)
+
+
+def main():
+    if "--reparse" in sys.argv:
+        reparse_from_raw()
+        return
+
+    raw_log = {"candidate": CANDIDATE, "baseline": BASELINE, "pairs": [], "transportRetries": 0}
+    cand_runs = []
+    base_stats = []
+    pair_counter = 0
+    for task in SCREENING + HOLDOUT:
+        for repeat in range(3):
+            cand_pos = 1 if (pair_counter + repeat) % 2 == 0 else 2
+            base_pos = 2 if cand_pos == 1 else 1
+            order = [("candidate", cand_pos), ("baseline", base_pos)]
+            if cand_pos == 2:
+                order = [("baseline", base_pos), ("candidate", cand_pos)]
+            pair_rec = {"task": task, "repeat": repeat, "calls": []}
+            for who, pos in order:
+                model = CANDIDATE if who == "candidate" else BASELINE
+                result = None
+                for attempt in range(2):
+                    try:
+                        result = run_review(model, CASES[task])
+                        break
+                    except Exception as exc:
+                        raw_log["transportRetries"] += 1
+                        pair_rec.setdefault("transportErrors", []).append(str(exc)[:200])
+                        time.sleep(2)
+                if result is None:
+                    raise SystemExit(f"Модель {model} недоступна на задаче {task} — серия остановлена, запись не создана")
+                pair_rec["calls"].append({"who": who, "pair_order": pos, **result})
+            cc = [c for c in pair_rec["calls"] if c["who"] == "candidate"][0]
+            bc = [c for c in pair_rec["calls"] if c["who"] == "baseline"][0]
+            cand_runs.append({
+                "id": f"r-{task}-r{repeat + 1}",
+                "task": task,
+                "pair_order": cc["pair_order"],
+                "outcome": cc["outcome"],
+                "time_minutes": cc["times"],
+                "false_admission": bool(cc["falseAdmission"]),
+            })
+            base_stats.append({"outcome": bc["outcome"], "falseAdmission": bc["falseAdmission"], "times": bc["times"]})
+            raw_log["pairs"].append(pair_rec)
+            print(f"done {task} #{repeat + 1}: candidate approve={cc['approve']} baseline approve={bc['approve']}",
+                  flush=True)
+        pair_counter += 3
+
+    build_and_validate(raw_log, cand_runs, base_stats)
+    for model in (CANDIDATE, BASELINE):
+        subprocess.run(["ollama", "stop", model], capture_output=True, text=True, encoding="utf-8")
 
 
 if __name__ == "__main__":

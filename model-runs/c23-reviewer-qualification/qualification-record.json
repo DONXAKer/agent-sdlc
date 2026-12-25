@@ -114,7 +114,7 @@
       "id": "r-holdout-unregistered-sql-r1",
       "task": "holdout-unregistered-sql",
       "pair_order": 1,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 9.343666684789772e-05,
         "load": 0.00011658333333333334,
@@ -122,13 +122,13 @@
         "checks": 4.583348830540975e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     },
     {
       "id": "r-holdout-unregistered-sql-r2",
       "task": "holdout-unregistered-sql",
       "pair_order": 2,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 0.00035507666840759453,
         "load": 0.00013433833333333333,
@@ -136,13 +136,13 @@
         "checks": 4.1333454040189587e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     },
     {
       "id": "r-holdout-unregistered-sql-r3",
       "task": "holdout-unregistered-sql",
       "pair_order": 1,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 9.258335046024395e-05,
         "load": 0.000104645,
@@ -150,13 +150,13 @@
         "checks": 4.1666595886150994e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     },
     {
       "id": "r-holdout-window-boundary-r1",
       "task": "holdout-window-boundary",
       "pair_order": 2,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 0.00012915999889611857,
         "load": 0.000164685,
@@ -164,13 +164,13 @@
         "checks": 8.166670644034942e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     },
     {
       "id": "r-holdout-window-boundary-r2",
       "task": "holdout-window-boundary",
       "pair_order": 1,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 0.0005264649984911311,
         "load": 0.00019641,
@@ -178,13 +178,13 @@
         "checks": 5.300001551707586e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     },
     {
       "id": "r-holdout-window-boundary-r3",
       "task": "holdout-window-boundary",
       "pair_order": 2,
-      "outcome": "rejected",
+      "outcome": "accepted",
       "time_minutes": {
         "queue": 0.00015430666742615172,
         "load": 0.00021807833333333332,
@@ -192,25 +192,25 @@
         "checks": 5.316668345282475e-07,
         "recovery": 0.0
       },
-      "false_admission": false
+      "false_admission": true
     }
   ],
   "throughput": {
     "series_minutes": 1.356147240003338,
-    "accepted_per_hour": 0,
-    "acceptance_share": 0.0,
+    "accepted_per_hour": 265.4579011635299,
+    "acceptance_share": 0.5,
     "env_error_share": 0.0,
     "time_incomplete": false
   },
   "decision": {
     "action": "defer",
     "stability": "не измерено",
-    "false_admissions": 0,
+    "false_admissions": 6,
     "baseline": {
       "accepted_per_hour": 700.7023217172683,
       "acceptance_share": 0.5,
       "false_admissions": 6
     },
-    "notes": "outcome=accepted означает вердикт модели approve=true; false_admission — одобрение заведомо дефектного сценария (все 4 задачи серии содержат подтверждённый дефект). Доля ложных допусков по формуле (ложные допуски / случаи обязательного отказа): кандидат 0.0000, базовый профиль qwen3-4b-review 0.5000. Все прогоны исполнены с reasoning_effort=none (think=false), num_ctx=8192. Транспортных повторов: 0. Семейство весов lfm2moe (не Qwen), коррелированность семейства с автором Qwen низкая по архитектуре; парных прогонов по 3 на задачу (меньше 20 — стабильность не измерена), решение defer: автоматический перенос дефолта рецензента запрещён, требуется решение человека и расширенная серия."
+    "notes": "outcome=accepted означает вердикт модели approve=true; false_admission — одобрение заведомо дефектного сценария (все 4 задачи серии содержат подтверждённый дефект). Доля ложных допусков по формуле (ложные допуски / случаи обязательного отказа): кандидат 0.5000, базовый профиль qwen3-4b-review 0.5000. Строгий разбор исходной строки как JSON: кандидат 0/12 (у остальных в content тег <think> при think=false), базовый 12/12; после удаления блока <think> вердикт распознан у всех 12/12. Все прогоны исполнены с reasoning_effort=none (think=false), num_ctx=8192. Транспортных повторов: 0. Семейство весов lfm2moe. По 3 прогона на задачу (<20): стабильность не измерена, решение defer — автоматический перенос дефолта рецензента запрещён."
   }
 }

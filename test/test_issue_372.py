@@ -38,7 +38,8 @@ class Issue372Test(unittest.TestCase):
         self.cycle.mkdir(parents=True)
         state = json.loads(json.dumps(TEMPLATE))
         state["contract"]["allowed"] = []
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True,
+                                           encoding="utf-8").strip()
         state["step"] = "checks"
         state["baseline"] = {"revision": revision, "results": {}}
         state["candidate"] = {"paths": [], "revision": revision}

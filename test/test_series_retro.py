@@ -189,7 +189,8 @@ class SeriesTest(unittest.TestCase):
         project.mkdir()
         def git(*args):
             return subprocess.check_output(["git", "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
-                                            *args], cwd=project, text=True, stderr=subprocess.STDOUT).strip()
+                                            *args], cwd=project, text=True, encoding="utf-8",
+                                           errors="replace", stderr=subprocess.STDOUT).strip()
         git("init","-b","main")
         git("commit","--allow-empty","-m","base")
         base = git("rev-parse","HEAD")
@@ -391,7 +392,7 @@ class SeriesTest(unittest.TestCase):
         tools["collect_refs"](self.state, refs)
         for ref in refs:
             path = self.root / ref["path"]
-            path.write_text(path.read_text().replace('"new"', '"' + revision + '"'))
+            path.write_text(path.read_text(encoding="utf-8").replace('"new"', '"' + revision + '"'), encoding="utf-8")
             ref["sha256"] = tools["digest"](path)
         self.bind_decision()
         root = project / ".sdlc" / "demo"
@@ -422,14 +423,16 @@ class SeriesTest(unittest.TestCase):
             meta.write_text(json.dumps(receipt),encoding="utf8")
         report.write_text(f"Редакция: {revision}\n## Сводка\nПроверено\n## Проверка\nscope\n", encoding="utf8")
         save()
-        summary = subprocess.check_output([sys.executable,str(TOOL),str(current),"--series-summary"], text=True)
+        summary = subprocess.check_output([sys.executable,str(TOOL),str(current),"--series-summary"],
+                                          text=True, encoding="utf-8", errors="replace")
         self.assertEqual(receipt["series"],json.loads(summary))
         cmd = [sys.executable,str(TOOL),str(current),"--check-completed"]
         flow = ROOT / "implementations/claude-code/skills/sdlc-verify/tools/flow-verdict.py"
         verdict = [sys.executable, str(flow), str(project), "demo"]
         subprocess.run(cmd, check=True)
         subprocess.run(verdict, check=True)
-        metrics = subprocess.check_output([sys.executable,str(flow),"--metrics",str(project)],text=True)
+        metrics = subprocess.check_output([sys.executable,str(flow),"--metrics",str(project)],
+                                          text=True, encoding="utf-8", errors="replace")
         self.assertIn("demo", metrics)
         archive = self.root / "archive.zip"
         tools["export_archive"](state, root, archive)
@@ -526,7 +529,7 @@ class SeriesTest(unittest.TestCase):
         tools["collect_refs"](self.state, refs)
         for ref in refs:
             path = self.root / ref["path"]
-            path.write_text(path.read_text().replace('"new"', '"' + revision + '"'))
+            path.write_text(path.read_text(encoding="utf-8").replace('"new"', '"' + revision + '"'), encoding="utf-8")
             ref["sha256"] = tools["digest"](path)
         self.bind_decision()
         instruction = self.root / "owner-instruction.json"

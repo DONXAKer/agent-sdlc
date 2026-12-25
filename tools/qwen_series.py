@@ -131,7 +131,7 @@ def invoke(case, stage, plan, candidate, seconds):
              '--max-tool-calls', '8', '--max-wall-time', str(seconds),
              '--output-format', 'text', '-p', task],
             env=dict(os.environ, QWEN_CODE_MAX_OUTPUT_TOKENS='1200'), capture_output=True,
-            text=True, cwd=root, stdin=subprocess.DEVNULL, timeout=seconds+5)
+            text=True, encoding='utf-8', errors='replace', cwd=root, stdin=subprocess.DEVNULL, timeout=seconds+5)
         rows, covered = read_trace(session, model, files, root / 'trace.jsonl')
         unchanged = {f.name for f in root.iterdir()} == set(files) | {'trace.jsonl'} and all(
             not (root / k).is_symlink() and (root / k).read_text(encoding='utf-8') == v
@@ -254,7 +254,8 @@ def execute(folder, budget, initial=0, call=invoke):
     protocol = revision()
     if not 0 <= initial <= budget or budget <= 0:
         raise ValueError('Некорректный расход или лимит')
-    version = subprocess.check_output(['qwen', '--version'], text=True, timeout=15).strip() if call is invoke else 'test'
+    version = subprocess.check_output(['qwen', '--version'], text=True, encoding='utf-8',
+                                      errors='replace', timeout=15).strip() if call is invoke else 'test'
     if version not in ('0.30.6', 'test'):
         raise ValueError('Нужно проверить границы ходов и генерации для новой версии CLI')
     state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {

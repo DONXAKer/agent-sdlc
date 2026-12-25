@@ -102,7 +102,7 @@ class BaseCheckTests(unittest.TestCase):
         self.assertEqual(result['comparison'], 'by_test_id')
         self.assertEqual(len(result['candidate_only']), 1)
         self.assertNotIn('status', result)
-        (self.d / 'chunk-1-attempt-1-tests.txt').write_text('замена')
+        (self.d / 'chunk-1-attempt-1-tests.txt').write_text('замена', encoding='utf-8')
         self.assertEqual(self.run_tool('--compare-attempt')[0], 2)
 
     def test_compare_attempt_on_already_failing_base(self):
@@ -129,7 +129,8 @@ class BaseCheckTests(unittest.TestCase):
         self.assertEqual(info["base_exit"], 0)
         self.assertIn("test_claim_2_sum", " ".join(info["new_failures"]))
         candidate = subprocess.run([sys.executable, '-m', 'unittest', 'tests.test_app.T.test_claim_2_sum'],
-                                   cwd=self.root, capture_output=True, text=True)
+                                   cwd=self.root, capture_output=True, text=True, encoding='utf-8',
+                                   errors='replace')
         self.assertEqual(candidate.returncode, 0, candidate.stdout + candidate.stderr)
 
     def test_syntax_error_does_not_confirm_regression(self):

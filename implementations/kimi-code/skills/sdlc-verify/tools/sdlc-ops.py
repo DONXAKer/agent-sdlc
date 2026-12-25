@@ -19,7 +19,8 @@ ROLES = ['sdlc-'+r for r in ('claims','reviewer','locator','methodologist')]
 
 
 def git(root, *args):
-    return subprocess.check_output(['git', *args], cwd=root, text=True, stderr=subprocess.PIPE).strip()
+    return subprocess.check_output(['git', *args], cwd=root, text=True, encoding='utf-8',
+                                   errors='replace', stderr=subprocess.PIPE).strip()
 
 
 def options():

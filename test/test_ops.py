@@ -118,13 +118,13 @@ class OpsTests(unittest.TestCase):
                  'response_id':'r','call_id':'a','duration_ms':100,'success':True}
         source.write_text(json.dumps({'systemPayload':{'uiEvent':event}}))
         ops_trace.import_qwen(source,self.path)
-        self.assertNotIn('secret-sample',self.path.read_text())
+        self.assertNotIn('secret-sample',self.path.read_text(encoding='utf-8'))
         self.assertEqual(ops_trace.events(self.path)[0]['operation'],'git')
 
     def test_failure_stops_batch(self):
         cmd = [sys.executable,str(TOOLS/'sdlc-ops.py'),'review-pack','--slug','test',
                '--output',str(self.root),'--root',str(self.root),'--source','missing']
-        result = subprocess.run(cmd,capture_output=True,text=True)
+        result = subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',errors='replace')
         self.assertNotEqual(result.returncode,0)
         self.assertEqual(json.loads(result.stdout)['status'],'failed')
         rows = ops_trace.events(self.path)
@@ -133,7 +133,8 @@ class OpsTests(unittest.TestCase):
 
     def test_missing_role(self):
         result = subprocess.run([sys.executable,str(TOOLS/'sdlc-ops.py'),'doctor','--slug','test',
-                                 '--output',str(self.root)],capture_output=True,text=True)
+                                 '--output',str(self.root)],capture_output=True,text=True,
+                                encoding='utf-8',errors='replace')
         self.assertEqual(result.returncode,2)
         self.assertIn('sdlc-reviewer',json.loads(result.stdout)['missing_runtime_roles'])
 
@@ -144,7 +145,7 @@ class OpsTests(unittest.TestCase):
         result = subprocess.run([sys.executable,str(TOOLS/'sdlc-ops.py'),'import-qwen','--slug','test',
                                  '--output',str(self.root),'--source',str(source)],capture_output=True)
         self.assertNotEqual(result.returncode,0)
-        self.assertIn('keep',self.path.read_text())
+        self.assertIn('keep',self.path.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

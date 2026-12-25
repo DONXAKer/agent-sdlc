@@ -30,7 +30,8 @@ class CycleTransferTests(unittest.TestCase):
         self.old_base = self.git('rev-parse', 'HEAD').stdout.strip()
 
     def git(self, *args):
-        return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True, text=True)
+        return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True, text=True,
+                              encoding='utf-8', errors='replace')
 
     def make_source(self, attempt_patch):
         source = self.root / '.sdlc/source'

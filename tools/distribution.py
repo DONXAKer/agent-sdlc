@@ -392,7 +392,8 @@ def package(root=ROOT, revision=None):
     if not sync(root, check=True):
         raise ValueError('Установочные ресурсы устарели. Выполни команду sync.')
     if revision is None:
-        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True,
+                                           encoding='utf-8').strip()
     dest = root / 'dist'
     dest.mkdir(exist_ok=True)
     version = json.loads((root / CODEX / 'manifest.json').read_text(encoding='utf-8'))['version']

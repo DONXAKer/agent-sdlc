@@ -29,7 +29,7 @@ class BatchBaselineTest(unittest.TestCase):
         result = self.tool('sdlc-ops.py', 'check', '--slug', 'T-1', '--output', target, '--executor-model', 'test')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('сравнение с базой', result.stdout, result.stdout + result.stderr)
-        logs = [p.read_text() for p in target.glob('*.log')]
+        logs = [p.read_text(encoding='utf-8') for p in target.glob('*.log')]
         comparisons = [json.loads(log) for log in logs if 'observed_on_both' in log]
         self.assertEqual(len(comparisons), 1)
         self.assertEqual(comparisons[0]['observed_on_both'], ['tests/sample.py::test_total'])

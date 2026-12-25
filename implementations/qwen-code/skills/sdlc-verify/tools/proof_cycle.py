@@ -7,12 +7,17 @@ import argparse
 import datetime
 import re
 import os
+import sys
 import tempfile
 import hashlib
 import json
 import zipfile
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 VERSION = "agent-sdlc/state/v2"
 STEPS = "contract evidencePlan controls baseline candidate checks review verified approved applied".split()
@@ -749,7 +754,8 @@ def promote(project, root, branch, expected, revision):
     """Продвигаем только свободную ветку с заранее известной базы без переключения дерева."""
     import subprocess
     def git(*args):
-        p = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
+        p = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
         require(p.returncode == 0, "Git отклонил операцию " + args[0])
         return p.stdout.strip()
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch) and
@@ -819,7 +825,8 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     elif re.fullmatch(r"[a-f0-9]{40}", revision):
         import subprocess
         def git(*args):
-            result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
+            result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace")
             require(result.returncode == 0, "Не удалось подтвердить редакцию Git")
             return result.stdout.strip()
         require(git("rev-parse","HEAD") == revision and

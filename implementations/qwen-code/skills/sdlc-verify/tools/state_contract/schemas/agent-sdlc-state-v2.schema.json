@@ -141,6 +141,23 @@
             }
           }
         },
+        "baselineChecks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "command", "exitCode"],
+            "properties": {
+              "kind": {"enum": ["regression", "compatibility"]},
+              "name": {"type": "string", "minLength": 1},
+              "command": {"type": "string", "minLength": 1},
+              "exitCode": {"type": "integer"},
+              "passed": {"type": "boolean"},
+              "status": {"type": "string", "minLength": 1},
+              "applicable": {"type": "boolean"}
+            }
+          }
+        },
         "persistence": {
           "type": "object",
           "required": ["model", "codec", "roundTrip"],

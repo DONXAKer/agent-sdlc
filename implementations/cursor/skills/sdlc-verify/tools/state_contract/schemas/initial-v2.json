@@ -34,6 +34,22 @@
         "command": "python -m unittest discover"
       }
     ],
+    "baselineChecks": [
+      {
+        "kind": "regression",
+        "name": "регрессия",
+        "command": "python -m unittest",
+        "exitCode": 0,
+        "passed": true
+      },
+      {
+        "kind": "compatibility",
+        "name": "совместимость",
+        "command": "python -m unittest discover",
+        "exitCode": 0,
+        "passed": true
+      }
+    ],
     "independence": {
       "profile": "isolated",
       "externalValidation": "pending",

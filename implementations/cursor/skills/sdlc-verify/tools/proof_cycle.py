@@ -609,6 +609,36 @@ def verified_chain(state, root):
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
 
 
+def check_baseline_regression(contract):
+    created = contract.get("create") or []
+    require(isinstance(created, list), "Неверный список create")
+    for kind in ("regression", "compatibility"):
+        for row in contract.get(kind, []):
+            name = str(row.get("name") or "").strip()
+            command = str(row.get("command") or "").strip()
+            for path in created:
+                require(isinstance(path, str) and path.strip() and path not in command,
+                        "Проверка «" + name + "» ссылается на путь из create: " + str(path)
+                        + "; класс «не применимо к базе»")
+    results = contract.get("baselineChecks")
+    if results is None:
+        return
+    require(isinstance(results, list) and results, "Нет результатов базы для regression и compatibility")
+    for row in results:
+        require(isinstance(row, dict), "Неверная запись результата базы")
+        kind = row.get("kind")
+        name = str(row.get("name") or "").strip()
+        command = str(row.get("command") or "").strip()
+        require(kind in ("regression", "compatibility") and name and command, "Неполная запись результата базы")
+        status = row.get("status")
+        if status in ("not-applicable", "не применимо к базе") or row.get("applicable") is False:
+            require(False, "Проверка «" + name + "» не применима к базе")
+        exit_code = row.get("exitCode")
+        require(type(exit_code) is int, "Нет кода возврата базы для «" + name + "»")
+        require(exit_code == 0 and row.get("passed") is not False,
+                "Проверка «" + name + "» не прошла на базе")
+
+
 def validate(state, root, *, archive=None):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
@@ -754,6 +784,7 @@ def validate(state, root, *, archive=None):
         commands = [row["command"].strip() for kind in ("regression", "compatibility") for row in contract[kind]]
         require(all(contract[k] for k in ("regression", "compatibility")) and len(commands) == len(set(commands))
                 and all(cmd and "/opt/proof/check" not in cmd for cmd in commands), "Повтор или отсутствие проверки")
+        check_baseline_regression(contract)
         entries = contract.get("entryPoints")
         if entries is not None:
             snapshot = set(contract.get("allowed", [])) | set(contract.get("files", [])) | set(contract.get("protectedChecks", []))

@@ -279,6 +279,15 @@ class C23ExposureTest(unittest.TestCase):
         state["contract"]["migrationRegistry"] = {"registry": "changelog.xml"}
         self.assertInvalid(state, "migrationRegistry")
 
+    def test_author_limits_range_enforced(self):
+        for bad in (0, 201, True):
+            state = self.build()
+            state["contract"]["authorCallLimit"] = bad
+            self.assertInvalid(state, "authorCallLimit")
+        state = self.build()
+        state["contract"]["authorReadLimits"] = {"maxTurns": 100, "maxToolCalls": 10}
+        self.assertInvalid(state, "authorReadLimits")
+
     def test_v22_contract_does_not_require_exposure(self):
         state = self.build()
         state["contract"]["contractVersion"] = "2.2"

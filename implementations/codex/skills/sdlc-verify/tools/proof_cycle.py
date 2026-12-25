@@ -12,6 +12,7 @@ import hashlib
 import json
 import zipfile
 from pathlib import Path
+from decimal import Decimal, InvalidOperation
 
 VERSION = "agent-sdlc/state/v2"
 STEPS = "contract evidencePlan controls baseline candidate checks review verified approved applied".split()
@@ -198,6 +199,339 @@ def revise_procedure(old, state):
 
 
 CURRENT_CONTRACT = "2.2"
+CURRENT_CONTRACTS = ("2.2", "2.3")
+SCHEMA_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
+SCHEMA_META = {"title", "description", "$comment"}
+SCHEMA_ASSERTIONS = {
+    "type", "properties", "required", "additionalProperties", "items", "minimum", "maximum",
+    "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "minLength", "maxLength",
+    "enum", "pattern", "$ref",
+}
+EXPOSURE_KINDS = {"http-endpoint", "cli-command", "ui-route", "job", "db-query", "library-api"}
+JSON_EXPOSURE_KINDS = {"http-endpoint", "cli-command"}
+SECRET_ASSIGNMENT = re.compile(r"(?i)(password|token|secret|api[_-]?key)\s*[:=]\s*\S+")
+
+
+def _pointer_tokens(pointer):
+    require(pointer.startswith("/"), "JSON Pointer обязан начинаться с /")
+    return [part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/")]
+
+
+def _resolve_schema_ref(ref, root_schema):
+    node = root_schema
+    for token in _pointer_tokens(ref[1:]):
+        require(isinstance(node, dict) and token in node, "Неразрешимый локальный $ref: " + ref)
+        node = node[token]
+    return node
+
+
+def validate_schema_definition(schema, root_schema=None, seen_refs=None):
+    require(isinstance(schema, dict), "Определение JSON Schema должно быть объектом")
+    if root_schema is None:
+        root_schema = schema
+    if seen_refs is None:
+        seen_refs = set()
+    for key in schema:
+        require(key in SCHEMA_META or key in SCHEMA_ASSERTIONS or key in ("$defs", "definitions"),
+                "Неподдерживаемое ключевое слово JSON Schema: " + str(key))
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        require(isinstance(ref, str) and ref.startswith("#/"), "Допустимы только локальные $ref (#/...)")
+        if ref not in seen_refs:
+            target = _resolve_schema_ref(ref, root_schema)
+            require(target is not schema, "Циклический $ref без сужения: " + ref)
+            validate_schema_definition(target, root_schema, seen_refs | {ref})
+    if "type" in schema:
+        types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        require(types and all(isinstance(t, str) and t in SCHEMA_TYPES for t in types)
+                and len(set(types)) == len(types), "Недопустимый type в JSON Schema")
+    for key in ("properties", "$defs", "definitions"):
+        if key in schema:
+            require(isinstance(schema[key], dict), key + " должно быть объектом схем")
+            for child in schema[key].values():
+                validate_schema_definition(child, root_schema, seen_refs)
+    for key in ("additionalProperties", "items"):
+        if key in schema:
+            value = schema[key]
+            if key == "additionalProperties" and type(value) is bool:
+                continue
+            validate_schema_definition(value, root_schema, seen_refs)
+    if "required" in schema:
+        req = schema["required"]
+        require(isinstance(req, list) and all(isinstance(x, str) and x for x in req)
+                and len(set(req)) == len(req), "Неверный required в JSON Schema")
+    for key in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
+        if key in schema:
+            require(isinstance(schema[key], (int, float)) and not isinstance(schema[key], bool),
+                    key + " должен быть числом")
+    for key in ("minItems", "maxItems", "minLength", "maxLength"):
+        if key in schema:
+            require(type(schema[key]) is int and schema[key] >= 0, key + " должен быть целым >= 0")
+    if "enum" in schema:
+        require(isinstance(schema["enum"], list) and schema["enum"], "enum должен быть непустым массивом")
+    if "pattern" in schema:
+        require(isinstance(schema["pattern"], str), "pattern должен быть строкой")
+        re.compile(schema["pattern"])
+
+
+def _matches_schema_type(value, kind):
+    if kind == "object":
+        return isinstance(value, dict)
+    if kind == "array":
+        return isinstance(value, list)
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return type(value) is int
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "boolean":
+        return type(value) is bool
+    if kind == "null":
+        return value is None
+    return False
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def check_schema_value(schema, value, root_schema=None, path="$"):
+    errors = []
+    if root_schema is None:
+        root_schema = schema
+    if "$ref" in schema:
+        target = _resolve_schema_ref(schema["$ref"], root_schema)
+        errors.extend(check_schema_value(target, value, root_schema, path))
+    if "type" in schema:
+        types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(_matches_schema_type(value, t) for t in types):
+            return errors + [f"{path}: ожидался тип {schema['type']}"]
+    if isinstance(value, dict):
+        for name in schema.get("required", []):
+            if name not in value:
+                errors.append(f"{path}.{name}: отсутствует обязательное поле")
+        props = schema.get("properties", {})
+        for key, sub in props.items():
+            if key in value:
+                errors.extend(check_schema_value(sub, value[key], root_schema, f"{path}.{key}"))
+        if "additionalProperties" in schema:
+            extra_schema = schema["additionalProperties"]
+            for key in value:
+                if key in props:
+                    continue
+                if extra_schema is False:
+                    errors.append(f"{path}.{key}: лишнее поле")
+                elif isinstance(extra_schema, dict):
+                    errors.extend(check_schema_value(extra_schema, value[key], root_schema, f"{path}.{key}"))
+    elif isinstance(value, list):
+        if "items" in schema:
+            for index, item in enumerate(value):
+                errors.extend(check_schema_value(schema["items"], item, root_schema, f"{path}[{index}]"))
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{path}: элементов меньше {schema['minItems']}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{path}: элементов больше {schema['maxItems']}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        num = _decimal(value)
+        for key, positive in (("minimum", True), ("exclusiveMinimum", False),
+                              ("maximum", True), ("exclusiveMaximum", False)):
+            if key in schema:
+                bound = _decimal(schema[key])
+                if (key.startswith("minimum") and (num < bound if positive else num <= bound)) or \
+                   (key.startswith("maximum") and (num > bound if positive else num >= bound)):
+                    errors.append(f"{path}: нарушена граница {key}={schema[key]}")
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errors.append(f"{path}: строка короче {schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append(f"{path}: строка длиннее {schema['maxLength']}")
+        if "pattern" in schema and re.search(schema["pattern"], value) is None:
+            errors.append(f"{path}: не совпадает pattern")
+    if "enum" in schema and not any(canonical(value) == canonical(item) for item in schema["enum"]):
+        errors.append(f"{path}: значение вне enum")
+    return errors
+
+
+def observation_payload(entry, observation):
+    actual = observation.get("actual")
+    if isinstance(entry, dict) and isinstance(entry.get("payloadPath"), str):
+        node = actual
+        for token in _pointer_tokens(entry["payloadPath"]):
+            if isinstance(node, dict) and token in node:
+                node = node[token]
+            elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+                node = node[int(token)]
+            else:
+                return None
+        return node
+    if isinstance(actual, dict):
+        for key in ("response", "responseAfter", "responseFirst", "raw"):
+            if isinstance(actual.get(key), dict) and actual[key]:
+                return actual[key]
+    return actual
+
+
+def _nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _valid_inspect_url_or_command(value):
+    return value is None or (_nonblank(value) and not SECRET_ASSIGNMENT.search(value))
+
+
+def validate_optional_common(contract):
+    if "authorCallLimit" in contract:
+        require(type(contract["authorCallLimit"]) is int and 1 <= contract["authorCallLimit"] <= 200,
+                "authorCallLimit должен быть целым от 1 до 200")
+    if "authorReadLimits" in contract:
+        limits = contract["authorReadLimits"]
+        require(isinstance(limits, dict) and type(limits.get("maxTurns")) is int
+                and 1 <= limits["maxTurns"] <= 60 and type(limits.get("maxToolCalls")) is int
+                and 1 <= limits["maxToolCalls"] <= 120, "Недопустимые authorReadLimits")
+
+
+def validate_v23_contract(contract, ids):
+    used = {c["observationInterface"] for c in contract["claims"]}
+    declared = contract.get("observationInterfaces")
+    require(isinstance(declared, dict), "Для 2.3 нужен объект observationInterfaces")
+    require(set(declared) == used, "observationInterfaces должен точно покрывать интерфейсы критериев")
+    for name, entry in declared.items():
+        require(isinstance(entry, dict), "Запись observationInterfaces обязана быть объектом: " + name)
+        env = entry.get("environment")
+        require(isinstance(env, list) and env and all(_nonblank(x) for x in env),
+                "Укажите environment (доступные зависимости обвязки) для интерфейса " + name)
+        has_form = ("description" in entry and _nonblank(entry["description"]) and len(entry["description"].strip()) >= 80
+                    or isinstance(entry.get("fields"), list) and bool(entry["fields"])
+                    or isinstance(entry.get("schema"), str) and bool(entry["schema"].strip())
+                    or "jsonSchema" in entry)
+        require(has_form, "Интерфейс наблюдения не объявляет форму: " + name)
+        if "jsonSchema" in entry:
+            validate_schema_definition(entry["jsonSchema"])
+        if "payloadPath" in entry:
+            require(isinstance(entry["payloadPath"], str) and entry["payloadPath"].startswith("/"),
+                    "payloadPath должен быть JSON Pointer: " + name)
+
+    exposures = contract.get("exposure")
+    require(isinstance(exposures, list) and exposures, "Для 2.3 нужен непустой массив exposure")
+    seen_exp = set()
+    covered_claims = set()
+    for item in exposures:
+        require(isinstance(item, dict) and _nonblank(item.get("id")) and item["id"] not in seen_exp,
+                "id элементов exposure должны быть непустыми и уникальными")
+        seen_exp.add(item["id"])
+        kind = item.get("kind")
+        require(kind in EXPOSURE_KINDS, "Неизвестный kind exposure: " + str(kind))
+        require(_nonblank(item.get("locator")) and _nonblank(item.get("command")),
+                "Укажите locator и command для exposure " + item["id"])
+        require("/opt/proof/check" not in item["command"], "exposure.command не должен вызывать процедуру проверки")
+        for key in ("badCommand", "startCommand", "readyCommand", "cleanupCommand"):
+            if key in item:
+                require(_nonblank(item[key]), key + " не должен быть пустым: " + item["id"])
+            if key in ("badCommand",) and "/opt/proof/check" in item.get(key, ""):
+                raise ValueError("exposure.badCommand не должен вызывать процедуру проверки")
+        if kind == "http-endpoint" and "startCommand" in item:
+            require(_nonblank(item.get("readyCommand")),
+                    "http-endpoint со startCommand требует readyCommand: " + item["id"])
+        if "bootTimeoutSec" in item:
+            require(type(item["bootTimeoutSec"]) is int and 10 <= item["bootTimeoutSec"] <= 600,
+                    "bootTimeoutSec должен быть от 10 до 600")
+        linked = item.get("claims")
+        require(isinstance(linked, list) and linked and len(set(linked)) == len(linked) and set(linked) <= ids,
+                "exposure.claims содержит неизвестные или повторные критерии: " + item["id"])
+        covered_claims.update(linked)
+        if kind in JSON_EXPOSURE_KINDS or "responseSchema" in item:
+            require(isinstance(item.get("responseSchema"), dict),
+                    "Для " + kind + " обязателен responseSchema: " + item["id"])
+        if "responseSchema" in item:
+            validate_schema_definition(item["responseSchema"])
+        if "symbols" in item:
+            require(isinstance(item["symbols"], list) and item["symbols"] and all(_nonblank(s) for s in item["symbols"]),
+                    "symbols должен быть непустым массивом строк: " + item["id"])
+        if kind == "library-api":
+            justification = item.get("libraryScopeJustification")
+            require(_nonblank(justification) and len(justification.strip()) >= 40,
+                    "library-api требует libraryScopeJustification (не менее 40 символов): " + item["id"])
+        inspect = item.get("inspect")
+        require(isinstance(inspect, dict) and _nonblank(inspect.get("summary"))
+                and isinstance(inspect.get("steps"), list) and inspect["steps"]
+                and all(_nonblank(s) for s in inspect["steps"]),
+                "Заполните inspect.summary и inspect.steps для exposure " + item["id"])
+        require(_valid_inspect_url_or_command(inspect.get("url"))
+                and _valid_inspect_url_or_command(inspect.get("replayCommand")),
+                "inspect.url/replayCommand не должны содержать секреты: " + item["id"])
+    require(covered_claims == ids, "Есть критерии без покрывающего exposure: "
+            + ", ".join(sorted(ids - covered_claims)))
+
+    validate_optional_common(contract)
+    boot = contract.get("bootSmoke")
+    if boot is not None:
+        require(isinstance(boot, dict) and _nonblank(boot.get("command")), "bootSmoke требует command")
+        for key in ("startCommand", "readyCommand", "cleanupCommand"):
+            if key in boot:
+                require(_nonblank(boot[key]), "bootSmoke." + key + " не должен быть пустым")
+        if "bootTimeoutSec" in boot:
+            require(type(boot["bootTimeoutSec"]) is int and 10 <= boot["bootTimeoutSec"] <= 600,
+                    "bootTimeoutSec должен быть от 10 до 600")
+
+    registry = contract.get("migrationRegistry")
+    if registry is not None:
+        require(isinstance(registry, dict) and _nonblank(registry.get("registry")),
+                "migrationRegistry требует registry")
+        require(registry["registry"] in contract.get("allowed", [])
+                and registry["registry"] in (contract.get("requiredWritable") or []),
+                "migrationRegistry.registry должен входить в allowed и requiredWritable")
+    has_sql_create = any(isinstance(p, str) and p.endswith(".sql") for p in (contract.get("create") or []))
+    mig = contract.get("migrationChecks")
+    if registry is not None or has_sql_create:
+        require(isinstance(mig, dict) and all(isinstance(mig.get(k), dict)
+                and _nonblank(mig[k].get("name")) and _nonblank(mig[k].get("command")) for k in ("clean", "upgrade")),
+                "При добавлении миграций обязателен migrationChecks с командами clean и upgrade")
+    if mig is not None:
+        require(isinstance(mig, dict) and set(mig) == {"clean", "upgrade"}
+                and all(isinstance(mig.get(k), dict) and _nonblank(mig[k].get("name"))
+                        and _nonblank(mig[k].get("command")) and "/opt/proof/check" not in mig[k]["command"]
+                        for k in ("clean", "upgrade")), "Неверный migrationChecks")
+        require(mig["clean"]["command"].strip() != mig["upgrade"]["command"].strip(),
+                "Команды migrationChecks clean и upgrade должны различаться")
+
+
+def validate_v23_receipts(state, root, evidence, contract):
+    rev = state["candidate"]["revision"]
+    ref = state.get("exposureChecks")
+    require(isinstance(ref, dict) and ref.get("revision") == rev and ref.get("passed") is True,
+            "Нет подтверждённой квитанции exposureChecks текущей редакции")
+    evidence(ref, rev)
+    payload = load(root / ref["path"])
+    require(isinstance(payload, dict) and payload.get("revision") == rev
+            and isinstance(payload.get("results"), list) and isinstance(payload.get("badControl"), list),
+            "Неполный файл квитанции exposureChecks")
+    for item in contract["exposure"]:
+        rows = [r for r in payload["results"] if isinstance(r, dict) and r.get("id") == item["id"]]
+        require(rows and all(r.get("passed") is True for r in rows),
+                "exposure не подтверждён кандидатом: " + item["id"])
+        if "responseSchema" in item:
+            require(all(r.get("schemaValid") is True for r in rows),
+                    "Ответ exposure не прошёл схему: " + item["id"])
+        bad = [b for b in payload["badControl"] if isinstance(b, dict) and b.get("id") == item["id"]]
+        require(bad and all(b.get("sensitive") is True for b in bad),
+                "Нет чувствительного отрицательного контроля exposure: " + item["id"])
+
+    if "migrationChecks" in contract:
+        mref = state.get("migrationChecks")
+        require(isinstance(mref, dict) and mref.get("revision") == rev and mref.get("passed") is True,
+                "Нет подтверждённой квитанции migrationChecks")
+        evidence(mref, rev)
+        rows = load(root / mref["path"])
+        require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "Неверная квитанция migrationChecks")
+        for kind in ("clean", "upgrade"):
+            cmd = contract["migrationChecks"][kind]["command"]
+            matching = [r for r in rows if r.get("command") == cmd]
+            require(matching and all(r.get("passed") is True for r in matching),
+                    "Проверка миграций не пройдена: " + kind)
 
 
 def archive_version(state):
@@ -349,7 +683,7 @@ def verify_observation(claim, channel, value):
 
 
 def process_incidents(state, root):
-    if archive_version(state) != CURRENT_CONTRACT:
+    if archive_version(state) not in CURRENT_CONTRACTS:
         return []
     application = load(root / state["application"]["path"])
     require(application.get("appliedRevision") == state["candidate"]["revision"], "Применена чужая редакция")
@@ -459,7 +793,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
     validate(state, root)
     verified_chain(state, root)
-    if not historical and archive_version(state) == CURRENT_CONTRACT:
+    if not historical and archive_version(state) in CURRENT_CONTRACTS:
         require(state["contract"]["projectGates"] == project_gates(root), "Изменён проектный минимум")
     summary = series_summary(state, root)
     if historical:
@@ -501,7 +835,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     mode = receipt["mode"]
     require(mode in ("brief", "full") and (mode == "full" or retro_mode(summary, incidents, causes) == "brief"),
             "Требуется полное ретро")
-    if mode == "brief" and archive_version(state) in ("2.1", CURRENT_CONTRACT):
+    if mode == "brief" and archive_version(state) in ("2.1",) + CURRENT_CONTRACTS:
         require(len(text.split()) <= 400, "Краткое ретро превышает 400 слов")
     if mode == "full":
         check_retro(state, root)
@@ -519,7 +853,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
                 for ref in receipt["facts"] for origin in primary), "Нет первичных свидетельств ретро")
     for ref in receipt["facts"]:
         fact(ref)
-    if archive_version(state) == CURRENT_CONTRACT:
+    if archive_version(state) in CURRENT_CONTRACTS:
         check_finding_facts(state, receipt["facts"])
     for rejection in summary["negativeReviews"]:
         require(rejection in text, "Пропущено отрицательное ревью " + rejection)
@@ -650,8 +984,9 @@ def validate(state, root, *, archive=None):
     if STEPS.index(state["step"]) >= 5 and any(
             key in contract for key in ("coverage", "protectedChecks", "regression", "compatibility", "independence")):
         require(contract.get("verificationProfile") == "independent-v1", "Нет профиля independent-v1")
-    require(contract.get("contractVersion", "unversioned") in ("unversioned", "2.1", CURRENT_CONTRACT), "Неизвестная версия контракта")
-    strict = contract.get("contractVersion") == CURRENT_CONTRACT
+    require(contract.get("contractVersion", "unversioned") in ("unversioned", "2.1") + CURRENT_CONTRACTS, "Неизвестная версия контракта")
+    strict = contract.get("contractVersion") in CURRENT_CONTRACTS
+    v23 = contract.get("contractVersion") == "2.3"
     if strict:
         require("sourceTextRef" in contract and "seriesId" in contract and isinstance(contract.get("projectGates"), dict),
                 "Нет источника, серии или проектных гейтов")
@@ -706,7 +1041,7 @@ def validate(state, root, *, archive=None):
         if levels["hidden"]["hostCheck"] == "local-analog" or independence.get("externalValidation") == "local-analog":
             require(independence.get("externalStand") is not True,
                     "Локальный аналог нельзя выдавать за внешний стенд")
-        if contract.get("contractVersion") in ("2.1", CURRENT_CONTRACT) and independence.get("externalStand") is True:
+        if contract.get("contractVersion") in ("2.1",) + CURRENT_CONTRACTS and independence.get("externalStand") is True:
             hidden = levels["hidden"]
             require(hidden["hostCheck"] == "external-stand" and hidden["inputAccess"] == "host"
                     and hidden["oracleIndependent"] and hidden["context"] != levels["open"]["context"],
@@ -809,6 +1144,9 @@ def validate(state, root, *, archive=None):
                 require(set(required) <= set(state.get("candidate", {}).get("paths") or []),
                         "Обязательные файлы контракта не изменены: "
                         + ", ".join(sorted(set(required) - set(state.get("candidate", {}).get("paths") or []))))
+    validate_optional_common(contract)
+    if v23:
+        validate_v23_contract(contract, ids)
     samples = {}
     def observe(cid, channel, value, revision, passed):
         claim = by_id[cid]
@@ -874,6 +1212,13 @@ def validate(state, root, *, archive=None):
                 observe(cid, key, value, rev, result[key]["passed"])
                 if result[key]["passed"]:
                     verify_observation(by_id[cid], key, value)
+                    if v23:
+                        obs_entry = contract.get("observationInterfaces", {}).get(claim_iface := by_id[cid]["observationInterface"])
+                        if isinstance(obs_entry, dict) and "jsonSchema" in obs_entry:
+                            schema_errors = check_schema_value(obs_entry["jsonSchema"],
+                                    observation_payload(obs_entry, value), obs_entry["jsonSchema"])
+                            require(not schema_errors, "Форма ответа интерфейса не соответствует схеме "
+                                    + cid + ": " + (schema_errors[0] if schema_errors else claim_iface))
                 if step >= 6:
                     require(result[key]["passed"] is True, "Проверка не пройдена")
         require(set(state["gates"]) >= {"scope", "secrets", "regression", "antiBypass", "project"}, "Нет гейтов")
@@ -920,6 +1265,8 @@ def validate(state, root, *, archive=None):
                 require(not failed, "Гейт " + name + " объявлен пройденным вопреки файлу результата")
         if strict and contract["projectGates"]:
             verify_required_gates(state, root)
+        if v23:
+            validate_v23_receipts(state, root, evidence, contract)
     if step >= 6:
         review = state["review"]
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
@@ -1203,7 +1550,7 @@ def export_archive(state, root, dest):
                 data = raw if clean == parsed else encoded(clean)
             data = files.setdefault(name, data)
             ref["sha256"] = sha(data)
-        if "decision" in copy and copy.get("contract", {}).get("contractVersion") == CURRENT_CONTRACT:
+        if "decision" in copy and copy.get("contract", {}).get("contractVersion") in CURRENT_CONTRACTS:
             verify_decision(value, root)
             decision = copy["decision"]
             subject = decision_subject(copy)
@@ -1466,7 +1813,7 @@ def report(state):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
     lines.extend(["", "## usage", "", "    " + json.dumps(state.get("usage"), ensure_ascii=False, sort_keys=True)])
-    if archive_version(state) == CURRENT_CONTRACT:
+    if archive_version(state) in CURRENT_CONTRACTS:
         lines.append("Покрытие второго набора — " + state["contract"]["independence"]["levels"]["hidden"]["classification"])
     return "\n".join(lines)
 
@@ -1532,7 +1879,7 @@ def main():
         require(not any((args.check_recorded,args.check_retro,args.check_history,args.verify_archive)),
                 "Не совмещайте решение или продвижение с проверкой записи")
         require(read_only and args.state.name == "state.json" and not args.state.is_symlink()
-                and archive_version(state) == CURRENT_CONTRACT, "Нужна сохранённая редакция текущего контракта")
+                and archive_version(state) in CURRENT_CONTRACTS, "Нужна сохранённая редакция текущего контракта")
         if args.decision_subject:
             require(state["step"] == "verified", "Нет подтверждённой редакции")
             validate(state, root)
@@ -1566,8 +1913,8 @@ def main():
         print("historical", state["step"])
         return
     if args.advance and not args.previous:
-        require(archive_version(state) == CURRENT_CONTRACT, "Новый виток требует contractVersion " + CURRENT_CONTRACT)
-    if args.advance and archive_version(state) == CURRENT_CONTRACT:
+        require(archive_version(state) in CURRENT_CONTRACTS, "Новый виток требует contractVersion " + CURRENT_CONTRACT)
+    if args.advance and archive_version(state) in CURRENT_CONTRACTS:
         if state["contract"].get("projectGates") != project_gates(root):
             if args.previous:
                 record_incident(root, "missing-gate", "Изменён проектный минимум")
@@ -1575,7 +1922,7 @@ def main():
     try:
         step = validate(state, root)
     except ValueError as exc:
-        if args.advance and archive_version(state) == CURRENT_CONTRACT:
+        if args.advance and archive_version(state) in CURRENT_CONTRACTS:
             message = str(exc)
             if state.get("step") == "approved" and ("решени" in message.lower() or "одобрения" in message.lower()):
                 record_incident(root, "wrong-decision", message)

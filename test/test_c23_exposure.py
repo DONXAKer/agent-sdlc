@@ -3,15 +3,18 @@ import copy
 import hashlib
 import json
 import tempfile
+import importlib.util
 import unittest
 from pathlib import Path
-
-import jsonschema
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "implementations/runner-contract/tools/proof_cycle.py"
 SCHEMA = ROOT / "implementations/runner-contract/schemas/agent-sdlc-state-v2.schema.json"
 TOOLS = __import__("runpy").run_path(str(VALIDATOR))
+STATE_SPEC = importlib.util.spec_from_file_location(
+    "state_contract", ROOT / "implementations/runner-contract/tools/state_contract.py")
+STATE_MODULE = importlib.util.module_from_spec(STATE_SPEC)
+STATE_SPEC.loader.exec_module(STATE_MODULE)
 
 
 class C23ExposureTest(unittest.TestCase):
@@ -181,7 +184,10 @@ class C23ExposureTest(unittest.TestCase):
         state = self.build()
         TOOLS["validate"](state, self.slug)
         schema_doc = json.loads(SCHEMA.read_text(encoding="utf-8"))
-        jsonschema.validate(state, schema_doc)
+        self.assertEqual([], STATE_MODULE.schema_errors(state, schema_doc, schema_doc, "$"))
+        broken = copy.deepcopy(state)
+        broken["contract"]["exposure"][0].pop("kind")
+        self.assertTrue(STATE_MODULE.schema_errors(broken, schema_doc, schema_doc, "$"))
 
     def test_claim_without_exposure_rejected(self):
         state = self.build()

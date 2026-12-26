@@ -65,7 +65,15 @@ def fail(where, what):
 
 
 def read(rel):
-    # Прежние словари и таблицы продолжают действовать для витков v1.
+    # Правила этапов v1 проверяем по архиву. В действующих комплектах разрешаем только чтение.
+    stage = re.fullmatch(r"implementations/([^/]+)/skills/sdlc-(intent|explore|ask|plan|chunk|verify|handoff)/SKILL.md", str(rel).replace(chr(92), "/"))
+    if stage:
+        kit, name = stage.groups()
+        active = (ROOT / rel).read_text(encoding="utf-8")
+        if "Не запускай команды этапа" not in active or "sdlc-run" not in active:
+            fail(rel, "архивный этап должен запрещать исполнение и указывать переход на C v2")
+        source = "claude-code" if kit == "claude-code" else "codex"
+        return (ROOT / "archive/v1/skills" / source / (name + ".md")).read_text(encoding="utf-8")
     if rel in ("SDLC.md", "implementation-contract.md"):
         rel = "archive/v1/" + rel
     return (ROOT / rel).read_text(encoding="utf-8")

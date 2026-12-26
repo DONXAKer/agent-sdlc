@@ -8,9 +8,8 @@ description: Запусти или продолжи маршрут C по зад
 
 Прочитай ../sdlc-verify/references/SDLC.md и ../sdlc-verify/references/implementation-contract.md относительно этого навыка.
 Используй ../sdlc-verify/tools/proof_cycle.py. Открой его для сверки полей перед первой записью.
-Если каталог витка существует, прочитай версию до записи. Для v1 используй ../sdlc-verify/references/archive/v1/SDLC.md.
+Если каталог витка существует, прочитай версию до записи. Для v1 разрешено только чтение архива. Остановись до записи и предложи новый виток C v2.
 Для прежнего витка без state.json установи исходную версию по документам. При неопределённости остановись.
-Семь этапных команд разрешены только для продолжения v1.
 
 Для нового витка выбери свободный slug. Создай .sdlc/<slug>/next.json по образцу ../sdlc-verify/tools/state_contract/schemas/initial-v2.json.
 Замени пример фактами задачи. Создавай записи шагов contract → evidencePlan → controls → baseline → candidate → checks → review → verified → approved → applied.

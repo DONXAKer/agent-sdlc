@@ -12,7 +12,7 @@ import tempfile
 import hashlib
 import json
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from decimal import Decimal, InvalidOperation
 
 for _stream in (sys.stdout, sys.stderr):
@@ -600,9 +600,51 @@ def project_gates(root):
             continue  # Обязательное независимое ревью проверяется на следующем шаге.
         command = re.search(r"\x60([^\x60]+)\x60", executor)
         require(command and name not in commands, "Неоднозначный исполнитель обязательного гейта " + name)
-        commands[name] = command[1]
+        value = command[1]
+        current_root = root.parent.parent.resolve()
+        current_slug = root.name
+        for referenced_slug in re.findall(r"(?i)(?:^|[/\\\s])\.sdlc[/\\]([^/\\\s\"']+)", value):
+            require(referenced_slug == current_slug,
+                    f"Гейт {name} ссылается на slug {referenced_slug}, текущий slug {current_slug}. "
+                    "Обновите .sdlc/gates.md для текущего витка и начните новый виток.")
+        for referenced in absolute_command_paths(value):
+            worktree = containing_git_root(referenced)
+            if worktree is not None and worktree != current_root:
+                require(False,
+                        f"Гейт {name} ссылается на другой корень проекта: {worktree}; "
+                        f"текущий корень: {current_root}. Обновите команду в .sdlc/gates.md "
+                        "на путь текущего проекта и начните новый виток.")
+        commands[name] = value
     require(commands, "В gates.md не найден обязательный набор этапа 6")
     return commands
+
+
+def absolute_command_paths(command):
+    """Возвращает абсолютные пути из аргументов команды, сохраняя пути с пробелами."""
+    quoted = re.findall(r'''["']([^"']+)["']''', command)
+    unquoted = re.findall(r'''(?<![\w"'])((?:[A-Za-z]:[\\/]|/)[^\s"'|]+)''', command)
+    values = []
+    for raw in quoted + unquoted:
+        value = raw.rstrip(",;)")
+        if Path(value).is_absolute() or PureWindowsPath(value).is_absolute():
+            if value not in values:
+                values.append(value)
+    return values
+
+
+def containing_git_root(raw_path):
+    """Находит Git-корень существующего абсолютного пути, если путь лежит в репозитории."""
+    try:
+        path = Path(raw_path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not path.exists():
+        return None
+    current = path if path.is_dir() else path.parent
+    for directory in (current, *current.parents):
+        if (directory / ".git").exists():
+            return directory.resolve()
+    return None
 
 
 def gate_command(command):

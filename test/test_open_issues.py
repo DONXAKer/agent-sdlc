@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "test"))
 from test import test_context_evidence as fixtures
 from test.test_issue_regressions import flow
 import chunk_preconditions
@@ -23,6 +24,7 @@ import snapshot_base
 import review_evidence
 import git_operation
 from sdlc_common import diffstat, preparation_checks, readiness_ok
+from archive_skills import archived_skill
 
 spec = importlib.util.spec_from_file_location('primary_review', fixtures.fixtures.TOOLS / 'review-validate.py')
 review_validator = importlib.util.module_from_spec(spec)
@@ -64,7 +66,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
             with self.subTest(variant=variant):
                 skills = ROOT / 'implementations' / variant / 'skills'
                 run = (skills / 'sdlc-run/references/archive/v1/run.md').read_text(encoding='utf-8')
-                explore = (skills / 'sdlc-explore/SKILL.md').read_text(encoding='utf-8')
+                explore = archived_skill(ROOT, variant, 'explore').read_text(encoding='utf-8')
                 for clause in ('Явный выбор в текущем запросе имеет приоритет',
                                'новый свободный skills slug', 'не запускай Agent-SDLC Runner и runner-lite.py',
                                'Если пользователь явно выбрал Runner', 'Если пользователь не выбрал маршрут'):
@@ -72,17 +74,17 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
                 for clause in ('Не меняй маршрут по локальным признакам состояния', '`<slug>-skills`',
                                'Не копируй Runner state', 'не создавай skills slug'):
                     self.assertIn(clause, explore)
-                chunk = (skills / 'sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+                chunk = archived_skill(ROOT, variant, 'chunk').read_text(encoding='utf-8')
                 self.assertIn('На маршруте Runner используй runner-lite.py prepare', chunk)
                 self.assertIn('На прямом маршруте следуй проверкам готовности', chunk)
-                verify = (skills / 'sdlc-verify/SKILL.md').read_text(encoding='utf-8')
+                verify = archived_skill(ROOT, variant, 'verify').read_text(encoding='utf-8')
                 self.assertIn('На маршруте Runner проверь свидетельства через runner-lite.py check', verify)
                 self.assertIn('На прямом маршруте используй attempt-evidence.py verify', verify)
 
     def test_explore_limits_plan_input_and_reports_missing_sources(self):
         for variant in ('codex', 'qwen-code'):
             with self.subTest(variant=variant):
-                path = ROOT / 'implementations' / variant / 'skills/sdlc-explore/SKILL.md'
+                path = archived_skill(ROOT, variant, 'explore')
                 skill = path.read_text(encoding='utf-8')
                 for rule in ('инструкции, историю, intent, карту требований, отчёт и передаваемые фрагменты',
                              'contextWindow - max_tokens - max(10% contextWindow, 4096 токенов)',
@@ -99,7 +101,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
                        'Для правок кода без контента', 'решение владельца'):
             self.assertIn(clause, section)
         for variant in ('claude-code', 'codex', 'cursor', 'kimi-code', 'opencode', 'qwen-code'):
-            skill = ROOT / 'implementations' / variant / 'skills/sdlc-handoff/SKILL.md'
+            skill = archived_skill(ROOT, variant, 'handoff')
             self.assertGreater(skill.read_text(encoding='utf-8').find('До запроса приёмки контентной задачи'), 0)
 
     def test_auxiliary_step_connects_existing_claim_without_closing_it(self):
@@ -264,7 +266,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertIn('Передавай явный выбор маршрута и выбранный slug каждому этапному навыку', run)
         for stage in ('ask', 'chunk', 'explore', 'handoff', 'intent', 'plan', 'retro', 'seed', 'verify'):
             with self.subTest(stage=stage):
-                skill = (skills / f'sdlc-{stage}/SKILL.md').read_text(encoding='utf-8')
+                skill = archived_skill(ROOT, 'codex', stage).read_text(encoding='utf-8')
                 self.assertIn('Следуй явному маршруту и slug, переданным sdlc-run.', skill)
                 self.assertNotIn('остановись и направь продолжение в Runner', skill)
 
@@ -272,7 +274,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         template = (ROOT / 'templates/handoff.template.md').read_text(encoding='utf-8')
         self.assertTrue(template.startswith('<!-- sdlc-template: handoff v5 -->'))
         self.assertIn('### Полный список пунктов приёмки', template)
-        skill = (ROOT / 'implementations/codex/skills/sdlc-handoff/SKILL.md').read_text(encoding='utf-8')
+        skill = archived_skill(ROOT, 'codex', 'handoff').read_text(encoding='utf-8')
         self.assertIn('Существующий `handoff v4` дочитывай без автоматической миграции', skill)
         self.assertNotIn('handoff v4` замени', skill)
 
@@ -422,7 +424,7 @@ class OpenIssueTests(fixtures.ContextEvidenceTests):
         self.assertIn('убери фиксированный путь', result.stdout)
 
     def test_chunk_commands_reuse_verified_evidence_tool(self):
-        skill = (ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+        skill = archived_skill(ROOT, 'claude-code', 'chunk').read_text(encoding='utf-8')
         body = skill.split('Зафиксируй путь совместимой копии как `<attempt-evidence>`', 1)[1]
         self.assertNotIn('python ~/.claude/skills/sdlc-verify/tools/attempt-evidence.py', body)
         for mode in ('compare', 'snapshot', 'baseline', 'prepare', 'write'):
@@ -1229,7 +1231,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
         self.assertIn('нет копии шаблона «plan»', result.stdout)
 
     def test_removed_rule_phrase_is_red(self):
-        skill = self.root / 'implementations' / 'qwen-code' / 'skills' / 'sdlc-explore' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/explore.md'
         text = skill.read_text(encoding='utf-8')
         m = re.search('однократно применяемые артефакты схемы', text, re.I)
         self.assertIsNotNone(m)
@@ -1240,7 +1242,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
 
     def test_inverted_predicate_with_kept_topic_is_red(self):
         # тема правила сохранена, запрет вывернут: гейт обязан ловить предикат, а не только тему
-        skill = self.root / 'implementations' / 'qwen-code' / 'skills' / 'sdlc-explore' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/explore.md'
         text = skill.read_text(encoding='utf-8')
         self.assertIn('не редактируются', text)
         skill.write_text(text.replace('не редактируются', 'допускается править'), encoding='utf-8')
@@ -1250,7 +1252,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
 
     def test_inverted_storage_ban_is_red(self):
         # стем «умозрительн» сохранён, запрет заменён разрешением: гейт обязан ловить инверсию
-        skill = self.root / 'implementations' / 'qwen-code' / 'skills' / 'sdlc-plan' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/plan.md'
         text = skill.read_text(encoding='utf-8')
         self.assertIn('умозрительные имена запрещены', text)
         skill.write_text(text.replace('умозрительные имена запрещены', 'умозрительные имена допускаются'), encoding='utf-8')
@@ -1303,7 +1305,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
 
     def test_skill_without_scenario_rule_is_red(self):
         # #130: правило удалено из скилла verify одной реализации
-        skill = self.root / 'implementations' / 'qwen-code' / 'skills' / 'sdlc-verify' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/verify.md'
         text = skill.read_text(encoding='utf-8')
         self.assertIn('обязательные сценарии', text.casefold())
         skill.write_text(re.sub('обязательные сценарии', 'сценарии приёмки', text, flags=re.I), encoding='utf-8')
@@ -1313,7 +1315,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
 
     def test_scenario_rule_without_predicate_is_red(self):
         # тема сохранена, предикат свежести удалён: гейт сверяет и предикат
-        skill = self.root / 'implementations' / 'codex' / 'skills' / 'sdlc-verify' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/verify.md'
         text = skill.read_text(encoding='utf-8')
         self.assertIn('свежему результату', text)
         skill.write_text(text.replace('свежему результату', 'результату'), encoding='utf-8')
@@ -1369,7 +1371,7 @@ class FormVersionConsistencyTests(unittest.TestCase):
 
     def test_inverted_skill_scenario_rule_is_red(self):
         # тема и первый предикат сохранены, направление правила вывернуто
-        skill = self.root / 'implementations' / 'codex' / 'skills' / 'sdlc-plan' / 'SKILL.md'
+        skill = self.root / 'archive/v1/skills/codex/plan.md'
         text = skill.read_text(encoding='utf-8')
         self.assertIn('Один успешный сценарий составной claim не закрывает', text)
         skill.write_text(text.replace('Один успешный сценарий составной claim не закрывает',
@@ -1506,7 +1508,7 @@ class OneShotSchemaArtifactsTests(unittest.TestCase):
         self.assertEqual(len(self.impls), 6)
         for impl in self.impls:
             for skill in ('sdlc-explore', 'sdlc-plan'):
-                text = (ROOT / f'implementations/{impl}/skills/{skill}/SKILL.md').read_text(encoding='utf-8')
+                text = archived_skill(ROOT, impl, skill).read_text(encoding='utf-8')
                 with self.subTest(impl=impl, skill=skill):
                     self.assertIn('однократно применяемые артефакты схемы', text.casefold())
                     self.assertIn('следующей версии', text)
@@ -1542,14 +1544,14 @@ class StorageNamesFromEvidenceTests(unittest.TestCase):
         readiness = self.sdlc.split('## readiness\n', 1)[1].split('\n## ', 1)[0]
         self.assertIn('создаваемый объект объявлен новым с адресом создаваемого файла схемы', readiness)
         self.assertEqual(len(self.impls), 6)
-        consumers = [f'implementations/{impl}/skills/sdlc-plan/SKILL.md' for impl in self.impls]
-        consumers += ['profiles/guided.md', 'profiles/preparation-v2.md']
-        for rel in consumers:
-            text = (ROOT / rel).read_text(encoding='utf-8')
-            with self.subTest(consumer=rel):
+        consumers = [archived_skill(ROOT, impl, 'plan') for impl in self.impls]
+        consumers += [ROOT / 'profiles/guided.md', ROOT / 'profiles/preparation-v2.md']
+        for path in consumers:
+            text = path.read_text(encoding='utf-8')
+            with self.subTest(consumer=str(path.relative_to(ROOT))):
                 self.assertIn('создаваемый объект объяви новым', text.casefold())
         for impl in self.impls:
-            text = (ROOT / f'implementations/{impl}/skills/sdlc-plan/SKILL.md').read_text(encoding='utf-8')
+            text = archived_skill(ROOT, impl, 'plan').read_text(encoding='utf-8')
             with self.subTest(impl=impl):
                 self.assertIn('[new]', text)
 
@@ -1558,11 +1560,11 @@ class StorageNamesFromEvidenceTests(unittest.TestCase):
         readiness = self.sdlc.split('## readiness\n', 1)[1].split('\n## ', 1)[0]
         self.assertIn('файлом схемы или кодом', readiness)
         self.assertIn('поиском по кодовой базе', self.sdlc)
-        consumers = [f'implementations/{impl}/skills/sdlc-plan/SKILL.md' for impl in self.impls]
-        consumers += ['profiles/guided.md', 'profiles/preparation-v2.md']
-        for rel in consumers:
-            text = (ROOT / rel).read_text(encoding='utf-8')
-            with self.subTest(consumer=rel):
+        consumers = [archived_skill(ROOT, impl, 'plan') for impl in self.impls]
+        consumers += [ROOT / 'profiles/guided.md', ROOT / 'profiles/preparation-v2.md']
+        for path in consumers:
+            text = path.read_text(encoding='utf-8')
+            with self.subTest(consumer=str(path.relative_to(ROOT))):
                 self.assertIn('файла схемы или кода', text.casefold())
 
     def test_example_evidence_covers_every_named_storage_object(self):
@@ -1581,12 +1583,12 @@ class StorageNamesFromEvidenceTests(unittest.TestCase):
     def test_every_plan_skill_carries_the_rule(self):
         self.assertEqual(len(self.impls), 6)
         for impl in self.impls:
-            text = (ROOT / f'implementations/{impl}/skills/sdlc-plan/SKILL.md').read_text(encoding='utf-8')
+            text = archived_skill(ROOT, impl, 'plan').read_text(encoding='utf-8')
             with self.subTest(impl=impl):
                 self.assertIn('имена объектов хранилища', text.casefold())
                 self.assertIn('умозрительн', text.casefold())
                 self.assertIn('files_to_touch', text)
-        claude_plan = (ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md').read_text(encoding='utf-8')
+        claude_plan = archived_skill(ROOT, 'claude-code', 'plan').read_text(encoding='utf-8')
         self.assertIn('имена объектов хранилища подтверждены', claude_plan)
 
 
@@ -1668,7 +1670,7 @@ class MandatoryScenarioTests(unittest.TestCase):
         self.assertEqual(len(self.impls), 6)
         for impl in self.impls:
             for skill, predicate in predicates.items():
-                text = (ROOT / f'implementations/{impl}/skills/{skill}/SKILL.md').read_text(encoding='utf-8').casefold()
+                text = archived_skill(ROOT, impl, skill).read_text(encoding='utf-8').casefold()
                 with self.subTest(impl=impl, skill=skill):
                     self.assertIn('обязательные сценарии', text)
                     self.assertIn(predicate, text)

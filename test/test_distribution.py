@@ -85,8 +85,10 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(text.count('<!-- stage-role:start -->'), 1)
                 self.assertEqual([r for r in roles.values() if r in text], [role])
                 if stage == 'ask':
+                    archive = ROOT / 'archive/v1/skills' / ('claude-code' if client == 'claude-code' else 'codex') / 'ask.md'
+                    archived = archive.read_text(encoding='utf-8')
                     for rule in ('ask_round.py', 'молчание', 'зависимые ветви', 'дословно'):
-                        self.assertIn(rule, text)
+                        self.assertIn(rule, archived)
 
     def snapshot(self):
         return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}

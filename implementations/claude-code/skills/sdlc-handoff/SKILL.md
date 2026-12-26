@@ -25,3 +25,5 @@ allowed-tools: Read, Grep, Glob
 **Останов:** архив недоступен.
 
 **Дальше:** для новой задачи открой sdlc-run.
+Сохранённые инструкции этапа: `../sdlc-run/references/archive/v1/SDLC.md`.
+Инструменты комплекта: `../sdlc-verify/tools`.

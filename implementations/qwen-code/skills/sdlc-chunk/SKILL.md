@@ -10,6 +10,8 @@ description: Справка по архивному этапу chunk. Тольк
 # Архивный этап chunk
 
 Покажи сохранённые результаты и укажи их источники. Отметь отсутствующие сведения. Не запускай команды этапа и не изменяй файлы витка.
+Сохранённые инструкции этапа: `../sdlc-run/references/archive/v1/SDLC.md`.
+Инструменты комплекта: `../sdlc-verify/tools`.
 
 Навыки вызываются как /sdlc-<этап> или инструментом skill по имени sdlc-*.
 Роли вызываются инструментом agent с subagent_type sdlc-claims, sdlc-locator, sdlc-reviewer или sdlc-methodologist.

@@ -6,9 +6,11 @@ from pathlib import Path
 class IntentDraftContractTests(unittest.TestCase):
     def test_supported_skills_cover_the_active_form(self):
         implementations = Path(__file__).resolve().parents[1] / 'implementations'
+        from archive_skills import archived_skill
+        root = implementations.parent
         for client in ('claude-code', 'codex', 'cursor', 'kimi-code', 'opencode', 'qwen-code'):
             with self.subTest(client=client):
-                skill = implementations / client / 'skills/sdlc-intent/SKILL.md'
+                skill = archived_skill(root, client, 'intent')
                 text = skill.read_text(encoding='utf-8')
                 self.assertIn('каждый обязательный раздел активной формы', text)
                 self.assertIn('дословно повторяются', text)

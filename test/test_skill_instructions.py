@@ -31,15 +31,15 @@ class SkillInstructionsTests(unittest.TestCase):
         for variant in ('codex', 'qwen-code'):
             for stage, rules in cases.items():
                 with self.subTest(variant=variant, stage=stage):
-                    path = ROOT / 'implementations' / variant / f'skills/sdlc-{stage}/SKILL.md'
+                    path = ROOT / 'archive/v1/skills/codex' / f'{stage}.md'
                     text = path.read_text(encoding='utf-8')
                     for rule in rules:
                         self.assertIn(rule, text)
 
 
     def test_codex_and_qwen_chunk_rules_match(self):
-        codex = (ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
-        qwen = (ROOT / 'implementations/qwen-code/skills/sdlc-chunk/SKILL.md').read_text(encoding='utf-8')
+        codex = (ROOT / 'archive/v1/skills/codex/chunk.md').read_text(encoding='utf-8')
+        qwen = (ROOT / 'archive/v1/skills/codex/chunk.md').read_text(encoding='utf-8')
         for text in (codex, qwen):
             self.assertIn('Для каждого следующего chunk создай отдельный журнал.', text)
             self.assertIn('Имя `chunk-N.md` не подходит.', text)
@@ -74,8 +74,8 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
         sources = [
             ROOT / 'archive/v1/SDLC.md',
             ROOT / 'review-workflow.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
+            ROOT / 'archive/v1/skills/claude-code/plan.md',
+            ROOT / 'archive/v1/skills/codex/plan.md',
             ROOT / 'implementations/claude-code/agents/sdlc-reviewer.md',
             ROOT / 'implementations/codex/agents/sdlc-reviewer.toml',
             ROOT / 'implementations/cursor/agents/sdlc-reviewer.md',
@@ -92,10 +92,10 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
         sources = [
             ROOT / 'archive/v1/SDLC.md',
             ROOT / 'review-workflow.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-verify/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-verify/SKILL.md',
+            ROOT / 'archive/v1/skills/claude-code/chunk.md',
+            ROOT / 'archive/v1/skills/codex/chunk.md',
+            ROOT / 'archive/v1/skills/claude-code/verify.md',
+            ROOT / 'archive/v1/skills/codex/verify.md',
         ]
         for path in sources:
             with self.subTest(path=str(path.relative_to(ROOT))):
@@ -107,8 +107,8 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
         sources = [
             ROOT / 'archive/v1/SDLC.md',
             ROOT / 'templates/plan.template.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-plan/SKILL.md',
+            ROOT / 'archive/v1/skills/claude-code/plan.md',
+            ROOT / 'archive/v1/skills/codex/plan.md',
         ]
         for path in sources:
             with self.subTest(path=str(path.relative_to(ROOT))):
@@ -119,10 +119,10 @@ class ChunkJournalInstructionsTests(unittest.TestCase):
     def test_environment_failure_does_not_consume_implementation_attempt(self):
         sources = [
             ROOT / 'archive/v1/SDLC.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-chunk/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-chunk/SKILL.md',
-            ROOT / 'implementations/claude-code/skills/sdlc-verify/SKILL.md',
-            ROOT / 'implementations/codex/skills/sdlc-verify/SKILL.md',
+            ROOT / 'archive/v1/skills/claude-code/chunk.md',
+            ROOT / 'archive/v1/skills/codex/chunk.md',
+            ROOT / 'archive/v1/skills/claude-code/verify.md',
+            ROOT / 'archive/v1/skills/codex/verify.md',
         ]
         for path in sources:
             with self.subTest(path=str(path.relative_to(ROOT))):

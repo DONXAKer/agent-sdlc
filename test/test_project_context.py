@@ -89,9 +89,11 @@ class ProjectContextTests(unittest.TestCase):
     def test_lifecycle_instructions(self):
         for tool in TOOLS:
             skills = tool.parents[2]
+            kit = "claude-code" if "claude-code" in str(skills) else "codex"
+            archive = Path(__file__).resolve().parents[1] / "archive/v1/skills" / kit
             for stage, rule in (("intent", "init"), ("explore", "check"), ("verify", "До приёмки карту не меняй"),
                                 ("handoff", "Только после явной приёмки человеком всего витка")):
-                self.assertIn(rule, (skills / f"sdlc-{stage}/SKILL.md").read_text(encoding="utf-8"))
+                self.assertIn(rule, (archive / f"{stage}.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

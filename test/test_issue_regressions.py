@@ -706,7 +706,7 @@ class PlanSymbolTypePlacementTests(unittest.TestCase):
         for path in canon:
             with self.subTest(path=path):
                 self.assertIn(self.MARKER, path.read_text(encoding='utf-8'))
-        skill = ROOT / 'implementations/claude-code/skills/sdlc-plan/SKILL.md'
+        skill = ROOT / 'archive/v1/skills/claude-code/plan.md'
         self.assertIn(self.MARKER, skill.read_text(encoding='utf-8'))
 
 

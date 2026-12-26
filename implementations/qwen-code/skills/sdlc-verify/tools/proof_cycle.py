@@ -1405,7 +1405,7 @@ def transition(old, state, root):
         if before == 6 and step == 4 and any(c.get("approved") is False for c in old["review"]["claims"].values()):
             rejected.append(hashlib.sha256(canonical(old["review"]).encode("utf8")).hexdigest())
         require(state.get("rejectedReviews", []) == rejected, "Изменена история отрицательных ревью")
-    if step == 1 and 2 <= before <= 6:
+    if step == 1 and (before == 1 or 2 <= before <= 6):
         require(state.get("envRetries", 0) == old.get("envRetries", 0)
                 and state.get("reviewCounts", {}) == old.get("reviewCounts", {}), "Сброшены счётчики")
         revise_procedure(old, state)

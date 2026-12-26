@@ -8,6 +8,7 @@ import datetime
 import re
 import os
 import sys
+import subprocess
 import tempfile
 import hashlib
 import json
@@ -1482,6 +1483,33 @@ def check_tree(state, base_root, candidate_root):
     return rev
 
 
+def check_pre_candidate(state, root, paths=None, required_slug=None):
+    """До candidate запрещает правки кода задачи и пути вне текущего контракта."""
+    require(root.name and (root / "state.json").is_file(), "Новый виток не создан")
+    if required_slug:
+        require(root.name == required_slug,
+                f"Новый виток не создан: текущий slug {root.name}, нужен {required_slug}")
+    allowed = list(state["contract"].get("allowed") or [])
+    for path in paths or []:
+        require(path in allowed, f"Путь вне contract.allowed: {path}")
+    if STEPS.index(state["step"]) < STEPS.index("candidate"):
+        project = root.parent.parent
+        status = subprocess.run(
+            ["git", "-C", str(project), "status", "--porcelain", "--untracked-files=all"],
+            capture_output=True, text=True, encoding="utf8", errors="replace")
+        require(status.returncode == 0, "Не удалось проверить рабочее дерево до candidate")
+        dirty = []
+        for line in status.stdout.splitlines():
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            path = path.strip('"')
+            if path and not path.startswith(".sdlc/") and path != ".sdlc":
+                dirty.append(path)
+        require(not dirty, "До candidate запрещены правки кода задачи: " + ", ".join(dirty))
+    return True
+
+
 RETRO_HEADINGS = ("Фон", "Текущее состояние", "Цель", "Анализ", "Контрмеры", "Проверка")
 
 
@@ -1893,6 +1921,9 @@ def main():
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
+    parser.add_argument("--check-pre-candidate", action="store_true")
+    parser.add_argument("--path", action="append", default=[])
+    parser.add_argument("--require-slug")
     parser.add_argument("--check-retro", action="store_true")
     parser.add_argument("--check-completed", action="store_true")
     parser.add_argument("--check-recorded", action="store_true", help="Сверить прошлое завершение без сравнения с текущим HEAD и без регистрации")
@@ -1906,8 +1937,9 @@ def main():
     parser.add_argument("--base", type=Path)
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
-    read_only = not any((args.advance, args.previous, args.check_tree, args.check_completed,
-                         args.export_archive, args.ops_summary, args.series_summary, args.report))
+    read_only = not any((args.advance, args.previous, args.check_tree, args.check_pre_candidate,
+                         args.check_completed, args.export_archive, args.ops_summary, args.series_summary,
+                         args.report))
     if args.restore_archive:
         require(not any((args.promote, args.decision_subject, args.project_gates, args.retro_requirements,
                          args.hidden_receipt)), "Восстанавливайте отдельно")
@@ -1992,6 +2024,11 @@ def main():
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
         check_tree(state, args.base, args.work)
+    if args.check_pre_candidate:
+        require(not args.advance and not args.check_tree, "Проверяйте подготовку candidate отдельно")
+        check_pre_candidate(state, root, args.path, args.require_slug)
+        print("pre-candidate")
+        return
     if args.series_summary:
         require(not args.check_completed and not args.advance and not args.check_retro and not args.check_history,
                 "Запрашивайте сводку отдельно")

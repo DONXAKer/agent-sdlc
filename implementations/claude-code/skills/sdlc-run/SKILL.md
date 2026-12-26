@@ -11,6 +11,8 @@ description: Запусти или продолжи маршрут C по зад
 Если каталог витка существует, прочитай версию до записи. Для v1 разрешено только чтение архива. Остановись до записи и предложи новый виток C v2.
 Для прежнего витка без state.json установи исходную версию по документам. При неопределённости остановись.
 
+Если задача расширяет scope или требует файлы вне текущего contract.allowed, не продолжай прежний каталог и не меняй код. Создай новый slug, зафиксируй sourceTextRef, seriesId и previousRuns с sha256 прежнего state.json, затем contract, evidencePlan, controls и baseline. До шага candidate не меняй код задачи. Перед любой правкой выполни python proof_cycle.py state.json --check-pre-candidate. Если новый виток не создан или путь вне allowed, остановись и сообщи причину.
+
 Для нового витка выбери свободный slug. Создай .sdlc/<slug>/next.json по образцу ../sdlc-verify/tools/state_contract/schemas/initial-v2.json.
 Замени пример фактами задачи. Создавай записи шагов contract → evidencePlan → controls → baseline → candidate → checks → review → verified → approved → applied.
 Проверяй следующую запись командой python proof_cycle.py next.json --previous state.json --advance из каталога витка с полным путём к инструменту.

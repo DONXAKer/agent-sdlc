@@ -42,6 +42,44 @@ def executed_checks(value):
     return None
 
 
+def is_deferred_control(pair):
+    return isinstance(pair, dict) and pair.get("status") == "deferred-to-candidate"
+
+
+def validate_deferred_control(pair, cid, contract, step):
+    require(contract.get("contractVersion") in CURRENT_CONTRACTS,
+            "deferred-to-candidate разрешён только для текущего контракта C v2")
+    require(step < STEPS.index("checks"),
+            "Deferred control не засчитывается как PASS и не разрешает checks")
+    require(isinstance(pair.get("reviewerReason"), str) and pair["reviewerReason"].strip(),
+            "Нет причины рецензента для deferred " + cid)
+    assertions = pair.get("acceptanceAssertions")
+    require(isinstance(assertions, list) and assertions
+            and all(isinstance(item, str) and item.strip() for item in assertions),
+            "Нет будущих assertions для deferred " + cid)
+    extra = set(pair) - {"status", "reviewerReason", "acceptanceAssertions"}
+    require(not extra, "Лишние поля deferred " + cid)
+
+
+def reject_deferred_reclassification(cid, ref, record):
+    require(ref.get("passed") is not True, "Deferred нельзя выдавать при подтверждённой базе " + cid)
+    observations = [record.get("openObservation")]
+    if "hiddenObservation" in record:
+        observations.append(record["hiddenObservation"])
+    for obs in observations:
+        if not isinstance(obs, dict):
+            continue
+        actual = obs.get("actual") if isinstance(obs.get("actual"), dict) else {}
+        require(obs.get("outcome") != "BLOCKED_ENV" and actual.get("outcome") != "BLOCKED_ENV",
+                "BLOCKED_ENV нельзя переклассифицировать в deferred " + cid)
+        require(obs.get("suiteFailedAtStartup") is not True and actual.get("suiteFailedAtStartup") is not True,
+                "Сбой старта нельзя переклассифицировать в deferred " + cid)
+        count = executed_checks(obs)
+        nested = executed_checks(actual) if actual else None
+        require(count != 0 and nested != 0 and actual.get("assertionsRun") != 0,
+                "Нулевой прогон нельзя переклассифицировать в deferred " + cid)
+
+
 def check_control_run(value, cid, good):
     """Контроль доказывает чувствительность только после реального прогона проверки."""
     count = executed_checks(value)
@@ -1233,6 +1271,9 @@ def validate(state, root, *, archive=None):
     if step >= 2:
         require(set(state["controls"]) == ids, "Неполные контроли")
         for cid, pair in state["controls"].items():
+            if is_deferred_control(pair):
+                validate_deferred_control(pair, cid, contract, step)
+                continue
             for kind in ("good", "bad"):
                 evidence(pair[kind])
                 control = load(root / pair[kind]["path"])
@@ -1244,6 +1285,9 @@ def validate(state, root, *, archive=None):
                         check_control_run(control[channel], cid, kind == "good")
                 require(pair[kind]["passed"] is (kind == "good"), "Контроль не различает дефект")
             require(pair["good"]["sha256"] != pair["bad"]["sha256"], "Контроли совпали")
+        if step >= 5:
+            require(not any(is_deferred_control(pair) for pair in state["controls"].values()),
+                    "Deferred control не разрешает acceptance")
     if step >= 3:
         base = state["baseline"]
         require(set(base["results"]) == ids and base["revision"].strip(), "Неполная база")
@@ -1254,6 +1298,8 @@ def validate(state, root, *, archive=None):
             if "hidden" in record:
                 observe(cid, "hidden", record["hiddenObservation"], base["revision"], record["hidden"])
             require(ref["passed"] is (record["open"] and record.get("hidden", False)), "Нет подтверждения базы " + cid)
+            if is_deferred_control(state["controls"][cid]):
+                reject_deferred_reclassification(cid, ref, record)
     if step >= 4:
         rev = state["candidate"]["revision"]
         paths = set(state["candidate"]["paths"])
@@ -1431,6 +1477,22 @@ def transition(old, state, root):
         require(state.get("candidate") == old.get("candidate"), "Повтор среды меняет редакцию")
     for key in ("evidencePlan", "controls", "baseline", "candidate", "evidence", "gates", "review", "decision"):
         if env_retry and key in ("evidence", "gates"):
+            continue
+        if retry and key == "controls":
+            require((state.get("deferred") or {}) == (old.get("deferred") or {}),
+                    "Повтор candidate сохраняет исходные deferred")
+            continue
+        if key == "controls" and before == 4 and step == 5:
+            deferred_saved = {}
+            for cid, pair in old["controls"].items():
+                if is_deferred_control(pair):
+                    deferred_saved[cid] = pair
+                    require(cid in state.get("controls", {}) and not is_deferred_control(state["controls"][cid]),
+                            "После candidate нужны good/bad для " + cid)
+                else:
+                    require(state.get("controls", {}).get(cid) == pair, "Изменена предыдущая запись controls")
+            require((state.get("deferred") or {}) == deferred_saved,
+                    "Сохраните исходные deferred reason и assertions")
             continue
         if key in old and (not retry or key in ("evidencePlan", "controls", "baseline")):
             require(old[key] == state.get(key), "Изменена предыдущая запись " + key)
@@ -1897,6 +1959,14 @@ def report(state):
     lines = ["# " + state["contract"]["task"], "", "Шаг — " + state["step"], ""]
     for claim in state["contract"]["claims"]:
         lines.append("- " + claim["id"] + " · " + claim["status"] + " · " + claim["expected"])
+        control = state.get("controls", {}).get(claim["id"])
+        if is_deferred_control(control):
+            lines.append("  deferred-to-candidate · " + control["reviewerReason"])
+            for assertion in control["acceptanceAssertions"]:
+                lines.append("  assertion · " + assertion)
+        elif claim["id"] in (state.get("deferred") or {}):
+            saved = state["deferred"][claim["id"]]
+            lines.append("  deferred сохранён · " + saved.get("reviewerReason", ""))
     for key in ("candidate", "evidence", "gates", "review", "decision", "application", "budget"):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])

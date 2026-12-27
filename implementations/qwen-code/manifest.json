@@ -96,7 +96,7 @@
     "skills/sdlc-verify/tools/state_contract/schemas/transition-v2.schema.json": "4ca3e5c13d004f1d0fd120ce9daa28055127ecbb80cb708ba4db7a7069a1e3ee",
     "skills/sdlc-verify/tools/state_contract/schemas/verify-review-v1.schema.json": "3f53414022482130b99f7e1be5dc8ef543c38a9f04c97263a657b6b9319f035f",
     "skills/sdlc-verify/tools/verification_runs.py": "bf3da6ff359f6a6d6124c3883cf8cb33e4f40f45783a2d57ed1e187075e8eea6",
-    "test_package.py": "400715bf3dd2827fb9e76162ad2951d8a9ec0e7da40f6cfdeb10a07d52d2e807"
+    "test_package.py": "14d0bb0a6e4c008bcb1bca58a3896c6031f0bdc1ba9f28515425e4ebdd6f5a07"
   },
   "version": "0.1.0"
 }

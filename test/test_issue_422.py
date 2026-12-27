@@ -48,7 +48,7 @@ def corrected_state(old):
 class ProcedureTransitionTest(unittest.TestCase):
     def transition(self, old, state, before=1, after=1):
         with patch.dict(proof_cycle["transition"].__globals__,
-                        {"validate": lambda current, root: before if current is old else after}):
+                        {"validate": lambda current, root, *, historical=False: before if current is old else after}):
             proof_cycle["transition"](old, state, ROOT)
 
     def test_invalid_evidence_plan_can_be_corrected_in_place(self):

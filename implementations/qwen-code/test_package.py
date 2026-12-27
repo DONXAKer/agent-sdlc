@@ -15,7 +15,10 @@ for name, digest in manifest['files'].items():
     assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
 
 skills = list((root / 'skills').glob('*/SKILL.md'))
-assert len(skills) == 11
+archived = {'sdlc-intent', 'sdlc-explore', 'sdlc-ask', 'sdlc-plan',
+            'sdlc-chunk', 'sdlc-verify', 'sdlc-handoff'}
+active = {'sdlc-context', 'sdlc-run', 'sdlc-seed', 'sdlc-retro'}
+assert {skill.parent.name for skill in skills} == archived | active
 for skill in skills:
     text = skill.read_text(encoding='utf-8')
     assert text.startswith('---\n')
@@ -23,7 +26,11 @@ for skill in skills:
     reference = 'process-quality.md' if skill.parent.name in ('sdlc-seed', 'sdlc-retro') else (
         'SDLC.md' if skill.parent.name == 'sdlc-run' else 'archive/v1/SDLC.md')
     assert '../sdlc-run/references/' + reference in text
-    assert 'Общий контракт Qwen Code' in text
+    if skill.parent.name in archived:
+        assert 'Только чтение старых витков.' in text.split('---', 2)[1], skill
+        assert 'Не запускай команды этапа и не изменяй файлы витка.' in text, skill
+    else:
+        assert 'Общий контракт Qwen Code' in text, skill
     assert '/sdlc-' in text
     assert '../sdlc-verify/tools' in text
     assert 'Общий контракт Codex' not in text

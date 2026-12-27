@@ -46,16 +46,18 @@ def is_deferred_control(pair):
     return isinstance(pair, dict) and pair.get("status") == "deferred-to-candidate"
 
 
-def validate_deferred_control(pair, cid, contract, step):
-    require(contract.get("contractVersion") in CURRENT_CONTRACTS,
-            "deferred-to-candidate разрешён только для текущего контракта C v2")
+def validate_deferred_control(pair, cid, contract, step, *, historical=False):
+    version = contract.get("contractVersion")
+    require(version == "2.4" or (historical and version in ("2.2", "2.3")),
+            "deferred-to-candidate разрешён только для контракта C 2.4")
     require(step < STEPS.index("checks"),
             "Deferred control не засчитывается как PASS и не разрешает checks")
     require(isinstance(pair.get("reviewerReason"), str) and pair["reviewerReason"].strip(),
             "Нет причины рецензента для deferred " + cid)
     assertions = pair.get("acceptanceAssertions")
     require(isinstance(assertions, list) and assertions
-            and all(isinstance(item, str) and item.strip() for item in assertions),
+            and all(isinstance(item, str) and item.strip() for item in assertions)
+            and (version != "2.4" or len(assertions) == len(set(assertions))),
             "Нет будущих assertions для deferred " + cid)
     extra = set(pair) - {"status", "reviewerReason", "acceptanceAssertions"}
     require(not extra, "Лишние поля deferred " + cid)
@@ -217,7 +219,7 @@ def series_summary(state, root, *, archive=None):
     builds = {(s.get("runnerBuild") or {}).get("sha", "") + ":" + (s.get("runnerBuild") or {}).get("jarSha256", "")
               for _, s in runs if isinstance(s.get("runnerBuild"), dict) and (s.get("runnerBuild") or {}).get("sha")}
     if len(builds) > 1:
-        if contract.get("contractVersion") == "2.3":
+        if contract.get("contractVersion") in ("2.3", "2.4"):
             raise ValueError("Серия содержит витки на разных сборках Runner")
         summary["mixedRunnerBuild"] = True
     return summary
@@ -254,8 +256,8 @@ def revise_procedure(old, state):
             "Сбросьте статусы требований")
 
 
-CURRENT_CONTRACT = "2.2"
-CURRENT_CONTRACTS = ("2.2", "2.3")
+CURRENT_CONTRACT = "2.4"
+CURRENT_CONTRACTS = ("2.2", "2.3", "2.4")
 SCHEMA_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 SCHEMA_META = {"title", "description", "$comment"}
 SCHEMA_ASSERTIONS = {
@@ -457,7 +459,7 @@ def validate_optional_common(contract):
 def validate_v23_contract(contract, ids):
     used = {c["observationInterface"] for c in contract["claims"]}
     declared = contract.get("observationInterfaces")
-    require(isinstance(declared, dict), "Для 2.3 нужен объект observationInterfaces")
+    require(isinstance(declared, dict), "Для 2.3 и 2.4 нужен объект observationInterfaces")
     require(set(declared) == used, "observationInterfaces должен точно покрывать интерфейсы критериев")
     for name, entry in declared.items():
         require(isinstance(entry, dict), "Запись observationInterfaces обязана быть объектом: " + name)
@@ -476,7 +478,7 @@ def validate_v23_contract(contract, ids):
                     "payloadPath должен быть JSON Pointer: " + name)
 
     exposures = contract.get("exposure")
-    require(isinstance(exposures, list) and exposures, "Для 2.3 нужен непустой массив exposure")
+    require(isinstance(exposures, list) and exposures, "Для 2.3 и 2.4 нужен непустой массив exposure")
     seen_exp = set()
     covered_claims = set()
     for item in exposures:
@@ -1094,7 +1096,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
         require(contract.get("verificationProfile") == "independent-v1", "Нет профиля independent-v1")
     require(contract.get("contractVersion", "unversioned") in ("unversioned", "2.1") + CURRENT_CONTRACTS, "Неизвестная версия контракта")
     strict = contract.get("contractVersion") in CURRENT_CONTRACTS
-    v23 = contract.get("contractVersion") == "2.3"
+    v23 = contract.get("contractVersion") in ("2.3", "2.4")
     if strict:
         require("sourceTextRef" in contract and "seriesId" in contract and isinstance(contract.get("projectGates"), dict),
                 "Нет источника, серии или проектных гейтов")
@@ -1289,9 +1291,21 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
         require(set(state["controls"]) == ids, "Неполные контроли")
         for cid, pair in state["controls"].items():
             if is_deferred_control(pair):
-                validate_deferred_control(pair, cid, contract, step)
+                validate_deferred_control(pair, cid, contract, step, historical=historical or stored_plan)
+                if contract.get("contractVersion") == "2.4" and step >= STEPS.index("candidate"):
+                    require(by_id[cid]["status"] in ("UNVERIFIED", "REFUTED", "INCONCLUSIVE"),
+                            "Нельзя отложить контроль для " + by_id[cid]["status"] + " " + cid)
                 continue
+            require(isinstance(pair, dict) and "good" in pair and "bad" in pair, "Нужны good и bad контроли")
+            if "deferred" in pair:
+                require(step >= STEPS.index("checks") and is_deferred_control(pair["deferred"]),
+                        "Нет исходного отложенного контроля " + cid)
+                validate_deferred_control(pair["deferred"], cid, contract, STEPS.index("candidate"))
             for kind in ("good", "bad"):
+                if step >= STEPS.index("checks") and contract.get("contractVersion") == "2.4":
+                    require(isinstance(pair[kind], dict)
+                            and pair[kind].get("revision") == state.get("candidate", {}).get("revision"),
+                            "После candidate контроль " + kind + " должен проверять редакцию кандидата " + cid)
                 evidence(pair[kind])
                 control = load(root / pair[kind]["path"])
                 for channel in ("open", "hidden"):
@@ -1389,7 +1403,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
                 require(not failed, "Гейт " + name + " объявлен пройденным вопреки файлу результата")
         if strict and contract["projectGates"]:
             verify_required_gates(state, root)
-        if v23:
+        if v23 and (not historical or contract.get("contractVersion") == "2.4" or "exposureChecks" in state):
             validate_v23_receipts(state, root, evidence, contract, historical=historical)
     if step >= 6:
         review = state["review"]
@@ -1453,11 +1467,11 @@ def parse(text):
 
 
 def transition(old, state, root, *, historical=False, replay=False):
-    if old.get("step") == "evidencePlan" and (replay or state.get("step") == "evidencePlan"):
+    if replay or old.get("step") == state.get("step") == "evidencePlan":
         before = validate(old, root, historical=historical, stored_plan=True)
     else:
         before = validate(old, root, historical=historical)
-    if replay and state.get("step") == "evidencePlan":
+    if replay:
         step = validate(state, root, historical=historical, stored_plan=True)
     else:
         step = validate(state, root, historical=historical)
@@ -1501,24 +1515,56 @@ def transition(old, state, root, *, historical=False, replay=False):
     for key in ("evidencePlan", "controls", "baseline", "candidate", "evidence", "gates", "review", "decision"):
         if env_retry and key in ("evidence", "gates"):
             continue
-        if retry and key == "controls":
-            require((state.get("deferred") or {}) == (old.get("deferred") or {}),
-                    "Повтор candidate сохраняет исходные deferred")
-            continue
-        if key == "controls" and before == 4 and step == 5:
-            deferred_saved = {}
-            for cid, pair in old["controls"].items():
-                if is_deferred_control(pair):
-                    deferred_saved[cid] = pair
-                    require(cid in state.get("controls", {}) and not is_deferred_control(state["controls"][cid]),
-                            "После candidate нужны good/bad для " + cid)
+        if key == "controls" and (historical or replay) and state["contract"].get("contractVersion") in ("2.2", "2.3"):
+            # В прежних архивах причина отсрочки записана на верхнем уровне.
+            if retry:
+                require((state.get("deferred") or {}) == (old.get("deferred") or {}),
+                        "Повтор candidate сохраняет исходные deferred")
+                continue
+            if before == 4 and step == 5:
+                saved = {}
+                for cid, pair in old["controls"].items():
+                    if is_deferred_control(pair):
+                        saved[cid] = pair
+                        require(cid in state["controls"] and not is_deferred_control(state["controls"][cid]),
+                                "После candidate нужны good/bad для " + cid)
+                    else:
+                        require(state["controls"].get(cid) == pair, "Изменена предыдущая запись controls")
+                require((state.get("deferred") or {}) == saved, "Изменена причина отложенного контроля")
+                continue
+        resolving_controls = (key == "controls" and before == STEPS.index("candidate")
+                              and step == STEPS.index("checks")
+                              and state["contract"].get("contractVersion") == "2.4")
+        retrying_deferred = (key == "controls" and retry and step == STEPS.index("candidate")
+                             and before >= STEPS.index("checks")
+                             and any(isinstance(item, dict) and isinstance(item.get("deferred"), dict)
+                                     for item in old.get("controls", {}).values()))
+        if retrying_deferred:
+            require(set(old[key]) == set(state[key]), "Изменён состав control claims")
+            for cid, previous_control in old[key].items():
+                original_deferred = previous_control.get("deferred")
+                if original_deferred is not None:
+                    require(state[key][cid] == original_deferred,
+                            "Повтор candidate должен вернуть исходный deferred-контроль " + cid)
                 else:
-                    require(state.get("controls", {}).get(cid) == pair, "Изменена предыдущая запись controls")
-            require((state.get("deferred") or {}) == deferred_saved,
-                    "Сохраните исходные deferred reason и assertions")
-            continue
-        if key in old and (not retry or key in ("evidencePlan", "controls", "baseline")):
-            require(old[key] == state.get(key), "Изменена предыдущая запись " + key)
+                    require(state[key][cid] == previous_control,
+                            "Изменён ранее проверенный контроль " + cid)
+        if key in old and not resolving_controls and (not retry or key in ("evidencePlan", "controls", "baseline")):
+            if not retrying_deferred:
+                require(old[key] == state.get(key), "Изменена предыдущая запись " + key)
+        if resolving_controls:
+            require(set(old[key]) == set(state[key]), "Изменён состав control claims")
+            for cid, previous_control in old[key].items():
+                if previous_control.get("status") == "deferred-to-candidate":
+                    require(state[key][cid].get("deferred") == previous_control,
+                            "Изменена причина или assertions отложенного контроля " + cid)
+                else:
+                    # Разрешаем обновить лишь свидетельства, полученные на другой редакции.
+                    fixed_pair = dict(previous_control)
+                    for kind in ("good", "bad"):
+                        if previous_control[kind]["revision"] != state["candidate"]["revision"]:
+                            fixed_pair[kind] = state[key][cid][kind]
+                    require(state[key][cid] == fixed_pair, "Изменён ранее проверенный контроль " + cid)
     if step == 4:
         require(not any(k in state for k in ("evidence", "gates", "review", "decision", "application")),
                 "Перед проверкой новой редакции удалите результаты предыдущей")
@@ -1988,9 +2034,11 @@ def report(state):
             for assertion in control["acceptanceAssertions"]:
                 lines.append("  assertion · " + assertion)
         elif claim["id"] in (state.get("deferred") or {}):
-            saved = state["deferred"][claim["id"]]
+            lines.append("  deferred сохранён · " + state["deferred"][claim["id"]].get("reviewerReason", ""))
+        elif isinstance(control, dict) and "deferred" in control:
+            saved = control["deferred"]
             lines.append("  deferred сохранён · " + saved.get("reviewerReason", ""))
-    for key in ("candidate", "evidence", "gates", "review", "decision", "application", "budget"):
+    for key in ("controls", "candidate", "evidence", "gates", "review", "decision", "application", "budget"):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
     lines.extend(["", "## usage", "", "    " + json.dumps(state.get("usage"), ensure_ascii=False, sort_keys=True)])

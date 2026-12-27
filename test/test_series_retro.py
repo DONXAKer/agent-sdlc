@@ -29,6 +29,15 @@ class SeriesTest(unittest.TestCase):
         self.state["contract"]["claims"][0]["status"] = "PROVEN"
         self.state.update(previousRuns=[], reviewCounts={"new": 1})
         self.state["evidencePlan"]["format"]["postcondition"] = dict(file="probe", lines=[41])
+        exposure = self.state["contract"].get("exposure", [])
+        revision = self.state["candidate"]["revision"]
+        exposure_ref = dict(path="exposure.json", sha256="", revision=revision, passed=True)
+        self.state["exposureChecks"] = exposure_ref
+        fixture.store(exposure_ref, {
+            "revision": revision,
+            "results": [dict(id=item["id"], passed=True, schemaValid=True) for item in exposure],
+            "badControl": [dict(id=item["id"], sensitive=True, resultObserved=True, passedOnBad=False) for item in exposure],
+        })
         for kind, ref in self.state["controls"]["format"].items():
             pair = tools["load"](self.root / ref["path"])
             for value in pair.values():
@@ -48,6 +57,19 @@ class SeriesTest(unittest.TestCase):
         self.bind_decision()
         self.store(self.state["application"], {"appliedRevision":"new"})
         tools["validate"](self.state, self.root)
+
+    def test_only_historical_v23_can_lack_exposure_receipt(self):
+        legacy = deepcopy(self.state)
+        legacy["contract"]["contractVersion"] = "2.3"
+        legacy.pop("exposureChecks")
+        with self.assertRaisesRegex(ValueError, "exposureChecks"):
+            tools["validate"](legacy, self.root)
+        tools["validate"](legacy, self.root, historical=True)
+
+        current = deepcopy(self.state)
+        current.pop("exposureChecks")
+        with self.assertRaisesRegex(ValueError, "exposureChecks"):
+            tools["validate"](current, self.root)
 
     def bind_decision(self):
         subject = tools["decision_subject"](self.state)
@@ -403,7 +425,8 @@ class SeriesTest(unittest.TestCase):
         entry, current = root / "next.json", root / "state.json"
         state = tools["load"](TEMPLATE)
         state["contract"]["independence"]["externalValidation"] = "local-analog"
-        stages = ((), ("evidencePlan",), ("controls",), ("baseline",), ("candidate", "attempts"),
+        stages = ((), ("evidencePlan",), ("controls",), ("baseline",),
+                  ("candidate", "attempts", "exposureChecks"),
                   ("evidence","gates"), ("review","reviewCounts"), (), ("decision",), ("application",))
         for step, fields in zip(tools["STEPS"], stages, strict=True):
             state["step"] = step
@@ -544,7 +567,8 @@ class SeriesTest(unittest.TestCase):
         entry, current = root / "next.json", root / "state.json"
         state = tools["load"](TEMPLATE)
         state["contract"]["independence"]["externalValidation"] = "local-analog"
-        stages = ((), ("evidencePlan",), ("controls",), ("baseline",), ("candidate", "attempts"),
+        stages = ((), ("evidencePlan",), ("controls",), ("baseline",),
+                  ("candidate", "attempts", "exposureChecks"),
                   ("evidence", "gates"), ("review", "reviewCounts"), (), ("decision",), ("application",))
         for step, fields in zip(tools["STEPS"], stages, strict=True):
             state["step"] = step

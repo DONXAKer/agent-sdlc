@@ -2,7 +2,7 @@
   "schema_version": "agent-sdlc/state/v2",
   "step": "contract",
   "contract": {
-    "contractVersion": "2.2",
+    "contractVersion": "2.4",
     "projectGates": {},
     "task": "Уточнить описание формата",
     "allowed": [
@@ -103,7 +103,33 @@
           ]
         }
       }
-    }
+    },
+    "observationInterfaces": {
+      "document": {
+        "environment": [
+          "Python unittest"
+        ],
+        "description": "Проверь формат документа через публичный валидатор и сверь структурированный результат."
+      }
+    },
+    "exposure": [
+      {
+        "id": "proof-cycle-validator",
+        "kind": "job",
+        "locator": "proof_cycle.validate",
+        "command": "python -m unittest test.test_proof_v2",
+        "claims": [
+          "format"
+        ],
+        "inspect": {
+          "summary": "Сверь результат валидатора с отчётом теста.",
+          "steps": [
+            "Запусти выбранный тест.",
+            "Проверь результат утверждения."
+          ]
+        }
+      }
+    ]
   },
   "attempts": [],
   "budget": {

@@ -342,15 +342,22 @@ def preview(root=ROOT):
 
 
 def _proof_cycle_contract(data):
-    """Верни редакцию proof_cycle.py: 2.2, если файл объявляет CURRENT_CONTRACT."""
+    """Верни объявленную версию контракта proof_cycle.py."""
     if data is None:
         return None
     text = data.decode('utf-8', errors='replace') if isinstance(data, (bytes, bytearray)) else str(data)
-    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in text else '2.0'
+    match = re.search(r'CURRENT_CONTRACT = ["\'](\d+\.\d+)["\']', text)
+    return match.group(1) if match else None
+
+
+def _contract_version_key(version):
+    if version is None:
+        return None
+    return tuple(int(part) for part in version.split('.'))
 
 
 def _guard_c_v22_kits(root, desired, changes, removed):
-    """Не подменяй комплект C v2.2 редакцией без contractVersion 2.2."""
+    """Не понижай установленный validator при синхронизации дистрибуции."""
     for path in list(changes) + list(removed):
         if path.name != 'proof_cycle.py':
             continue
@@ -359,12 +366,11 @@ def _guard_c_v22_kits(root, desired, changes, removed):
             continue
         installed = _proof_cycle_contract(current.read_bytes())
         incoming = _proof_cycle_contract(desired.get(path))
-        if installed == '2.2' and incoming != '2.2':
+        if installed and (incoming is None or _contract_version_key(incoming) < _contract_version_key(installed)):
             raise ValueError(
-                'В комплекте ' + path.as_posix() + ' установлен proof_cycle.py C v2.2, '
-                'а синхронизация из текущей ветки не содержит contractVersion 2.2. '
-                'Запись остановлена, чтобы не смешать версии файлов. '
-                'Пока C v2.2 не влита в main, источник инструментов C v2.2 — ветка sdlc/retro-four-integration.'
+                'В комплекте ' + path.as_posix() + ' установлен proof_cycle.py C v' + installed + ', '
+                'а синхронизация предлагает версию ' + (incoming or 'без номера') + '. '
+                'Запись остановлена, чтобы не понизить контракт установленного валидатора.'
             )
 
 

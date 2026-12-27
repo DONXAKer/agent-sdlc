@@ -90,14 +90,24 @@ def contract(path):
     file = Path(path)
     if not file.is_file():
         return None
-    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in file.read_text(encoding='utf-8', errors='replace') else '2.0'
+    for line in file.read_text(encoding='utf-8', errors='replace').splitlines():
+        if line.startswith('CURRENT_CONTRACT = '):
+            return line.split('=', 1)[1].strip().strip('"').strip("'")
+    return '2.0'
+
+def version_key(version):
+    if version is None:
+        return None
+    try:
+        return tuple(int(part) for part in version.split('.'))
+    except ValueError:
+        return None
 
 installed, incoming = contract(sys.argv[1]), contract(sys.argv[2])
-if installed == '2.2' and incoming != '2.2':
+if installed and (version_key(installed) is None or version_key(incoming) is None or version_key(incoming) < version_key(installed)):
     sys.stderr.write(
-        'Установлен proof_cycle.py C v2.2, а комплект не содержит contractVersion 2.2. '
-        'Обновление остановлено, чтобы не откатить инструмент и не смешать версии. '
-        'Пока C v2.2 не влита в main, источник — ветка sdlc/retro-four-integration.\n'
+        'Установлен proof_cycle.py C v' + installed + ', а входящий комплект имеет версию '
+        + (incoming or 'без номера') + '. Обновление остановлено, чтобы не понизить контракт.\n'
     )
     raise SystemExit(2)
 PY

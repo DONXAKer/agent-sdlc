@@ -373,6 +373,9 @@ class C23ExposureTest(unittest.TestCase):
         state["runnerBuild"] = {"sha": "build-B", "jarSha256": "bb"}
         with self.assertRaisesRegex(ValueError, "сборках Runner"):
             TOOLS["series_summary"](state, self.slug)
+        state["contract"]["contractVersion"] = "2.4"
+        with self.assertRaisesRegex(ValueError, "сборках Runner"):
+            TOOLS["series_summary"](state, self.slug)
         state["contract"]["contractVersion"] = "2.2"
         summary = TOOLS["series_summary"](state, self.slug)
         self.assertTrue(summary["mixedRunnerBuild"])

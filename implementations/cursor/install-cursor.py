@@ -40,7 +40,19 @@ def plain_path(base, name):
 def proof_cycle_contract(path):
     if not path.is_file():
         return None
-    return '2.2' if 'CURRENT_CONTRACT = "2.2"' in path.read_text(encoding='utf-8', errors='replace') else '2.0'
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("CURRENT_CONTRACT = "):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return "2.0"
+
+
+def contract_version_key(version):
+    if version is None:
+        return None
+    try:
+        return tuple(int(part) for part in version.split("."))
+    except ValueError:
+        return None
 
 
 def unfinished_c_v22(project):
@@ -66,13 +78,15 @@ def unfinished_c_v22(project):
 def refuse_incompatible_update(installed, incoming, project=None):
     current = proof_cycle_contract(installed)
     nxt = proof_cycle_contract(incoming)
-    if current == '2.2' and nxt != '2.2':
+    if current and (contract_version_key(current) is None or contract_version_key(nxt) is None
+                    or contract_version_key(nxt) < contract_version_key(current)):
         raise ValueError(
-            'Установлен proof_cycle.py C v2.2, а комплект не содержит contractVersion 2.2. '
-            'Обновление остановлено, чтобы не откатить инструмент и не смешать версии. '
-            'Пока C v2.2 не влита в main, источник — ветка sdlc/retro-four-integration.'
+            'Установлен proof_cycle.py C v' + current + ', а входящий комплект имеет версию '
+            + (nxt or 'без номера') + '. Обновление остановлено, чтобы не понизить контракт.'
         )
-    if project is not None and nxt != '2.2' and unfinished_c_v22(project):
+    if project is not None and (nxt is None or contract_version_key(nxt) is None
+                                or contract_version_key(nxt) < contract_version_key('2.2')) \
+            and unfinished_c_v22(project):
         raise ValueError(
             'В проекте есть незавершённый виток C v2.2. '
             'Обновление комплекта без contractVersion 2.2 остановлено.'

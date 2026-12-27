@@ -720,6 +720,32 @@ def git_candidate_warning(commands):
             "на ветке витка. SHA-256 файлового снимка эту редакцию не заменяет.")
 
 
+def external_validation_plan(independence):
+    """Описывает ожидаемую внешнюю или локальную проверку до фиксации контракта."""
+    independence = independence or {}
+    status = independence.get("externalValidation")
+    stand = independence.get("externalStand") is True
+    if status == "local-analog":
+        return dict(status=status, expectedCheck="local-stand",
+                    evidenceFrom="local-host",
+                    blocksVerified=False,
+                    summary="Локальный стенд: свидетельство даёт этот хост. Реальный сервер на этой машине не является внешним стендом.")
+    if status == "pending":
+        return dict(status=status, expectedCheck="external-stand" if stand else "external-validation",
+                    evidenceFrom="independent-external-stand",
+                    blocksVerified=True,
+                    summary="Ожидается внешняя проверка. Свидетельство даёт независимый внешний стенд. "
+                            "Шаг verified блокируется, пока статус не станет passed. "
+                            "Штатное завершение: получить свидетельство внешнего стенда и записать externalValidation: passed.")
+    if status == "passed":
+        return dict(status=status, expectedCheck="external-stand",
+                    evidenceFrom="independent-external-stand",
+                    blocksVerified=False,
+                    summary="Внешняя проверка подтверждена. Сохрани свидетельство независимого стенда.")
+    return dict(status=status, expectedCheck="unknown", evidenceFrom="unknown",
+                blocksVerified=False, summary="Укажи externalValidation: local-analog, pending или passed.")
+
+
 def live_git_project(root):
     root = Path(root)
     if root.parent.name != ".sdlc":
@@ -2106,6 +2132,7 @@ def main():
     parser.add_argument("state", type=Path, nargs="?")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--project-gates", action="store_true")
+    actions.add_argument("--external-validation", action="store_true")
     actions.add_argument("--decision-subject", action="store_true")
     actions.add_argument("--retro-requirements", action="store_true")
     actions.add_argument("--promote", metavar="BRANCH")
@@ -2136,8 +2163,8 @@ def main():
                          args.check_completed, args.export_archive, args.ops_summary, args.series_summary,
                          args.report))
     if args.restore_archive:
-        require(not any((args.promote, args.decision_subject, args.project_gates, args.retro_requirements,
-                         args.hidden_receipt)), "Восстанавливайте отдельно")
+        require(not any((args.promote, args.decision_subject, args.project_gates, args.external_validation,
+                         args.retro_requirements, args.hidden_receipt)), "Восстанавливайте отдельно")
         require(read_only and args.work and not args.verify_archive and not args.check_recorded
                 and not args.check_retro and not args.check_history, "Нужен отдельный пустой каталог --work")
         print(restore_archive(args.restore_archive, args.work)["step"])
@@ -2155,6 +2182,14 @@ def main():
         if warning:
             print(warning, file=sys.stderr)
         print(json.dumps(gates, ensure_ascii=False, indent=2))
+        return
+    if args.external_validation:
+        require(read_only, "Запрашивайте внешнюю проверку отдельно")
+        state = load(args.state)
+        plan = external_validation_plan(state.get("contract", {}).get("independence"))
+        if plan.get("blocksVerified"):
+            print(plan["summary"], file=sys.stderr)
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
     state = load(args.state)
     if args.retro_requirements:

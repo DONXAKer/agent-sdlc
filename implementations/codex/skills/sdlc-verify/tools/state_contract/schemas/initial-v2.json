@@ -52,7 +52,7 @@
     ],
     "independence": {
       "profile": "isolated",
-      "externalValidation": "pending",
+      "externalValidation": "local-analog",
       "externalStand": false,
       "levels": {
         "open": {

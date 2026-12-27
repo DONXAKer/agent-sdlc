@@ -78,6 +78,7 @@ class Issue366Test(ProofTest):
         subprocess.run([sys.executable, str(TOOL), str(entry), "--advance"], check=True)
         data = json.loads(current.read_text(encoding="utf8"))
         data.update(step="evidencePlan", evidencePlan=self.s["evidencePlan"])
+        data["evidencePlan"]["format"]["postcondition"] = {"id": "format"}
         entry.write_text(json.dumps(data), encoding="utf8")
         subprocess.run([sys.executable, str(TOOL), str(entry), "--previous", str(current), "--advance"], check=True)
         records = list((self.root / "history").glob("transition-*.json"))

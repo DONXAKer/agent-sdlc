@@ -702,6 +702,59 @@ def gate_command(command):
     return re.sub(r"^(?:bash )?((?:[\w.-]+/)*gradlew)(?:\.bat)? ", r"\1 ", command.replace("\\", "/").strip())
 
 
+def git_candidate_gates(commands):
+    """Гейты, которые attempt-evidence.py выполняет только на Git-кандидате."""
+    names = []
+    for name, command in (commands or {}).items():
+        if re.search(r"(?:scope|anti_bypass)\.py\b", command or ""):
+            names.append(name)
+    return names
+
+
+def git_candidate_warning(commands):
+    names = git_candidate_gates(commands)
+    if not names:
+        return ""
+    return ("Гейты " + ", ".join(names) + " требуют Git-редакцию: полный 40-значный SHA в "
+            "baseline.revision и candidate.revision, чистый HEAD и локальный технический коммит "
+            "на ветке витка. SHA-256 файлового снимка эту редакцию не заменяет.")
+
+
+def live_git_project(root):
+    root = Path(root)
+    if root.parent.name != ".sdlc":
+        return None
+    project = root.parent.parent
+    return project if (project / ".git").exists() else None
+
+
+def require_git_candidate(state, root, *, historical=False):
+    """До дорогих проверок отклоняет снимок SHA-256, если гейты требуют Git-кандидата."""
+    if historical or STEPS.index(state["step"]) < STEPS.index("candidate"):
+        return
+    commands = state.get("contract", {}).get("projectGates") or {}
+    names = git_candidate_gates(commands)
+    project = live_git_project(root)
+    if not names or project is None:
+        return
+    revision = state.get("candidate", {}).get("revision", "")
+    baseline = state.get("baseline", {}).get("revision", "")
+    hint = git_candidate_warning(commands)
+    require(isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+            and isinstance(baseline, str) and re.fullmatch(r"[a-f0-9]{40}", baseline),
+            "Гейт " + names[0] + " требует Git-редакцию, получена контрольная сумма снимка. " + hint)
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        require(result.returncode == 0, "Не удалось подтвердить Git-кандидата для гейта " + names[0])
+        return result.stdout.strip()
+    head = git("rev-parse", "HEAD")
+    require(head == revision,
+            "Гейт " + names[0] + ": HEAD не соответствует candidate.revision. " + hint)
+    dirty = git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).sdlc")
+    require(not dirty, "Гейт " + names[0] + ": дерево кандидата изменено. " + hint)
+
+
 def verify_required_gates(state, root):
     required = state["contract"]["projectGates"]
     rows = {}
@@ -1341,6 +1394,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
         else:
             require(rev == base["revision"] and all(r["passed"] is True for r in base["results"].values()),
                     "База не подтверждена")
+        require_git_candidate(state, root, historical=historical)
     if step >= 5:
         require(set(state["evidence"]) == ids, "Нет результатов")
         for cid, result in state["evidence"].items():
@@ -2096,7 +2150,11 @@ def main():
         return
     if args.project_gates:
         require(read_only, "Запрашивайте гейты отдельно")
-        print(json.dumps(project_gates(root), ensure_ascii=False, indent=2))
+        gates = project_gates(root)
+        warning = git_candidate_warning(gates)
+        if warning:
+            print(warning, file=sys.stderr)
+        print(json.dumps(gates, ensure_ascii=False, indent=2))
         return
     state = load(args.state)
     if args.retro_requirements:
@@ -2171,6 +2229,9 @@ def main():
     if args.check_pre_candidate:
         require(not args.advance and not args.check_tree, "Проверяйте подготовку candidate отдельно")
         check_pre_candidate(state, root, args.path, args.require_slug)
+        warning = git_candidate_warning(state.get("contract", {}).get("projectGates") or {})
+        if warning:
+            print(warning, file=sys.stderr)
         print("pre-candidate")
         return
     if args.series_summary:

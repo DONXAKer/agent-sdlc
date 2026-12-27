@@ -193,15 +193,20 @@ def candidate_base(root, d):
         return None
     base = state.get('baseline', {}).get('revision')
     head = state.get('candidate', {}).get('revision')
-    if not all(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', x) for x in (base, head)):
-        raise ValueError('Нужны редакции Git для baseline и candidate')
+    git_hint = ('Для Git-кандидата нужны полные 40-значные SHA. SHA-256 файлового снимка '
+                'не заменяет Git-редакцию. Сделайте локальный технический коммит на ветке витка, '
+                'запишите его SHA в candidate.revision и повторите проверки.')
+    if any(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{64}', x) for x in (base, head)):
+        raise ValueError('candidate.revision или baseline.revision содержит SHA-256 снимка. ' + git_hint)
+    if not all(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}', x) for x in (base, head)):
+        raise ValueError('Нужны редакции Git для baseline и candidate. ' + git_hint)
     if (git_out(['rev-parse', 'HEAD'], root) or '').strip() != head:
-        raise ValueError('HEAD не соответствует candidate.revision')
+        raise ValueError('HEAD не соответствует candidate.revision. ' + git_hint)
     if git_run(['merge-base', '--is-ancestor', base, head], root)[0]:
         raise ValueError('База не является предком кандидата')
     if (git_out(['status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude).sdlc'], root) != ''
             or git_run(['diff', '--quiet', 'HEAD', '--', '.sdlc/gates.md', '.sdlc/gate-context.json'], root)[0]):
-        raise ValueError('Дерево кандидата изменено')
+        raise ValueError('Дерево кандидата изменено. Зафиксируйте технический коммит или верните чистое дерево.')
     return {'kind': 'git', 'id': base}
 
 

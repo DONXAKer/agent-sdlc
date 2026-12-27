@@ -220,6 +220,7 @@ class ProofTest(unittest.TestCase):
         self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
         data = json.loads(current.read_text(encoding="utf8"))
         data.update(step="evidencePlan", evidencePlan=self.s["evidencePlan"])
+        data["evidencePlan"]["format"]["postcondition"] = {"id": "format"}
         entry.write_text(json.dumps(data))
         subprocess.run(cmd + ["--previous", str(current)], check=True)
         self.assertEqual(len(list((self.root / "history").glob("[0-9a-f]*.json"))), 1)

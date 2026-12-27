@@ -130,6 +130,18 @@ def source_contract(contract, root):
     return ref["sha256"]
 
 
+def check_point(plan, cid):
+    point = plan.get("postcondition")
+    require(isinstance(point, dict), "Нет точки постусловия " + cid)
+    if "id" in point:
+        require(isinstance(point["id"], str) and point["id"].strip(), "Нет ID проверки " + cid)
+    else:
+        require(isinstance(point.get("file"), str) and point["file"].strip()
+                and isinstance(point.get("lines"), list) and point["lines"]
+                and all(type(i) is int and i > 0 for i in point["lines"]), "Нет точки постусловия " + cid)
+    return point
+
+
 def check_control(value, cid, good, plan):
     expected = value.get("testsExpected")
     failures = value.get("testsFailed")
@@ -144,14 +156,7 @@ def check_control(value, cid, good, plan):
         require(not value.get("failures"), "Ошибки в положительном контроле")
         return
     records = value.get("failures", [value])
-    point = plan.get("postcondition")
-    require(isinstance(point, dict), "Нет точки постусловия " + cid)
-    if "id" in point:
-        require(isinstance(point["id"], str) and point["id"].strip(), "Нет ID проверки " + cid)
-    else:
-        require(isinstance(point.get("file"), str) and point["file"].strip()
-                and isinstance(point.get("lines"), list) and point["lines"]
-                and all(type(i) is int and i > 0 for i in point["lines"]), "Нет точки постусловия " + cid)
+    point = check_point(plan, cid)
     require(isinstance(records, list) and len(records) == failures, "Не все отказы разобраны")
     for record in records:
         require(record.get("failedCriterion") == cid and record.get("failedPhase") == "postcondition",
@@ -1041,7 +1046,7 @@ def verified_chain(state, root, *, historical=False):
         snapshots.remove(previous)
         old = load(history / (previous + ".json"))
         require((row["from"],row["to"]) == (old["step"],current["step"]), "Нарушена история шагов")
-        transition(old, current, root, historical=historical)
+        transition(old, current, root, historical=historical, replay=True)
         current, head = old, previous
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
 
@@ -1076,7 +1081,7 @@ def check_baseline_regression(contract):
                 "Проверка «" + name + "» не прошла на базе")
 
 
-def validate(state, root, *, archive=None, historical=False):
+def validate(state, root, *, archive=None, historical=False, stored_plan=False):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
     require(isinstance(state["attempts"], list) and type(state["budget"]["limit"]) is int,
@@ -1272,6 +1277,14 @@ def validate(state, root, *, archive=None, historical=False):
     if step >= 1:
         require(set(state["evidencePlan"]) == ids and all(p["procedure"].strip() for p in state["evidencePlan"].values()),
                 "Неполный план доказательств")
+        if step == 1 and not historical and strict and not stored_plan:
+            errors = []
+            for cid, plan in state["evidencePlan"].items():
+                try:
+                    check_point(plan, cid)
+                except ValueError as error:
+                    errors.append(str(error))
+            require(not errors, "\n".join(errors))
     if step >= 2:
         require(set(state["controls"]) == ids, "Неполные контроли")
         for cid, pair in state["controls"].items():
@@ -1439,9 +1452,15 @@ def parse(text):
     return json.loads(text, object_pairs_hook=unique)
 
 
-def transition(old, state, root, *, historical=False):
-    before = validate(old, root, historical=historical)
-    step = validate(state, root, historical=historical)
+def transition(old, state, root, *, historical=False, replay=False):
+    if old.get("step") == "evidencePlan" and (replay or state.get("step") == "evidencePlan"):
+        before = validate(old, root, historical=historical, stored_plan=True)
+    else:
+        before = validate(old, root, historical=historical)
+    if replay and state.get("step") == "evidencePlan":
+        step = validate(state, root, historical=historical, stored_plan=True)
+    else:
+        step = validate(state, root, historical=historical)
     def fixed(s):
         contract = dict(s["contract"])
         contract["claims"] = [{k:v for k,v in c.items() if k != "status"} for c in contract["claims"]]

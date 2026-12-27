@@ -35,6 +35,29 @@ class DeferredControlsTest(unittest.TestCase):
         }
         self.state["controls"] = {"format": deferred_control()}
 
+    def test_replay_preserves_already_saved_plan(self):
+        old = copy.deepcopy(self.state)
+        old["step"] = "contract"
+        old.pop("controls")
+        old.pop("evidencePlan")
+        self.state.pop("controls")
+        self.state["step"] = "evidencePlan"
+        with self.assertRaisesRegex(ValueError, "format"):
+            proof_cycle["transition"](old, self.state, self.root)
+        proof_cycle["transition"](old, self.state, self.root, replay=True)
+
+    def test_plan_requires_trace_before_controls(self):
+        self.state.pop("controls")
+        self.state["step"] = "evidencePlan"
+        plan = self.state["evidencePlan"]["format"]
+        for point in (None, {"id": " "}, {"file": "a", "lines": [True]}):
+            plan["postcondition"] = point
+            with self.assertRaisesRegex(ValueError, "format"):
+                proof_cycle["validate"](self.state, self.root)
+        for point in ({"id": "format"}, {"file": "a", "lines": [1]}):
+            plan["postcondition"] = point
+            self.assertEqual(proof_cycle["validate"](self.state, self.root), 1)
+
     def test_deferred_control_is_accepted_before_candidate(self):
         self.assertEqual(proof_cycle["validate"](self.state, self.root), 2)
         report = proof_cycle["report"](self.state)

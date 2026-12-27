@@ -1000,11 +1000,10 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
                                     encoding="utf-8", errors="replace")
             require(result.returncode == 0, "Не удалось подтвердить редакцию Git")
             return result.stdout.strip()
-        require(git("rev-parse","HEAD") == revision and
-                not git("status","--porcelain","--untracked-files=all","--",".",":(exclude).sdlc"),
-                "После применения изменена редакция Git")
+        require(git("rev-parse","HEAD") == revision, "После применения изменена редакция Git")
+        require_git_applied_tree(project, root, git)
     else:
-        require(revision_of(snapshot_files(project)) == revision, "После применения изменено дерево проекта")
+        require_snapshot_applied_tree(project, root, revision)
     require(not (root / "retro.json").is_symlink(), "Ссылка вместо квитанции")
     receipt = load(root / "retro.json")
     report = root / "retro-a3.md"
@@ -1673,6 +1672,140 @@ def snapshot_files(root):
     return files
 
 
+TREE_COMPARE = "tree-compare.json"
+APPLIED_TREE = "applied-tree.json"
+
+
+def differing_paths(*maps):
+    keys = set()
+    for mapping in maps:
+        keys.update(mapping)
+    return sorted(path for path in keys if len({mapping.get(path) for mapping in maps}) > 1)
+
+
+def compare_trees(source, isolated, target):
+    """Сверяет исходное, изолированное и целевое деревья по полному снимку файлов."""
+    source_files = snapshot_files(source)
+    isolated_files = snapshot_files(isolated)
+    target_files = snapshot_files(target)
+    return dict(
+        sourceVsIsolated=differing_paths(source_files, isolated_files),
+        isolatedVsTarget=differing_paths(isolated_files, target_files),
+        sourceVsTarget=differing_paths(source_files, target_files),
+        targetOnly=sorted(set(target_files) - set(isolated_files)),
+        missingOnTarget=sorted(set(isolated_files) - set(target_files)),
+        candidateRevision=revision_of(isolated_files),
+        candidateFiles=isolated_files,
+        environmentFiles={path: target_files[path] for path in sorted(set(target_files) - set(isolated_files))},
+    )
+
+
+def live_project(root):
+    root = Path(root)
+    require(root.parent.name == ".sdlc", "Для сверки деревьев нужен каталог витка в .sdlc")
+    return root.parent.parent
+
+
+def record_tree_compare(state, root, source, isolated):
+    project = live_project(root)
+    report = compare_trees(source, isolated, project)
+    revision = state.get("candidate", {}).get("revision", "")
+    if re.fullmatch(r"[a-f0-9]{64}", revision or ""):
+        require(report["candidateRevision"] == revision,
+                "Изолированное дерево не совпадает с candidate.revision")
+    payload = dict(report)
+    (Path(root) / TREE_COMPARE).write_bytes(encoded(payload))
+    visible = {key: payload[key] for key in (
+        "sourceVsIsolated", "isolatedVsTarget", "sourceVsTarget",
+        "targetOnly", "missingOnTarget", "candidateRevision")}
+    return visible
+
+
+def record_applied_tree(state, root):
+    """Фиксирует состав применённого дерева: файлы кандидата и ранее сверенные локальные пути."""
+    if Path(root).parent.name != ".sdlc":
+        return None
+    project = live_project(root)
+    current = snapshot_files(project)
+    revision = state["candidate"]["revision"]
+    compare_path = Path(root) / TREE_COMPARE
+    if compare_path.is_file() and not compare_path.is_symlink():
+        compare = load(compare_path)
+        candidate_files = compare.get("candidateFiles") or {}
+        require(isinstance(candidate_files, dict) and candidate_files,
+                "Нет снимка изолированного кандидата")
+        if re.fullmatch(r"[a-f0-9]{64}", revision):
+            require(revision_of(candidate_files) == revision,
+                    "Сверка деревьев не совпадает с candidate.revision")
+        missing = [path for path, sha in candidate_files.items() if current.get(path) != sha]
+        require(not missing, "До применения целевое дерево расходится с кандидатом: " + ", ".join(missing))
+        environment = {path: current[path] for path in sorted(set(current) - set(candidate_files))}
+    elif re.fullmatch(r"[a-f0-9]{64}", revision) and revision_of(current) != revision:
+        extras = sorted(current)
+        require(False, "До применения сравни состав деревьев: " + ", ".join(extras[:20]))
+    else:
+        candidate_files = current if re.fullmatch(r"[a-f0-9]{64}", revision) else {}
+        environment = {}
+        if re.fullmatch(r"[a-f0-9]{40}", revision):
+            candidate_files = {}
+            environment = current
+    payload = dict(revision=revision, candidateFiles=candidate_files, environmentFiles=environment)
+    (Path(root) / APPLIED_TREE).write_bytes(encoded(payload))
+    return payload
+
+
+def load_applied_tree(root):
+    path = Path(root) / APPLIED_TREE
+    if not path.is_file() or path.is_symlink():
+        return None
+    return load(path)
+
+
+def require_snapshot_applied_tree(project, root, revision):
+    current = snapshot_files(project)
+    record = load_applied_tree(root)
+    if record is None:
+        extras = []
+        if revision_of(current) != revision:
+            extras = sorted(current)
+        require(revision_of(current) == revision,
+                "После применения изменено дерево проекта"
+                + (": " + ", ".join(extras[:20]) if extras else ""))
+        return
+    candidate_files = record.get("candidateFiles") or {}
+    require(revision_of(candidate_files) == revision, "Запись применённого дерева не совпадает с редакцией")
+    changed = [path for path, sha in candidate_files.items() if current.get(path) != sha]
+    require(not changed, "После применения изменено дерево проекта: " + ", ".join(changed))
+    environment = record.get("environmentFiles") or {}
+    extras = {path: current[path] for path in current if path not in candidate_files}
+    unexpected = sorted(set(extras) - set(environment))
+    require(not unexpected, "После применения изменено дерево проекта: " + ", ".join(unexpected))
+    mutated = sorted(path for path, sha in environment.items()
+                     if path in extras and extras[path] != sha)
+    require(not mutated, "После применения изменено дерево проекта: " + ", ".join(mutated))
+
+
+def require_git_applied_tree(project, root, git):
+    porcelain = git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).sdlc")
+    if not porcelain:
+        return
+    record = load_applied_tree(root)
+    environment = (record or {}).get("environmentFiles") or {}
+    dirty = []
+    current = snapshot_files(project)
+    for line in porcelain.splitlines():
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        path = path.strip('"')
+        status = line[:2]
+        if path in environment and status == "??" and current.get(path) == environment[path]:
+            continue
+        dirty.append(path or line)
+    require(not dirty, "После применения изменена редакция Git"
+            + (": " + ", ".join(dirty[:20]) if dirty else ""))
+
+
 def revision_of(files):
     return hashlib.sha256(canonical(files).encode("utf8")).hexdigest()
 
@@ -2133,6 +2266,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--project-gates", action="store_true")
     actions.add_argument("--external-validation", action="store_true")
+    actions.add_argument("--compare-trees", action="store_true")
     actions.add_argument("--decision-subject", action="store_true")
     actions.add_argument("--retro-requirements", action="store_true")
     actions.add_argument("--promote", metavar="BRANCH")
@@ -2160,11 +2294,11 @@ def main():
     parser.add_argument("--work", type=Path)
     args = parser.parse_args()
     read_only = not any((args.advance, args.previous, args.check_tree, args.check_pre_candidate,
-                         args.check_completed, args.export_archive, args.ops_summary, args.series_summary,
-                         args.report))
+                         args.compare_trees, args.check_completed, args.export_archive, args.ops_summary,
+                         args.series_summary, args.report))
     if args.restore_archive:
         require(not any((args.promote, args.decision_subject, args.project_gates, args.external_validation,
-                         args.retro_requirements, args.hidden_receipt)), "Восстанавливайте отдельно")
+                         args.compare_trees, args.retro_requirements, args.hidden_receipt)), "Восстанавливайте отдельно")
         require(read_only and args.work and not args.verify_archive and not args.check_recorded
                 and not args.check_retro and not args.check_history, "Нужен отдельный пустой каталог --work")
         print(restore_archive(args.restore_archive, args.work)["step"])
@@ -2190,6 +2324,16 @@ def main():
         if plan.get("blocksVerified"):
             print(plan["summary"], file=sys.stderr)
         print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return
+    if args.compare_trees:
+        require(args.base and args.work, "Для сверки деревьев нужны --base и --work")
+        state = load(args.state)
+        tree_report = record_tree_compare(state, root, args.base, args.work)
+        if tree_report["isolatedVsTarget"] or tree_report["targetOnly"] or tree_report["missingOnTarget"]:
+            print("Различающиеся пути: " + ", ".join(
+                tree_report["isolatedVsTarget"] or tree_report["targetOnly"] or tree_report["missingOnTarget"]),
+                  file=sys.stderr)
+        print(json.dumps(tree_report, ensure_ascii=False, indent=2))
         return
     state = load(args.state)
     if args.retro_requirements:
@@ -2339,6 +2483,8 @@ def main():
                         and not state.get("envRetries"), "Начальные счётчики должны быть пустыми")
                 require(step == 0 and not target.exists() and not (root / "intent.md").exists(),
                         "Уже существует виток или пропущен контракт")
+            if state.get("step") == "applied":
+                record_applied_tree(state, root)
             with tempfile.NamedTemporaryFile(dir=root, delete=False) as tmp:
                 tmp.write(encoded(state))
             os.replace(tmp.name, target)

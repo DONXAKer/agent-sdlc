@@ -852,6 +852,64 @@ def check_finding_facts(state, facts):
                 "Находка без ссылки на проверенный факт " + event["detail"])
 
 
+SETUP_ORIGINS = {"precondition", "product"}
+SETUP_CHECKS = {"create-via-entry", "preserve-on-update", "reject-partial"}
+
+
+def check_integration_setup(claim, plan):
+    """План интеграции отделяет допустимые предусловия от данных, которые создаёт продукт."""
+    if "entryPoint" not in claim:
+        return
+    setup = plan.get("setup") if isinstance(plan, dict) else None
+    cid = claim["id"]
+    require(isinstance(setup, dict), "Нет происхождения данных интеграции " + cid)
+    require(isinstance(setup.get("initialState"), str) and setup["initialState"].strip(),
+            "Нет состояния системы до пользовательского действия " + cid)
+    sources = setup.get("sources")
+    require(isinstance(sources, list) and sources, "Нет источников обязательных данных " + cid)
+    origins = {}
+    for row in sources:
+        require(isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip()
+                and row.get("origin") in SETUP_ORIGINS,
+                "Неверный источник данных " + cid)
+        name = row["name"].strip()
+        require(name not in origins, "Повтор источника данных " + cid)
+        origins[name] = row["origin"]
+    product = [name for name, origin in origins.items() if origin == "product"]
+    required = setup.get("productCreates", product)
+    require(isinstance(required, list) and all(isinstance(name, str) and name.strip() for name in required)
+            and len(required) == len(set(required)), "Неверный список данных продукта " + cid)
+    for name in required:
+        require(name in origins, "Обязательные данные продукта не названы в источниках " + cid)
+        require(origins[name] == "product",
+                "Подготовка подменяет обязательный шаг продукта: " + name)
+    checks = setup.get("checks", ["create-via-entry"] if product else [])
+    require(isinstance(checks, list) and checks == list(dict.fromkeys(checks))
+            and set(checks) <= SETUP_CHECKS, "Неверные проверки интеграции " + cid)
+    if product:
+        require("create-via-entry" in checks,
+                "Нет проверки создания данных через штатный вход " + cid)
+    return setup
+
+
+def check_setup_observation(claim, setup, actual):
+    cid = claim["id"]
+    require(isinstance(actual, dict), "Нет наблюдения интеграции " + cid)
+    checks = setup.get("checks", ["create-via-entry"]
+                       if any(row.get("origin") == "product" for row in setup.get("sources", [])
+                              if isinstance(row, dict)) else [])
+    if "create-via-entry" in checks:
+        require(actual.get("createdVia") == claim.get("entryPoint"),
+                "Данные не созданы через штатный вход " + cid)
+    if "preserve-on-update" in checks:
+        preserved = actual.get("preserved")
+        require(preserved is True or (isinstance(preserved, dict) and preserved),
+                "Не подтверждено сохранение прежних данных " + cid)
+    if "reject-partial" in checks:
+        require(actual.get("partialWrite") is False,
+                "Не подтверждён отказ без частичной записи " + cid)
+
+
 def verify_observation(claim, channel, value):
     actual = value.get("actual")
     if "expectedMeasured" in claim:
@@ -867,6 +925,9 @@ def verify_observation(claim, channel, value):
                 and isinstance(actual, dict) and actual.get("entryPoint") == claim["entryPoint"]
                 and isinstance(actual.get("effect"), dict) and actual["effect"],
                 "Нет наблюдаемого эффекта штатного вызова " + claim["id"])
+        setup = claim.get("setup")
+        if isinstance(setup, dict):
+            check_setup_observation(claim, setup, actual)
 
 
 def process_incidents(state, root):
@@ -1175,6 +1236,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
     require(contract.get("contractVersion", "unversioned") in ("unversioned", "2.1") + CURRENT_CONTRACTS, "Неизвестная версия контракта")
     strict = contract.get("contractVersion") in CURRENT_CONTRACTS
     v23 = contract.get("contractVersion") in ("2.3", "2.4")
+    v24 = contract.get("contractVersion") == "2.4"
     if strict:
         require("sourceTextRef" in contract and "seriesId" in contract and isinstance(contract.get("projectGates"), dict),
                 "Нет источника, серии или проектных гейтов")
@@ -1188,6 +1250,8 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
     for c in claims:
         require(all(isinstance(c.get(k), str) and c[k].strip() for k in ("observationInterface", "action")),
                 "Укажите интерфейс и действие для " + c["id"])
+        if v24 and not historical and "entryPoint" in c:
+            check_integration_setup(c, {"setup": c.get("setup")})
     deps = contract.get("dependencies", [])
     require(isinstance(deps, list) and len(deps) <= 16, "Неверный список зависимостей")
     dep_ids = set()
@@ -1362,6 +1426,10 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
             for cid, plan in state["evidencePlan"].items():
                 try:
                     check_point(plan, cid)
+                    if v24 and "entryPoint" in by_id[cid]:
+                        check_integration_setup(by_id[cid], plan)
+                        require(plan.get("setup") == by_id[cid].get("setup"),
+                                "План интеграции расходится с контрактом " + cid)
                 except ValueError as error:
                     errors.append(str(error))
             require(not errors, "\n".join(errors))

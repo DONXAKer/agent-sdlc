@@ -2,6 +2,8 @@
 import copy
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import importlib.util
 import unittest
@@ -97,7 +99,8 @@ class C23ExposureTest(unittest.TestCase):
                 {"id": "exp-get", "channel": "open", "passed": True, "schemaValid": True, "exitCode": 0},
                 {"id": "exp-get", "channel": "hidden", "passed": True, "schemaValid": True, "exitCode": 0},
             ],
-            "badControl": [{"id": "exp-get", "sensitive": True}],
+            "badControl": [{"id": "exp-get", "sensitive": True,
+                            "resultObserved": True, "passedOnBad": False}],
         })
         return {
             "schema_version": "agent-sdlc/state/v2",
@@ -256,6 +259,51 @@ class C23ExposureTest(unittest.TestCase):
         payload["badControl"][0]["sensitive"] = False
         state["exposureChecks"] = self.store("tampered-bad.json", payload)
         self.assertInvalid(state, "отрицательного контроля")
+
+    def test_legacy_receipt_only_supports_historical_reading(self):
+        state = self.build()
+        payload = json.loads((self.slug / state["exposureChecks"]["path"]).read_text(encoding="utf-8"))
+        bad = payload["badControl"][0]
+        del bad["resultObserved"], bad["passedOnBad"]
+        state["exposureChecks"] = self.store("historical.json", payload)
+        TOOLS["validate"](state, self.slug, historical=True)
+        self.assertInvalid(state, "отрицательного контроля")
+        state_file = self.slug / "state.json"
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        history = self.slug / "history"
+        history.mkdir(exist_ok=True)
+        (history / (TOOLS["digest"](state_file) + ".json")).write_bytes(state_file.read_bytes())
+
+        def cli(*args):
+            return subprocess.run([sys.executable, "-X", "utf8", str(VALIDATOR), str(state_file), *args],
+                                  capture_output=True, encoding="utf-8")
+
+        for mode in ("--report", "--check-history"):
+            result = cli(mode)
+            self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Ретро проверяется после applied", cli("--check-retro").stderr)
+        self.assertIn("отрицательного контроля", cli("--report", "--check-completed").stderr)
+        bad["passedOnBad"] = True
+        state["exposureChecks"] = self.store("contradiction.json", payload)
+        with self.assertRaisesRegex(ValueError, "отрицательного контроля"):
+            TOOLS["validate"](state, self.slug, historical=True)
+
+    def test_operator_diagnostic_cannot_replace_observed_failure(self):
+        for key, invalid in (("resultObserved", False), ("passedOnBad", True), ("sensitive", False)):
+            for value in (None, invalid, int(not invalid), "false"):
+                with self.subTest(key=key, value=value):
+                    state = self.build()
+                    path = self.slug / state["exposureChecks"]["path"]
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                    bad = payload["badControl"][0]
+                    bad.update(diagnosticSource="operator", diagnosticAvailable=True,
+                               operatorDiagnostic={"probeId": "exp-get", "message": "Нет ответа"})
+                    if value is None:
+                        del bad[key]
+                    else:
+                        bad[key] = value
+                    state["exposureChecks"] = self.store("operator-only.json", payload)
+                    self.assertInvalid(state, "отрицательного контроля")
 
     def test_interface_json_schema_enforced_on_passed_evidence(self):
         state = self.build()

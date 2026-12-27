@@ -97,12 +97,12 @@ class DeferredControlsTest(unittest.TestCase):
         new["controls"] = {"format": {"good": {"path": "g"}, "bad": {"path": "b"}}}
         new["deferred"] = {"format": deferred_control()}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 4 if current is old else 5}):
+                                      {"validate": lambda current, root, *, historical=False: 4 if current is old else 5}):
             proof_cycle["transition"](old, new, self.root)
         broken = copy.deepcopy(new)
         broken["deferred"] = {}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 4 if current is old else 5}):
+                                      {"validate": lambda current, root, *, historical=False: 4 if current is old else 5}):
             with self.assertRaisesRegex(ValueError, "Сохраните исходные deferred"):
                 proof_cycle["transition"](old, broken, self.root)
 
@@ -129,12 +129,12 @@ class DeferredControlsTest(unittest.TestCase):
         }
         new["deferred"] = {"format": deferred_control()}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 4 if current is old else 5}):
+                                      {"validate": lambda current, root, *, historical=False: 4 if current is old else 5}):
             proof_cycle["transition"](old, new, self.root)
         changed = copy.deepcopy(new)
         changed["controls"]["rules"] = {"good": {"path": "other"}, "bad": {"path": "other-bad"}}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 4 if current is old else 5}):
+                                      {"validate": lambda current, root, *, historical=False: 4 if current is old else 5}):
             with self.assertRaisesRegex(ValueError, "Изменена предыдущая запись controls"):
                 proof_cycle["transition"](old, changed, self.root)
 
@@ -217,12 +217,12 @@ class DeferredControlsTest(unittest.TestCase):
         new["controls"] = {"format": {"good": {"path": "g2", "revision": "newer"},
                                       "bad": {"path": "b2", "revision": "newer"}}}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 5 if current is old else 4}):
+                                      {"validate": lambda current, root, *, historical=False: 5 if current is old else 4}):
             proof_cycle["transition"](old, new, self.root)
         broken = copy.deepcopy(new)
         broken["deferred"] = {}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root: 5 if current is old else 4}):
+                                      {"validate": lambda current, root, *, historical=False: 5 if current is old else 4}):
             with self.assertRaisesRegex(ValueError, "Повтор candidate сохраняет исходные deferred"):
                 proof_cycle["transition"](old, broken, self.root)
 

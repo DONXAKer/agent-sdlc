@@ -554,7 +554,7 @@ def validate_v23_contract(contract, ids):
                 "Команды migrationChecks clean и upgrade должны различаться")
 
 
-def validate_v23_receipts(state, root, evidence, contract):
+def validate_v23_receipts(state, root, evidence, contract, *, historical=False):
     rev = state["candidate"]["revision"]
     ref = state.get("exposureChecks")
     require(isinstance(ref, dict) and ref.get("revision") == rev and ref.get("passed") is True,
@@ -572,7 +572,11 @@ def validate_v23_receipts(state, root, evidence, contract):
             require(all(r.get("schemaValid") is True for r in rows),
                     "Ответ exposure не прошёл схему: " + item["id"])
         bad = [b for b in payload["badControl"] if isinstance(b, dict) and b.get("id") == item["id"]]
-        require(bad and all(b.get("sensitive") is True for b in bad),
+        # Версия 1 не фиксировала достижение действия. Разрешай её только для чтения архива.
+        legacy = historical and all("resultObserved" not in b for b in bad)
+        require(bad and all(b.get("sensitive") is True
+                            and (legacy or b.get("resultObserved") is True)
+                            and b.get("passedOnBad", False if legacy else None) is False for b in bad),
                 "Нет чувствительного отрицательного контроля exposure: " + item["id"])
 
     if "migrationChecks" in contract:
@@ -889,8 +893,8 @@ def promote(project, root, branch, expected, revision):
 
 def completion(state, root, register=False, *, historical=False, legacy_archive=False):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
-    validate(state, root)
-    verified_chain(state, root)
+    validate(state, root, historical=historical)
+    verified_chain(state, root, historical=historical)
     if not historical and archive_version(state) in CURRENT_CONTRACTS:
         require(state["contract"]["projectGates"] == project_gates(root), "Изменён проектный минимум")
     summary = series_summary(state, root)
@@ -1013,7 +1017,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     return summary
 
 
-def verified_chain(state, root):
+def verified_chain(state, root, *, historical=False):
     """От последней записи до контракта, включая возвраты и все отклонённые ревью."""
     check_history(root)
     history = root / "history"
@@ -1037,7 +1041,7 @@ def verified_chain(state, root):
         snapshots.remove(previous)
         old = load(history / (previous + ".json"))
         require((row["from"],row["to"]) == (old["step"],current["step"]), "Нарушена история шагов")
-        transition(old, current, root)
+        transition(old, current, root, historical=historical)
         current, head = old, previous
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
 
@@ -1072,7 +1076,7 @@ def check_baseline_regression(contract):
                 "Проверка «" + name + "» не прошла на базе")
 
 
-def validate(state, root, *, archive=None):
+def validate(state, root, *, archive=None, historical=False):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
     require(isinstance(state["attempts"], list) and type(state["budget"]["limit"]) is int,
@@ -1373,7 +1377,7 @@ def validate(state, root, *, archive=None):
         if strict and contract["projectGates"]:
             verify_required_gates(state, root)
         if v23:
-            validate_v23_receipts(state, root, evidence, contract)
+            validate_v23_receipts(state, root, evidence, contract, historical=historical)
     if step >= 6:
         review = state["review"]
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
@@ -1435,9 +1439,9 @@ def parse(text):
     return json.loads(text, object_pairs_hook=unique)
 
 
-def transition(old, state, root):
-    before = validate(old, root)
-    step = validate(state, root)
+def transition(old, state, root, *, historical=False):
+    before = validate(old, root, historical=historical)
+    step = validate(state, root, historical=historical)
     def fixed(s):
         contract = dict(s["contract"])
         contract["claims"] = [{k:v for k,v in c.items() if k != "status"} for c in contract["claims"]]
@@ -1847,7 +1851,7 @@ def restore_archive(dest, target):
         if (target / "retro-a3.md").exists():
             check_retro(packed, target)
     else:
-        validate(packed, target, archive=target / "series")
+        validate(packed, target, archive=target / "series", historical=True)
     if manifest.get("sealed"):
         slug = manifest["slug"]
         require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", slug), "Недопустимое имя витка")
@@ -2082,7 +2086,10 @@ def main():
                 record_incident(root, "missing-gate", "Изменён проектный минимум")
             raise ValueError("Изменён проектный минимум")
     try:
-        step = validate(state, root)
+        reading = any((args.report, args.verify_archive, args.export_archive,
+                       args.check_history, args.check_retro)) and not any((
+            args.advance, args.previous, args.check_completed, args.check_tree, args.check_pre_candidate))
+        step = validate(state, root, historical=bool(reading))
     except ValueError as exc:
         if args.advance and archive_version(state) in CURRENT_CONTRACTS:
             message = str(exc)

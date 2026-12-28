@@ -35,6 +35,38 @@ class DeferredControlsTest(unittest.TestCase):
         }
         self.state["controls"] = {"format": deferred_control()}
 
+    def test_source_bytes_and_history(self):
+        import subprocess
+        import sys
+        ref = self.state["contract"]["sourceTextRef"]
+        source = self.root / "original.txt"
+        source.write_bytes(ref["text"].encode("utf8"))
+        proof_cycle["check_original"](self.state["contract"], self.root, source)
+        source.write_text("????", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            proof_cycle["check_original"](self.state["contract"], self.root, source)
+        self.state["contract"]["contractVersion"] = "2.2"
+        file = self.root / "state.json"
+        file.write_text(json.dumps(self.state), encoding="utf8")
+        cmd = [sys.executable, "-X", "utf8", "-B", str(ROOT / "implementations/runner-contract/tools/proof_cycle.py"), str(file)]
+        journal = self.root / "ops-journal.jsonl"
+        journal.write_text(json.dumps({"stage":"controls","kind":"attempt","category":"preparation"}), encoding="utf8")
+        output = subprocess.check_output(cmd + ["--ops-summary", str(journal)], encoding="utf8")
+        self.assertEqual(json.loads(output)["attemptsByKind"]["preparation"], 1)
+        receipt = subprocess.check_output(cmd + ["--series-summary"], encoding="utf8")
+        self.assertEqual(json.loads(receipt), proof_cycle["series_summary"](self.state, self.root))
+        self.assertNotEqual(0, subprocess.run(cmd, capture_output=True).returncode)
+
+    def test_preparation_reports_all_missing_inputs(self):
+        import sys
+        folder = ROOT / "implementations/claude-code/skills/sdlc-verify/tools"
+        with unittest.mock.patch.object(sys, "path", [str(folder), *sys.path]):
+            check = runpy.run_path(str(folder / "chunk_preconditions.py"))["preparation_files"]
+            with self.assertRaises(ValueError) as caught:
+                check(self.root, 3, "locator.md", True)
+            for name in ("locator.md", "chunk-3-journal.md", "chunk-2-attempt-*-evidence.json"):
+                self.assertIn(name, str(caught.exception))
+
     def test_replay_preserves_already_saved_plan(self):
         old = copy.deepcopy(self.state)
         old["step"] = "contract"

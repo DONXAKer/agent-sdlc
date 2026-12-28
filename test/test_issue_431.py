@@ -76,6 +76,32 @@ class SnapshotCompositionTest(unittest.TestCase):
         proof["record_applied_tree"](state, cycle)
         return state
 
+    def test_environment_cannot_expand_between_compare_and_apply(self):
+        source, isolated, target, cycle, state_path, state = self.trees("drift", "lib.txt")
+        local = target / "cache.bin"
+        local.write_bytes(b"old")
+        self.compare(state_path, source, isolated)
+        local.write_bytes(b"new")
+        with self.assertRaisesRegex(ValueError, "cache.bin"):
+            proof["record_applied_tree"](state, cycle)
+        local.write_bytes(b"old")
+        (target / "unexpected.txt").write_bytes(b"extra")
+        with self.assertRaisesRegex(ValueError, "unexpected.txt"):
+            proof["record_applied_tree"](state, cycle)
+        self.assertFalse((cycle / "applied-tree.json").exists())
+
+    def test_receipt_replaces_link_without_mutating_product(self):
+        source, isolated, target, cycle, state_path, state = self.trees("links", "lib.txt")
+        product = target / "lib.txt"
+        before = product.read_bytes()
+        for name in ("tree-compare.json", "applied-tree.json"):
+            (cycle / name).hardlink_to(product)
+        proof["record_tree_compare"](state, cycle, source, isolated)
+        proof["record_applied_tree"](state, cycle)
+        self.assertEqual(before, product.read_bytes())
+        for name in ("tree-compare.json", "applied-tree.json"):
+            self.assertFalse((cycle / name).samefile(product))
+
     def run_project(self, name, product):
         source, isolated, target, cycle, state_path, state = self.trees(name, product)
 

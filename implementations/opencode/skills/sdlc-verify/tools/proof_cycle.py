@@ -97,6 +97,16 @@ def check_control_run(value, cid, good):
             "Отрицательный контроль не отличил дефект требования " + cid)
 
 
+def check_original(contract, root, original):
+    """Сверь сохранённый источник с независимой копией до перехода."""
+    ref = contract.get("sourceTextRef", {})
+    data = original.read_bytes()
+    data.decode("utf8", errors="strict")
+    require(data and hashlib.sha256(data).hexdigest() == ref.get("sha256"),
+            "Текст задачи отличается от оригинала. Проверьте UTF-8 и переводы строк")
+    source_contract(contract, root)
+
+
 def source_contract(contract, root):
     """Проверяем каждую непустую строку первоисточника, включая инварианты и исключения."""
     ref = contract["sourceTextRef"]
@@ -1774,6 +1784,19 @@ def live_project(root):
     return root.parent.parent
 
 
+def write_tree_receipt(root, name, payload):
+    """Замени запись целиком, не изменяя цель существующей ссылки."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(encoded(payload))
+        os.replace(temporary, Path(root) / name)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def record_tree_compare(state, root, source, isolated):
     project = live_project(root)
     report = compare_trees(source, isolated, project)
@@ -1782,7 +1805,7 @@ def record_tree_compare(state, root, source, isolated):
         require(report["candidateRevision"] == revision,
                 "Изолированное дерево не совпадает с candidate.revision")
     payload = dict(report)
-    (Path(root) / TREE_COMPARE).write_bytes(encoded(payload))
+    write_tree_receipt(root, TREE_COMPARE, payload)
     visible = {key: payload[key] for key in (
         "sourceVsIsolated", "isolatedVsTarget", "sourceVsTarget",
         "targetOnly", "missingOnTarget", "candidateRevision")}
@@ -1807,7 +1830,11 @@ def record_applied_tree(state, root):
                     "Сверка деревьев не совпадает с candidate.revision")
         missing = [path for path, sha in candidate_files.items() if current.get(path) != sha]
         require(not missing, "До применения целевое дерево расходится с кандидатом: " + ", ".join(missing))
+        previous = compare.get("environmentFiles", {})
+        require(isinstance(previous, dict), "Нет перечня локальных файлов сверки")
         environment = {path: current[path] for path in sorted(set(current) - set(candidate_files))}
+        drift = [path for path, digest in environment.items() if previous.get(path) != digest]
+        require(not drift, "После сверки изменены локальные файлы: " + ", ".join(drift[:20]))
     elif re.fullmatch(r"[a-f0-9]{64}", revision) and revision_of(current) != revision:
         extras = sorted(current)
         require(False, "До применения сравни состав деревьев: " + ", ".join(extras[:20]))
@@ -1818,7 +1845,7 @@ def record_applied_tree(state, root):
             candidate_files = {}
             environment = current
     payload = dict(revision=revision, candidateFiles=candidate_files, environmentFiles=environment)
-    (Path(root) / APPLIED_TREE).write_bytes(encoded(payload))
+    write_tree_receipt(root, APPLIED_TREE, payload)
     return payload
 
 
@@ -2352,6 +2379,7 @@ def main():
     parser.add_argument("--check-completed", action="store_true")
     parser.add_argument("--check-recorded", action="store_true", help="Сверить прошлое завершение без сравнения с текущим HEAD и без регистрации")
     parser.add_argument("--series-summary", action="store_true")
+    parser.add_argument("--original-source", type=Path, help="Сверить байты исходной задачи до перехода")
     parser.add_argument("--check-history", action="store_true")
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
@@ -2404,6 +2432,8 @@ def main():
         print(json.dumps(tree_report, ensure_ascii=False, indent=2))
         return
     state = load(args.state)
+    if args.original_source:
+        check_original(state["contract"], root, args.original_source)
     if args.retro_requirements:
         require(read_only and state["step"] == "applied", "Расчёт режима ретро требует applied")
         validate(state, root)
@@ -2458,7 +2488,7 @@ def main():
                 record_incident(root, "missing-gate", "Изменён проектный минимум")
             raise ValueError("Изменён проектный минимум")
     try:
-        reading = any((args.report, args.verify_archive, args.export_archive,
+        reading = any((args.ops_summary, args.series_summary, args.report, args.verify_archive, args.export_archive,
                        args.check_history, args.check_retro)) and not any((
             args.advance, args.previous, args.check_completed, args.check_tree, args.check_pre_candidate))
         step = validate(state, root, historical=bool(reading))
@@ -2558,7 +2588,8 @@ def main():
             os.replace(tmp.name, target)
         finally:
             lock.unlink()
-    print(report(state) if args.report else STEPS[step])
+    if not args.ops_summary:
+        print(report(state) if args.report else STEPS[step])
 
 
 if __name__ == "__main__":

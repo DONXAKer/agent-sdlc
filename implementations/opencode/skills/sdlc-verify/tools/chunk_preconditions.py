@@ -117,6 +117,28 @@ def artifact(d, name):
     return target
 
 
+def preparation_files(d, n, locator, check_previous):
+    """Собери независимые ошибки перед записью квитанции."""
+    errors, paths = [], []
+    for name, message in ((locator, "Отчёт locator пуст"),
+                          (f"chunk-{n}-journal.md", "Журнал chunk пуст; создай его до prepare и первой попытки")):
+        try:
+            path = artifact(d, name)
+            if not path.read_bytes().strip():
+                errors.append(f"{message} ({name})")
+            paths.append(path)
+        except (ValueError, OSError) as exc:
+            errors.append(str(exc))
+    if int(n) > 1 and check_previous:
+        prev = int(n) - 1
+        if not any(path.is_file() and re.fullmatch(rf"chunk-{prev}-attempt-\d+-evidence\.json", path.name)
+                   for path in d.glob(f"chunk-{prev}-attempt-*-evidence.json")):
+            errors.append(f"Нет evidence предыдущего chunk; порядок подготовки не доказан (chunk-{prev}-attempt-*-evidence.json)")
+    if errors:
+        raise ValueError("\n".join(errors))
+    return paths
+
+
 def publish(path, raw, expected_sha=None):
     with tempfile.TemporaryDirectory(dir=path.parent, prefix='.prepare-') as tmp:
         staged = Path(tmp) / path.name
@@ -364,12 +386,7 @@ def create(root, d, n, locator, current_diff, capture_baseline, profile=None, am
     if not planned:
         raise ValueError('План не содержит files_to_touch; предусловия не доказаны')
     base, _ = snapshot_base.load(root, d)
-    locator_path = artifact(d, locator)
-    if not locator_path.read_bytes().strip():
-        raise ValueError('Отчёт locator пуст')
-    journal = artifact(d, f'chunk-{n}-journal.md')
-    if not journal.read_bytes().strip():
-        raise ValueError('Журнал chunk пуст; создай его до prepare и первой попытки')
+    locator_path, journal = preparation_files(d, n, locator, rebase_tree is None)
     selected_step = None
     if uses_numbered_v6_steps(plan):
         journal_text = journal.read_text(encoding='utf-8')

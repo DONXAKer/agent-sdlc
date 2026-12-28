@@ -2100,9 +2100,7 @@ def export_archive(state, root, dest):
                     "Изменён первоисточник")
             cleaned = copy["contract"]["sourceTextRef"]
             cleaned["sha256"] = sha(cleaned["text"].encode("utf8"))
-        refs = []
-        collect_refs(copy, refs)
-        for ref in refs:
+        def ensure_packed(ref):
             name = ref["path"]
             file = root / name
             require(name and (name not in reserved or name == "report.md") and Path(name).parts[0] not in ("history", "series")
@@ -2112,18 +2110,28 @@ def export_archive(state, root, dest):
             require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
             raw = file.read_bytes()
             require(sha(raw) == ref["sha256"], "Изменено свидетельство архива")
+            if name in files:
+                return
             text = decode_evidence_text(raw, name)
             require(not TRANSCRIPT.search(text), "Сырой транскрипт исключён из архива")
             try:
                 parsed = json.loads(text)
             except ValueError:
-                data = redact(text).encode("utf8")
+                files[name] = redact(text).encode("utf8")
             else:
                 clean = clean_values(parsed)
-                data = raw if clean == parsed and raw == text.encode("utf8") else (
+                files[name] = raw if clean == parsed and raw == text.encode("utf8") else (
                     encoded(clean) if clean != parsed else text.encode("utf8"))
-            data = files.setdefault(name, data)
-            ref["sha256"] = sha(data)
+                nested = []
+                collect_refs(clean, nested)
+                for item in nested:
+                    ensure_packed(item)
+
+        refs = []
+        collect_refs(copy, refs)
+        for ref in refs:
+            ensure_packed(ref)
+            ref["sha256"] = sha(files[ref["path"]])
         if "decision" in copy and copy.get("contract", {}).get("contractVersion") in CURRENT_CONTRACTS:
             verify_decision(value, root)
             decision = copy["decision"]
@@ -2135,7 +2143,52 @@ def export_archive(state, root, dest):
             if record != json.loads(raw):
                 files[decision["path"]] = encoded(record)
             decision["sha256"] = sha(files[decision["path"]])
-        return copy
+
+        def remap_packed_json():
+            for name, data in list(files.items()):
+                try:
+                    parsed = json.loads(data.decode("utf8"))
+                except ValueError:
+                    continue
+                nested = []
+                collect_refs(parsed, nested)
+                changed = False
+                for item in nested:
+                    packed = files.get(item["path"])
+                    if packed is None:
+                        continue
+                    digest_packed = sha(packed)
+                    if item["sha256"] != digest_packed:
+                        item["sha256"] = digest_packed
+                        changed = True
+                if changed:
+                    files[name] = encoded(parsed)
+
+        remap_packed_json()
+
+        def remap_tree(node):
+            if isinstance(node, dict):
+                path, digest_value = node.get("path"), node.get("sha256")
+                if isinstance(path, str) and isinstance(digest_value, str) and path in files:
+                    node["sha256"] = sha(files[path])
+                for key, item in list(node.items()):
+                    node[key] = remap_tree(item)
+                return node
+            if isinstance(node, list):
+                return [remap_tree(item) for item in node]
+            if isinstance(node, str) and node[:1] in "{[":
+                try:
+                    parsed = json.loads(node)
+                except ValueError:
+                    return node
+                if isinstance(parsed, (dict, list)):
+                    original = json.loads(node)
+                    remapped = remap_tree(parsed)
+                    if remapped != original:
+                        return json.dumps(remapped, ensure_ascii=False)
+            return node
+
+        return remap_tree(copy)
 
     packed = portable(state)
     if state.get("previousRuns"):

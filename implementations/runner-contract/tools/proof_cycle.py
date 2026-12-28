@@ -1116,6 +1116,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
                 for ref in receipt["facts"] for origin in primary), "Нет первичных свидетельств ретро")
     for ref in receipt["facts"]:
         fact(ref)
+    check_portable_text(state, root)
     if archive_version(state) in CURRENT_CONTRACTS:
         check_finding_facts(state, receipt["facts"])
     for rejection in summary["negativeReviews"]:
@@ -1972,6 +1973,7 @@ def check_retro(state, root):
     require(state.get("step") == "applied", "Ретро проверяется после applied")
     revision = state.get("candidate", {}).get("revision", "")
     require(isinstance(revision, str) and revision.strip(), "Нет редакции кандидата")
+    check_portable_text(state, root)
     path = Path(root) / "retro-a3.md"
     require(path.is_file() and not path.is_symlink(), "Нет отчёта retro-a3.md")
     text = path.read_text(encoding="utf8")
@@ -1995,6 +1997,45 @@ def redact(text):
     text = SECRET.sub("[secret]", text)
     text = LOCAL_PATH.sub("[local-path]", text)
     return EMAIL.sub("[email]", text)
+
+
+UTF8_COPY_HINT = "Сохраните копию в UTF-8 и укажите её в фактах, исходные байты не меняйте."
+
+
+def decode_evidence_text(raw, name):
+    """Читает текстовое свидетельство. UTF-16 с BOM допускается, двоичное содержимое нет."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            text = raw.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Свидетельство " + name + " в UTF-16 повреждено. " + UTF8_COPY_HINT) from exc
+    else:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Свидетельство " + name + " нельзя прочитать как текст UTF-8. "
+                             + UTF8_COPY_HINT) from exc
+    require("\x00" not in text, "Свидетельство " + name + " содержит двоичные данные. " + UTF8_COPY_HINT)
+    return text
+
+
+def check_portable_text(state, root):
+    """До регистрации ретро проверяет, что свидетельства можно упаковать как текст."""
+    refs = []
+    collect_refs(state, refs)
+    receipt = Path(root) / "retro.json"
+    if receipt.is_file() and not receipt.is_symlink():
+        collect_refs(load(receipt), refs)
+    seen = set()
+    for ref in refs:
+        name = ref.get("path")
+        if not isinstance(name, str) or name in seen:
+            continue
+        seen.add(name)
+        file = Path(root) / name
+        if not file.is_file() or file.is_symlink():
+            continue
+        decode_evidence_text(file.read_bytes(), name)
 
 
 def collect_refs(value, found):
@@ -2071,7 +2112,7 @@ def export_archive(state, root, dest):
             require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
             raw = file.read_bytes()
             require(sha(raw) == ref["sha256"], "Изменено свидетельство архива")
-            text = raw.decode("utf8")
+            text = decode_evidence_text(raw, name)
             require(not TRANSCRIPT.search(text), "Сырой транскрипт исключён из архива")
             try:
                 parsed = json.loads(text)
@@ -2079,7 +2120,8 @@ def export_archive(state, root, dest):
                 data = redact(text).encode("utf8")
             else:
                 clean = clean_values(parsed)
-                data = raw if clean == parsed else encoded(clean)
+                data = raw if clean == parsed and raw == text.encode("utf8") else (
+                    encoded(clean) if clean != parsed else text.encode("utf8"))
             data = files.setdefault(name, data)
             ref["sha256"] = sha(data)
         if "decision" in copy and copy.get("contract", {}).get("contractVersion") in CURRENT_CONTRACTS:

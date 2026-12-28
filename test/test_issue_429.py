@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """C v2 отличает SHA-256 снимка от Git-редакции до дорогих проверок."""
 
+import hashlib
 import json
 import runpy
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +99,66 @@ class GitCandidateRevisionTest(unittest.TestCase):
         (self.project / "app.py").write_text("value = 3\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "дерево кандидата изменено"):
             proof_cycle["require_git_candidate"](self.state(self.cand), self.run)
+
+    def test_replay_rejected_candidate_on_new_head(self):
+        tool = ROOT / "implementations/codex/skills/sdlc-verify/tools/proof_cycle.py"
+        api = runpy.run_path(str(tool))
+        state = json.loads((ROOT / "templates/initial-v2.json").read_bytes())
+        state["contract"]["projectGates"] = api["project_gates"](self.run)
+        claim = state["contract"]["claims"][0]
+        target = self.run / "state.json"
+        target.unlink()
+
+        def advance(step, **fields):
+            state.update(step=step, **fields)
+            path = self.run / "next.json"
+            path.write_bytes(api["encoded"](state))
+            args = [str(tool), str(path), "--advance"]
+            if target.exists():
+                args.extend(["--previous", str(target)])
+            with patch.object(sys, "argv", args):
+                api["main"]()
+
+        advance("contract")
+        for index in range(2):
+            if index:
+                # Сохраняем отказ первой попытки до создания второй редакции.
+                previous = hashlib.sha256(api["canonical"](state).encode()).hexdigest()
+                state["procedureRevisions"] = [dict(reason="invalid-procedure",
+                    detail="Уточнить наблюдение", previousSha256=previous)]
+                for key in ("controls", "baseline", "candidate"):
+                    del state[key]
+            advance("evidencePlan", evidencePlan={"format": dict(
+                procedure=f"Проверить вариант {index}", postcondition=dict(id="format"))})
+            advance("controls", controls={"format": dict(status="deferred-to-candidate",
+                reviewerReason="Нужна новая редакция", acceptanceAssertions=["Сверить формат"])})
+            observation = dict(interface=claim["observationInterface"], action=claim["action"],
+                               expected=claim["expected"], scenario="open", revision=self.base,
+                               inputs=dict(line=1), actual="Нет описания", passed=False)
+            path = self.run / "base.json"
+            path.write_bytes(api["encoded"](dict(open=False, openObservation=observation)))
+            ref = dict(path=path.name, sha256=api["digest"](path), revision=self.base, passed=False)
+            advance("baseline", baseline=dict(revision=self.base, results={"format": ref}))
+            revision = self.cand
+            if index:
+                (self.project / "app.py").write_text("value = 3\n", encoding="utf-8")
+                git(self.project, "commit", "-qam", "Вторая редакция")
+                revision = git(self.project, "rev-parse", "HEAD").stdout.strip()
+            state["attempts"].append(dict(inputs=f"Вариант {index}", hypothesis="Добавить описание", revision=revision))
+            advance("candidate", candidate=dict(revision=revision, paths=["guide.md"]))
+
+        api["validate"](state, self.run)
+        api["verified_chain"](state, self.run)
+        for key in ("candidate", "baseline"):
+            invalid = self.state(self.cand)
+            invalid[key]["revision"] = "a" * 64
+            with self.assertRaisesRegex(ValueError, "Git-редакцию"):
+                api["require_git_candidate"](invalid, self.run, replay=True)
+        snapshot = next((self.run / "history").glob("[0-9a-f]*.json"))
+        snapshot.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Повреждена история"):
+            api["verified_chain"](state, self.run)
+
 
     def test_file_route_without_git_gates_keeps_snapshot(self):
         self.write_gates(scope=False)

@@ -764,7 +764,7 @@ def live_git_project(root):
     return project if (project / ".git").exists() else None
 
 
-def require_git_candidate(state, root, *, historical=False):
+def require_git_candidate(state, root, *, historical=False, replay=False):
     """До дорогих проверок отклоняет снимок SHA-256, если гейты требуют Git-кандидата."""
     if historical or STEPS.index(state["step"]) < STEPS.index("candidate"):
         return
@@ -779,6 +779,10 @@ def require_git_candidate(state, root, *, historical=False):
     require(isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
             and isinstance(baseline, str) and re.fullmatch(r"[a-f0-9]{40}", baseline),
             "Гейт " + names[0] + " требует Git-редакцию, получена контрольная сумма снимка. " + hint)
+    # Перед обходом цепочки вызывающий код уже сверил актуальную редакцию с рабочим деревом.
+    if replay:
+        return
+
     def git(*args):
         result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace")
@@ -1232,7 +1236,7 @@ def check_baseline_regression(contract):
                 "Проверка «" + name + "» не прошла на базе")
 
 
-def validate(state, root, *, archive=None, historical=False, stored_plan=False):
+def validate(state, root, *, archive=None, historical=False, stored_plan=False, replay=False):
     require(state.get("schema_version") == VERSION, "Неизвестная версия состояния")
     step = STEPS.index(state["step"])
     require(isinstance(state["attempts"], list) and type(state["budget"]["limit"]) is int,
@@ -1497,7 +1501,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False):
         else:
             require(rev == base["revision"] and all(r["passed"] is True for r in base["results"].values()),
                     "База не подтверждена")
-        require_git_candidate(state, root, historical=historical)
+        require_git_candidate(state, root, historical=historical, replay=replay)
     if step >= 5:
         require(set(state["evidence"]) == ids, "Нет результатов")
         for cid, result in state["evidence"].items():
@@ -1624,13 +1628,14 @@ def parse(text):
 
 
 def transition(old, state, root, *, historical=False, replay=False):
-    if replay or old.get("step") == state.get("step") == "evidencePlan":
-        before = validate(old, root, historical=historical, stored_plan=True)
-    else:
-        before = validate(old, root, historical=historical)
     if replay:
-        step = validate(state, root, historical=historical, stored_plan=True)
+        before = validate(old, root, historical=historical, stored_plan=True, replay=True)
+        step = validate(state, root, historical=historical, stored_plan=True, replay=True)
     else:
+        if old.get("step") == state.get("step") == "evidencePlan":
+            before = validate(old, root, historical=historical, stored_plan=True)
+        else:
+            before = validate(old, root, historical=historical)
         step = validate(state, root, historical=historical)
     def fixed(s):
         contract = dict(s["contract"])

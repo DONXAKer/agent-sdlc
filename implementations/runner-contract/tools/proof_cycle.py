@@ -184,7 +184,66 @@ def check_control(value, cid, good, plan):
                     and record["failedLine"] in point["lines"], "Ошибка вне постусловия " + cid)
 
 
-def series_summary(state, root, *, archive=None):
+def history_digest(folder):
+    history = folder / "history"
+    require(not history.is_symlink(), "Ссылка вместо истории серии")
+    files = {path.name: digest(path) for path in history.glob("*.json") if not path.is_symlink()}
+    return sha(canonical(files).encode())
+
+
+def budget_subject(state, slug, previous_limit, histories):
+    contract = state["contract"]
+    return dict(seriesId=contract["seriesId"], sourceSha256=contract["sourceTextRef"]["sha256"],
+                targetSlug=slug, previousRuns=state["previousRuns"],
+                historySha256=histories, fromLimit=previous_limit, toLimit=state["budget"]["limit"])
+
+
+def check_budgets(runs, root, *, archived=False, proposal=False):
+    previous_limit = None
+    used = 0
+    subject = None
+    histories = []
+    for index, (slug, run) in enumerate(runs):
+        budget = run["budget"]
+        limit = budget["limit"]
+        require(type(limit) is int and limit > 0 and isinstance(run["attempts"], list), "Неверный бюджет серии")
+        if not index or limit == previous_limit:
+            require("increase" not in budget, "Лишнее решение о бюджете")
+        else:
+            require(run["contract"].get("contractVersion") == "2.4" and limit > previous_limit,
+                    "Недопустимое изменение бюджета серии")
+            for name, prior in runs[len(histories):index]:
+                if archived:
+                    histories.append(prior.get("historySha256"))
+                    continue
+                folder = root.parent / name
+                source_contract(prior["contract"], folder)
+                if prior.get("step") != "contract" or (folder / "history").exists():
+                    check_history_links(prior, folder)
+                histories.append(history_digest(folder))
+            subject = budget_subject(run, slug, previous_limit, list(histories))
+            if not (proposal and index == len(runs) - 1):
+                receipt = budget.get("increase")
+                require(isinstance(receipt, dict), "Нет подтверждения увеличения бюджета")
+                decision = receipt["decision"]
+                # Ранее зарегистрированные решения не содержали хешей истории.
+                if "historySha256" not in decision["subject"]:
+                    subject.pop("historySha256")
+                require(set(decision) == {"subject", "approved", "operator", "reason"}
+                        and decision["approved"] is True
+                        and all(isinstance(decision[k], str) and decision[k].strip() for k in ("operator", "reason"))
+                        and canonical(decision["subject"]) == canonical(subject)
+                        and receipt["sha256"] == sha(canonical(decision).encode()),
+                        "Решение не подтверждает увеличение бюджета этой серии")
+        used += len(run["attempts"])
+        require(used <= limit, "Исчерпан бюджет серии")
+        previous_limit = limit
+    if proposal:
+        require(subject and subject["targetSlug"] == runs[-1][0], "Нет повышения бюджета")
+    return subject
+
+
+def series_summary(state, root, *, archive=None, proposal=False, archived=False):
     """Для продолжения в ином slug берём расход из самих прежних состояний."""
     contract = state["contract"]
     series = contract["seriesId"]
@@ -202,13 +261,17 @@ def series_summary(state, root, *, archive=None):
                 and digest(file) == item["sha256"], "Изменена предыдущая запись серии")
         old = load(file)
         require(old["contract"]["seriesId"] == series and old["previousRuns"] == previous[:index]
-                and old["budget"]["limit"] == state["budget"]["limit"]
                 and old["contract"]["sourceTextRef"]["sha256"] == contract["sourceTextRef"]["sha256"],
                 "Изменены границы серии или порядок витков")
         runs.append((slug, old))
-    runs.append((root.name, state))
+    target = root.name
+    if archive is not None and "increase" in state["budget"]:
+        target = load(archive.parent / "manifest.json")["slug"]
+    runs.append((target, state))
+    subject = check_budgets(runs, root, archived=archived or archive is not None, proposal=proposal)
+    if proposal:
+        return subject
     attempts = sum(len(s["attempts"]) for _, s in runs)
-    require(attempts <= state["budget"]["limit"], "Исчерпан бюджет серии")
     require(all(type(s.get("envRetries", 0)) is int and 0 <= s.get("envRetries", 0) <= 3
                 for _, s in runs), "Неверное число повторов среды")
     retries = sum(s.get("envRetries", 0) for _, s in runs)
@@ -226,6 +289,8 @@ def series_summary(state, root, *, archive=None):
             rejected.append(f"{slug}/{len(changes) + 1}")
     summary = dict(seriesId=series, runNumber=len(runs), solutionAttempts=attempts, procedureVersions=versions,
                    negativeReviews=rejected, environmentRetries=retries)
+    if subject:
+        summary.update(limit=state["budget"]["limit"], remaining=state["budget"]["limit"] - attempts)
     builds = {(s.get("runnerBuild") or {}).get("sha", "") + ":" + (s.get("runnerBuild") or {}).get("jarSha256", "")
               for _, s in runs if isinstance(s.get("runnerBuild"), dict) and (s.get("runnerBuild") or {}).get("sha")}
     if len(builds) > 1:
@@ -1052,13 +1117,13 @@ def promote(project, root, branch, expected, revision):
     return record
 
 
-def completion(state, root, register=False, *, historical=False, legacy_archive=False):
+def completion(state, root, register=False, *, historical=False, legacy_archive=False, archive=None):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
-    validate(state, root, historical=historical)
+    validate(state, root, historical=historical, archive=archive)
     verified_chain(state, root, historical=historical)
     if not historical and archive_version(state) in CURRENT_CONTRACTS:
         require(state["contract"]["projectGates"] == project_gates(root), "Изменён проектный минимум")
-    summary = series_summary(state, root)
+    summary = series_summary(state, root, archive=archive)
     if historical:
         require(not register, "Историческая проверка не регистрирует завершение")
     else:
@@ -1178,7 +1243,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     return summary
 
 
-def verified_chain(state, root, *, historical=False):
+def check_history_links(state, root, *, replay=False, historical=False):
     """От последней записи до контракта, включая возвраты и все отклонённые ревью."""
     check_history(root)
     history = root / "history"
@@ -1191,7 +1256,7 @@ def verified_chain(state, root, *, historical=False):
             continue
         row = load(path)
         key = path.stem.removeprefix("transition-")
-        require(re.fullmatch(r"[a-f0-9]{64}", key) and row["inputs"] not in links,
+        require(re.fullmatch(r"[a-f0-9]{64}", key) and row.get("inputs") and row["inputs"] not in links,
                 "Повтор или подмена перехода")
         links[row["inputs"]] = (key, row)
     current = state
@@ -1202,9 +1267,25 @@ def verified_chain(state, root, *, historical=False):
         snapshots.remove(previous)
         old = load(history / (previous + ".json"))
         require((row["from"],row["to"]) == (old["step"],current["step"]), "Нарушена история шагов")
-        transition(old, current, root, historical=historical, replay=True)
+        if replay:
+            transition(old, current, root, historical=historical, replay=True)
+        else:
+            reason = (current["procedureRevisions"][-1]["reason"] if current["step"] == "evidencePlan"
+                      and old["step"] != "contract" and current.get("procedureRevisions") else "advance")
+            require(row.get("reason") == reason, "Изменена причина перехода в истории серии")
+            require(old["budget"]["limit"] == current["budget"]["limit"]
+                    and old["budget"].get("increase") == current["budget"].get("increase")
+                    and old["previousRuns"] == current["previousRuns"]
+                    and old["contract"]["seriesId"] == current["contract"]["seriesId"]
+                    and old["contract"]["sourceTextRef"] == current["contract"]["sourceTextRef"]
+                    and old["attempts"] == current["attempts"][:len(old["attempts"])],
+                    "Изменены границы или расход в истории серии")
         current, head = old, previous
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
+
+
+def verified_chain(state, root, *, historical=False):
+    check_history_links(state, root, replay=True, historical=historical)
 
 
 def check_baseline_regression(contract):
@@ -1346,7 +1427,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False, 
         check_hidden(contract, root)
     if "sourceTextRef" in contract:
         source_contract(contract, root)
-        series_summary(state, root, archive=archive)
+        series_summary(state, root, archive=archive, archived=historical and replay)
     if contract.get("verificationProfile") == "independent-v1":
         coverage = contract.get("coverage", {})
         task = contract["task"]
@@ -1645,6 +1726,7 @@ def transition(old, state, root, *, historical=False, replay=False):
     require(state["attempts"] == old["attempts"] or len(state["attempts"]) == len(old["attempts"]) + 1,
             "Разрешена только одна новая попытка за переход")
     require(fixed(old) == fixed(state) and old["budget"]["limit"] == state["budget"]["limit"]
+            and old["budget"].get("increase") == state["budget"].get("increase")
             and old["attempts"] == state["attempts"][:len(old["attempts"])], "Изменены границы или история")
     require(state.get("previousRuns") == old.get("previousRuns"), "Изменён состав серии")
     if "sourceTextRef" in state["contract"]:
@@ -1911,13 +1993,93 @@ def revision_of(files):
     return hashlib.sha256(canonical(files).encode("utf8")).hexdigest()
 
 
+def check_git_worktree(root, revision, *, top):
+    """Проверь именно --work, даже если state.json находится в другом репозитории."""
+    root = Path(root).resolve()
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        env.pop(name, None)
+
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True)
+        require(result.returncode == 0, "Не удалось проверить дерево Git: " + args[0])
+        return result.stdout
+
+    require((root / ".git").exists() and not git("rev-parse", "--show-prefix").strip(),
+            "Укажите корень рабочего дерева Git")
+    head = git("rev-parse", "HEAD").strip().decode("ascii")
+    if revision is None:
+        revision = head
+    require(isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision),
+            "Нужна полная редакция Git")
+    require(head == revision,
+            "HEAD дерева не соответствует candidate.revision")
+    paths = ("--", ".", ":(exclude).sdlc") if top else ("--", ".")
+    require(not git("diff", "--cached", "--no-ext-diff", "--ignore-submodules=none", "--name-only", revision, *paths),
+            "Индекс отличается от редакции Git")
+    # Новый индекс исключает доверие к сохранённым размерам, времени и флагу assume-unchanged.
+    with tempfile.TemporaryDirectory() as tmp:
+        env["GIT_INDEX_FILE"] = str(Path(tmp) / "index")
+        git("read-tree", revision)
+        require(not git("diff", "--no-ext-diff", "--ignore-submodules=none", "--name-only", revision, *paths),
+                "Файлы дерева отличаются от редакции Git")
+        require(not git("ls-files", "--others", *paths), "Лишние файлы в дереве Git")
+
+    # Запись дерева хранит режим, тип и идентификатор объекта, включая ссылки и подмодули.
+    entries = {}
+    for item in git("ls-tree", "-r", "-z", revision).split(b"\0"):
+        if item:
+            metadata, name = item.split(b"\t", 1)
+            path = os.fsdecode(name)
+            if not top or path.split("/")[0] != ".sdlc":
+                entries[path] = metadata
+    return entries
+
+
+def check_git_tree(root, revision):
+    """Сверь каждый инициализированный подмодуль с записью его родителя."""
+    root = Path(root).resolve()
+    entries = {}
+    pending = [(root, revision)]
+    seen = set()
+    while pending:
+        repo, expected = pending.pop()
+        require(repo not in seen, "Повтор рабочего дерева подмодуля")
+        seen.add(repo)
+        # Настройки промежуточного репозитория могут скрыть изменения от верхнего git diff.
+        for path, metadata in check_git_worktree(repo, expected, top=repo == root).items():
+            target = repo / path
+            entries[target.relative_to(root).as_posix()] = metadata
+            if metadata.startswith(b"160000 "):
+                require(not target.is_symlink() and target.resolve() == target,
+                        "Ссылка вместо каталога подмодуля " + path)
+                if (target / ".git").exists():
+                    pending.append((target, metadata.split()[-1].decode("ascii")))
+                else:
+                    require(not target.exists() or (target.is_dir() and not any(target.iterdir())),
+                            "Неизвестное содержимое подмодуля " + path)
+    return entries
+
+
 def check_tree(state, base_root, candidate_root):
     """Сверь фактическое дерево кандидата с контрактом без Markdown v1."""
     base = snapshot_files(base_root)
     candidate = snapshot_files(candidate_root)
-    rev = revision_of(candidate)
-    require(state.get("candidate", {}).get("revision") == rev,
-            "Редакция кандидата не совпадает со снимком дерева")
+    rev = state.get("candidate", {}).get("revision")
+    if isinstance(rev, str) and re.fullmatch(r"[a-f0-9]{40}", rev):
+        candidate_entries = check_git_tree(candidate_root, rev)
+        baseline = state.get("baseline", {}).get("revision")
+        if baseline is not None or (Path(base_root) / ".git").exists():
+            base_entries = check_git_tree(base_root, baseline)
+            # Сверяем также рабочие байты. Фильтры Git могут нормализовать содержимое.
+            def with_entries(files, entries):
+                return {path: (files.get(path), entries.get(path)) for path in files.keys() | entries.keys()}
+
+            base = with_entries(base, base_entries)
+            candidate = with_entries(candidate, candidate_entries)
+    else:
+        require(rev == revision_of(candidate),
+                "Редакция кандидата не совпадает со снимком дерева")
     for path in state["contract"].get("protectedChecks", []):
         require(base.get(path) == candidate.get(path) and path in base,
                 "Изменён защищённый файл " + path)
@@ -2190,6 +2352,16 @@ def export_archive(state, root, dest):
 
         return remap_tree(copy)
 
+    def rebind_budget(record):
+        # Архив содержит очищенные сводки. Их хеши отличаются от исходных.
+        receipt = record.get("budget", {}).get("increase")
+        if receipt:
+            decision = receipt["decision"]
+            receipt.setdefault("originalSha256", receipt["sha256"])
+            decision["subject"].update(previousRuns=list(record["previousRuns"]),
+                                       sourceSha256=record["contract"]["sourceTextRef"]["sha256"])
+            receipt["sha256"] = sha(canonical(decision).encode())
+
     packed = portable(state)
     if state.get("previousRuns"):
         series_summary(state, root)
@@ -2200,10 +2372,14 @@ def export_archive(state, root, dest):
             summary = {k: old[k] for k in ("contract", "budget", "attempts", "envRetries", "review",
                                           "procedureRevisions", "rejectedReviews") if k in old}
             summary["previousRuns"] = packed["previousRuns"]
+            summary["historySha256"] = history_digest(root.parent / slug)
             summary["contract"]["sourceTextRef"]["sha256"] = packed["contract"]["sourceTextRef"]["sha256"]
-            data = encoded(clean_values(summary))
+            summary = clean_values(summary)
+            rebind_budget(summary)
+            data = encoded(summary)
             files["series/" + slug + "/state.json"] = data
             packed["previousRuns"].append({"slug":slug, "sha256":sha(data)})
+        rebind_budget(packed)
     retro = root / "retro-a3.md"
     if retro.is_file():
         files["retro-a3.md"] = redact(retro.read_text(encoding="utf8")).encode("utf8")
@@ -2238,6 +2414,7 @@ def export_archive(state, root, dest):
             snapshot = portable(original)
             if "previousRuns" in packed:
                 snapshot["previousRuns"] = packed["previousRuns"]
+                rebind_budget(snapshot)
             relink(snapshot)
             revisions[fingerprint(original)] = fingerprint(snapshot)
             data = encoded(snapshot)
@@ -2334,7 +2511,8 @@ def restore_archive(dest, target):
             shutil.copytree(target, copy)
             if (target / "series").exists():
                 shutil.copytree(target / "series", copy.parent, dirs_exist_ok=True)
-            completion(packed, copy, historical=True, legacy_archive="causeReferences" not in manifest)
+            completion(packed, copy, historical=True, archive=copy / "series",
+                       legacy_archive="causeReferences" not in manifest)
     return packed
 
 
@@ -2459,6 +2637,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path, nargs="?")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--budget-subject", action="store_true")
+    actions.add_argument("--budget-approval", type=Path)
     actions.add_argument("--project-gates", action="store_true")
     actions.add_argument("--external-validation", action="store_true")
     actions.add_argument("--compare-trees", action="store_true")
@@ -2534,6 +2714,23 @@ def main():
     state = load(args.state)
     if args.original_source:
         check_original(state["contract"], root, args.original_source)
+    if args.budget_subject or args.budget_approval:
+        require(state["step"] == "contract" and not args.previous and not state["attempts"]
+                and not (root / "state.json").exists() and "increase" not in state["budget"]
+                and args.original_source, "Решение о бюджете допустимо только при создании витка с исходной задачей")
+        verify_series_head(state, root)
+        if args.budget_subject:
+            require(read_only, "Запрашивайте предмет решения отдельно")
+            print(json.dumps(series_summary(state, root, proposal=True), ensure_ascii=False))
+            return
+        require(args.series_summary or args.advance, "Укажите --series-summary или --advance")
+        require(not args.budget_approval.is_symlink() and args.budget_approval.resolve() != args.state.resolve(),
+                "Нужен отдельный файл решения оператора")
+        decision = load(args.budget_approval)
+        require("historySha256" in decision["subject"], "Запросите актуальный предмет решения с историей")
+        state["budget"]["increase"] = dict(decision=decision, sha256=sha(canonical(decision).encode()))
+    elif not args.previous and (args.advance or (args.series_summary and not (root / "state.json").exists())):
+        require("increase" not in state["budget"], "Передайте отдельное решение через --budget-approval")
     if args.retro_requirements:
         require(read_only and state["step"] == "applied", "Расчёт режима ретро требует applied")
         validate(state, root)

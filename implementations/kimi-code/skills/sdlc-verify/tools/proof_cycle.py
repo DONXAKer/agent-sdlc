@@ -1756,13 +1756,16 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False, 
         review = state["review"]
         require(review["reviewer"].strip() and review["reviewer"] != contract["author"] and
                 review["revision"] == rev and set(review["claims"]) == ids, "Неверное ревью")
-        if step >= 7:
-            for cid, finding in review["claims"].items():
-                require(by_id[cid]["observationInterface"] in finding["reason"], "Ревью не указало интерфейс " + cid)
+        for cid, finding in review["claims"].items():
+            if finding.get("approved") is True or step >= 7:
+                interface = by_id[cid]["observationInterface"]
+                require(interface in finding.get("reason", ""),
+                        "Ревью не указало интерфейс " + cid + ": ожидается " + interface)
                 for channel in ("open", "hidden"):
                     observed = load(root / state["evidence"][cid][channel]["path"])
                     require(cited(finding.get(channel + "Evidence", "null"), observed),
-                            "Ревью не разобрало наблюдение " + cid)
+                            "Ревью не разобрало наблюдение " + cid + " (" + channel + "Evidence)")
+        if step >= 7:
             require(all(c["status"] == "PROVEN" for c in claims) and
                     all(v["approved"] is True and v["reason"].strip() for v in review["claims"].values()),
                     "Остались открытые требования")

@@ -2453,6 +2453,17 @@ def check_portable_text(state, root):
         decode_evidence_text(file.read_bytes(), name)
 
 
+def archive_member_name(name):
+    """Приводит путь свидетельства к POSIX-имени члена ZIP и отклоняет выход из каталога."""
+    require(isinstance(name, str) and name.strip(), "Недопустимый путь архива")
+    posix = name.replace("\\", "/")
+    parts = posix.split("/")
+    require(posix and not posix.startswith("/") and ":" not in posix
+            and all(part not in ("", ".", "..") for part in parts),
+            "Недопустимый путь архива")
+    return posix
+
+
 def collect_refs(value, found):
     if isinstance(value, dict):
         if isinstance(value.get("path"), str) and isinstance(value.get("sha256"), str):
@@ -2515,9 +2526,18 @@ def export_archive(state, root, dest):
                     "Изменён первоисточник")
             cleaned = copy["contract"]["sourceTextRef"]
             cleaned["sha256"] = sha(cleaned["text"].encode("utf8"))
+        packed_sources = {}
+
         def ensure_packed(ref):
-            name = ref["path"]
-            file = root / name
+            original = ref["path"]
+            name = archive_member_name(original)
+            relative = Path(*name.split("/"))
+            file = root / relative
+            legacy = root / original if original != name else None
+            if legacy is not None and legacy.is_file() and file.is_file() and legacy.read_bytes() != file.read_bytes():
+                require(False, "Конфликт путей архива: " + name)
+            if not file.is_file() and legacy is not None and legacy.is_file():
+                file = legacy
             require(name and (name not in reserved or name == "report.md") and Path(name).parts[0] not in ("history", "series")
                     and not Path(name).is_absolute() and ".." not in Path(name).parts
                     and file.resolve().is_relative_to(root.resolve()) and not file.is_symlink(),
@@ -2525,8 +2545,12 @@ def export_archive(state, root, dest):
             require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
             raw = file.read_bytes()
             require(sha(raw) == ref["sha256"], "Изменено свидетельство архива")
-            if name in files:
+            ref["path"] = name
+            previous = packed_sources.get(name)
+            if previous is not None:
+                require(previous == ref["sha256"], "Конфликт путей архива: " + name)
                 return
+            packed_sources[name] = ref["sha256"]
             text = decode_evidence_text(raw, name)
             require(not TRANSCRIPT.search(text), "Сырой транскрипт исключён из архива")
             try:
@@ -2569,6 +2593,10 @@ def export_archive(state, root, dest):
                 collect_refs(parsed, nested)
                 changed = False
                 for item in nested:
+                    posix = archive_member_name(item["path"])
+                    if item["path"] != posix:
+                        item["path"] = posix
+                        changed = True
                     packed = files.get(item["path"])
                     if packed is None:
                         continue
@@ -2584,8 +2612,13 @@ def export_archive(state, root, dest):
         def remap_tree(node):
             if isinstance(node, dict):
                 path, digest_value = node.get("path"), node.get("sha256")
-                if isinstance(path, str) and isinstance(digest_value, str) and path in files:
-                    node["sha256"] = sha(files[path])
+                if isinstance(path, str) and isinstance(digest_value, str):
+                    posix = archive_member_name(path) if path else path
+                    if posix != path:
+                        node["path"] = posix
+                        path = posix
+                    if path in files:
+                        node["sha256"] = sha(files[path])
                 for key, item in list(node.items()):
                     node[key] = remap_tree(item)
                 return node

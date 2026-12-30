@@ -44,7 +44,7 @@ from sdlc_common import (ARTIFACTS_DIR, command_of, command_tokens, defect_class
 import gate_evidence  # noqa: E402
 import profile_guard  # noqa: E402
 
-INTERPRETERS = {"python", "python3", "py", "node", "bash", "sh"}
+from proof_cycle import interpreter_script as script_of  # noqa: E402
 BUILTINS = {"true", "false", "echo", "cd", "export", "set", "test"}
 PERSONAL_TOOLS = Path.home() / ".agents" / "skills" / "sdlc-verify" / "tools"
 
@@ -188,20 +188,6 @@ def executable(token: str, root: Path) -> bool:
     return shutil.which(token) is not None
 
 
-def script_of(parts: list):
-    """Для интерпретатора — путь скрипта (первый аргумент не с `-`), иначе None."""
-    tok = parts[0] if parts else ""
-    if tok.replace("\\", "/").split("/")[-1].split(".")[0] not in INTERPRETERS:
-        return None
-    for p in parts[1:]:
-        if p.startswith("-"):
-            if p in ("-m", "-c"):
-                return None  # модуль/строка кода — файла нет
-            continue
-        return p
-    return None
-
-
 def gate_source_rows(root: Path, source: Path):
     """Сверь конфигурацию worktree с явно выбранным основным деревом без записи файлов."""
     rows = []
@@ -310,7 +296,11 @@ def preflight(root: Path, stage: str = "этап 6", builtin_review=False, slug=
             continue
         ok = executable(tok, root)
         detail = "" if ok else f"«{tok}» не найден: ни в PATH, ни как путь от корня проекта"
-        script = script_of(parts) if ok else None
+        try:
+            script = script_of(parts) if ok else None
+        except ValueError as error:
+            rows.append({"gate": name, "command": cmd, "status": "invalid-command", "detail": str(error)})
+            continue
         if script and not path_exists(script, root):
             ok, detail = False, f"скрипт «{script}» не найден: ни от корня проекта, ни по абсолютному пути, ни через ~"
         rows.append({"gate": name, "command": cmd, "token": tok, "status": "ok" if ok else "missing",

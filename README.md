@@ -9,6 +9,9 @@
 Для нового витка подготовь `next.json` по [образцу](templates/initial-v2.json).
 В каталоге витка выполни `python <путь-к-proof_cycle.py> next.json --advance`.
 Для следующего шага добавь `--previous state.json`.
+После evidencePlan выполни `python <путь-к-proof_cycle.py> state.json --prevention-plan`.
+Передай форму отдельному рецензенту. Включи его положительное заключение в `prevention` шага controls.
+См. [разбор до реализации](implementation-contract.md#разбор-перед-реализацией-в-c-24).
 При смене кандидата сохрани историю попыток. Удали прежние evidence, gates, review, decision и application.
 Для проверки архива Runner распакуй ZIP и выполни `python <путь-к-proof_cycle.py> state.json --report`.
 Сохрани файлы свидетельств рядом с записью. Инструмент проверяет хеши и связь с редакцией.

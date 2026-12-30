@@ -10,6 +10,25 @@
     "attempts"
   ],
   "properties": {
+    "prevention": {
+      "type": "object",
+      "required": ["fingerprint", "environment", "openLessons", "reviewer", "approved", "challenges", "decisions"],
+      "properties": {
+        "fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "environment": {"type": "object"},
+        "openLessons": {"type": "object", "additionalProperties": {"type": "string"}},
+        "reviewer": {"type": "string", "minLength": 1},
+        "approved": {"type": "boolean"},
+        "challenges": {"type": "object", "additionalProperties": {
+          "type": "object", "required": ["counterexample", "detection"],
+          "properties": {"counterexample": {"type": "string"}, "detection": {"type": "string"}}
+        }},
+        "decisions": {"type": "object", "additionalProperties": {
+          "type": "object", "required": ["claim", "reason"],
+          "properties": {"claim": {"type": "string"}, "reason": {"type": "string"}}
+        }}
+      }
+    },
     "previousRuns": {
       "type": "array", "items": {"type": "object", "required": ["slug", "sha256"]}
     },
@@ -44,6 +63,7 @@
       ],
       "properties": {
         "contractVersion": {"enum": ["2.1", "2.2", "2.3", "2.4"]},
+        "minimumFreeBytes": {"type": "integer", "minimum": 0},
         "projectGates": {"type": "object", "additionalProperties": {"type": "string"}},
         "authorCallLimit": {"type": "integer", "minimum": 1, "maximum": 200},
         "targetBranch": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},

@@ -18,6 +18,12 @@ tools = runpy.run_path(str(TOOL))
 
 
 class SeriesTest(unittest.TestCase):
+    def accept_plan(self, state, root):
+        review = tools["prevention_plan"](state, root)
+        review.update(reviewer="reader", approved=True)
+        review["challenges"]["format"] = dict(counterexample="Нет раздела", detection="Проверить структуру")
+        state["prevention"] = review
+
     def setUp(self):
         fixture = test_proof_v2.ProofTest()
         fixture.setUp()
@@ -432,6 +438,8 @@ class SeriesTest(unittest.TestCase):
             state["step"] = step
             for key in fields:
                 state[key] = self.state[key]
+            if step == "controls":
+                self.accept_plan(state, root)
             if step == "verified":
                 state["contract"]["claims"][0]["status"] = "PROVEN"
             entry.write_text(json.dumps(state),encoding="utf8")
@@ -574,6 +582,8 @@ class SeriesTest(unittest.TestCase):
             state["step"] = step
             for key in fields:
                 state[key] = self.state[key]
+            if step == "controls":
+                self.accept_plan(state, root)
             if step == "verified":
                 state["contract"]["claims"][0]["status"] = "PROVEN"
             entry.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")

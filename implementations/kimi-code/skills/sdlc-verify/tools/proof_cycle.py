@@ -4,6 +4,8 @@
 завершения, истории и ретроспективы используйте --check-completed или --check-retro.
 """
 import argparse
+import shutil
+import shlex
 import datetime
 import re
 import os
@@ -1729,6 +1731,8 @@ def transition(old, state, root, *, historical=False, replay=False):
             and old["budget"].get("increase") == state["budget"].get("increase")
             and old["attempts"] == state["attempts"][:len(old["attempts"])], "Изменены границы или история")
     require(state.get("previousRuns") == old.get("previousRuns"), "Изменён состав серии")
+    if before >= STEPS.index("controls") and step != STEPS.index("evidencePlan"):
+        require(old.get("prevention") == state.get("prevention"), "Изменён независимый разбор")
     if "sourceTextRef" in state["contract"]:
         rejected = list(old.get("rejectedReviews", []))
         if before == 6 and step == 4 and any(c.get("approved") is False for c in old["review"]["claims"].values()):
@@ -2090,6 +2094,144 @@ def check_tree(state, base_root, candidate_root):
     return rev
 
 
+def preflight_project(root):
+    """Используем тот же проверяющий, что и при отдельной диагностике гейтов."""
+    tools = Path(__file__).resolve().parent
+    if tools.parent.name == "runner-contract":
+        tools = tools.parent.parent / "claude-code/skills/sdlc-verify/tools"
+    verifier = tools / "gates-preflight.py"
+    require(verifier.is_file(), "BLOCKED_ENV: в комплекте нет gates-preflight.py")
+    roles = set(os.environ.get("SDLC_AVAILABLE_SKILLS", "").split())
+    capabilities = ["--builtin-review"] if "sdlc-reviewer" in roles else []
+    for role in sorted(roles - {"sdlc-reviewer"}):
+        require(re.fullmatch(r"[a-z0-9-]+", role), "Некорректное имя навыка")
+        capabilities.extend(["--available-skill", role])
+    try:
+        result = subprocess.run([sys.executable, "-B", "-E", "-s", "-X", "utf8", str(verifier),
+                                 str(root.parent.parent), "--stage", "6", "--slug", root.name,
+                                 *capabilities, "--json"], cwd=tools,
+                                capture_output=True, encoding="utf8", timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ValueError("BLOCKED_ENV: истекло время проверки среды") from None
+    require(result.stdout.strip().startswith("{"), "BLOCKED_ENV: нет отчёта gates-preflight.py")
+    report = parse(result.stdout)
+    failed = [r["gate"] for r in report["rows"] if r["status"] in
+              ("missing", "no-command", "invalid-command", "drift")]
+    require(result.returncode == 0 and not failed and not report["blocked_env"]
+            and not report["configuration_error"],
+            "BLOCKED_ENV: выполните gates-preflight.py для диагностики: " + ", ".join(failed))
+    return digest(verifier)
+
+
+def interpreter_script(parts):
+    """Вернуть путь сценария, пропустив параметры интерпретатора и их значения."""
+    if not parts:
+        return None
+    name = parts[0].strip("\"'").replace("\\", "/").split("/")[-1].casefold().removesuffix(".exe")
+    python = name == "py" or re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name)
+    if not python and name not in ("node", "bash", "sh"):
+        return None
+    args = iter(arg.strip("\"'") for arg in parts[1:])
+    for arg in args:
+        if arg == "--":
+            return next(args, None)
+        if python and arg in ("-X", "-W", "--check-hash-based-pycs"):
+            require(next(args, None) is not None, "BLOCKED_ENV: отсутствует значение " + arg)
+            continue
+        if arg in ("-m", "-c", "-e", "--eval", "-") or (python and arg.startswith(("-c", "-m"))):
+            return None
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
+def prevention_environment(contract, root):
+    """Проверяем доступность, никогда не выполняя команды из контракта."""
+    project = root.parent.parent
+    require(root.parent.name == ".sdlc" and not root.is_symlink() and not root.parent.is_symlink(),
+            "Нужен каталог .sdlc/<slug> без ссылок")
+    require(contract.get("contractVersion") == CURRENT_CONTRACT, "Несовместимая версия контракта")
+    require(sys.version_info >= (3, 10), "Нужен Python 3.10+")
+    gates = project_gates(root)
+    require(contract.get("projectGates") == gates, "Изменён проектный минимум")
+    environment = {"contractVersion": CURRENT_CONTRACT}
+    if (root.parent / "gates.md").exists():
+        environment["preflightSha256"] = preflight_project(root)
+        context = root.parent / "gate-context.json"
+        require(not context.is_symlink(), "Ссылка вместо конфигурации гейтов")
+        if context.exists():
+            environment["gateContextSha256"] = digest(context)
+    commands = []
+    for group in ("regression", "compatibility"):
+        commands.extend(row["command"] for row in contract.get(group, []))
+    tools = {}
+    for command in commands:
+        parts = shlex.split(command, posix=False)
+        require(parts, "Пустая команда проверки")
+        name = parts[0].strip("\"'")
+        if "/" in name or "\\" in name:
+            target = project / Path(name).expanduser()
+            found = target.is_file() and os.access(target, os.X_OK)
+        else:
+            found = shutil.which(name)
+        require(found, "BLOCKED_ENV: отсутствует исполнитель " + name)
+        tools[name] = True
+        script = interpreter_script(parts)
+        if script and script.endswith((".py", ".js", ".mjs", ".cjs", ".sh")):
+            require((project / Path(script).expanduser()).is_file(), "BLOCKED_ENV: отсутствует сценарий " + script)
+    minimum = contract.get("minimumFreeBytes", 0)
+    require(type(minimum) is int and minimum >= 0, "Некорректный minimumFreeBytes")
+    require(shutil.disk_usage(project).free >= minimum, "BLOCKED_ENV: недостаточно места")
+    return dict(environment, executors=sorted(tools), minimumFreeBytes=minimum)
+
+
+def prevention_plan(state, root):
+    contract = state["contract"]
+    environment = prevention_environment(contract, root)
+    registry = root.parent / "root-causes.json"
+    require(not registry.is_symlink(), "Ссылка вместо реестра причин")
+    causes = load(registry) if registry.exists() else {}
+    require(isinstance(causes, dict), "Повреждён реестр причин")
+    lessons = {}
+    for key, item in sorted(causes.items()):
+        require(re.fullmatch(r"RC-[0-9]{3,}", key) and isinstance(item, dict)
+                and _nonblank(item.get("description")) and item.get("status") in ("open", "transferred"),
+                "Некорректная запись реестра " + key)
+        if item["status"] == "open":
+            lessons[key] = item["description"]
+    require(state.get("evidencePlan"), "Сначала подготовьте evidencePlan")
+    snapshot = dict(contract, claims=[{k: v for k, v in c.items() if k != "status"} for c in contract["claims"]])
+    subject = [root.name, snapshot, state["evidencePlan"], lessons, environment]
+    return {"fingerprint": hashlib.sha256(canonical(subject).encode("utf8")).hexdigest(),
+            "environment": environment, "openLessons": lessons,
+            "reviewer": "", "approved": False,
+            "challenges": {c["id"]: {"counterexample": "", "detection": ""}
+                           for c in contract["claims"]},
+            "decisions": {key: {"claim": "", "reason": ""} for key in lessons}}
+
+
+def check_prevention(state, root):
+    expected = prevention_plan(state, root)
+    receipt = state.get("prevention")
+    require(isinstance(receipt, dict), "Нет независимого разбора: выполните --prevention-plan")
+    for key in ("fingerprint", "openLessons", "environment"):
+        require(receipt.get(key) == expected[key], "Устарел разбор плана: " + key)
+    reviewer = receipt.get("reviewer")
+    require(_nonblank(reviewer) and reviewer.strip().casefold() != state["contract"]["author"].strip().casefold()
+            and receipt.get("approved") is True, "План не принят независимым рецензентом")
+    for key in ("challenges", "decisions"):
+        require(isinstance(receipt.get(key), dict) and set(receipt[key]) == set(expected[key]),
+                "Неполный разбор: " + key)
+    for cid, row in receipt["challenges"].items():
+        require(isinstance(row, dict) and _nonblank(row.get("counterexample"))
+                and _nonblank(row.get("detection")) and row["counterexample"].strip() != row["detection"].strip(),
+                "Нужны контрпример и способ обнаружения для " + cid)
+    for key, row in receipt["decisions"].items():
+        require(isinstance(row, dict) and _nonblank(row.get("reason"))
+                and (row.get("claim") == "not-applicable" or row.get("claim") in expected["challenges"]),
+                "Нет решения по уроку " + key)
+
+
 def check_pre_candidate(state, root, paths=None, required_slug=None):
     """До candidate запрещает правки кода задачи и пути вне текущего контракта."""
     require(root.name and (root / "state.json").is_file(), "Новый виток не создан")
@@ -2114,6 +2256,10 @@ def check_pre_candidate(state, root, paths=None, required_slug=None):
             if path and not path.startswith(".sdlc/") and path != ".sdlc":
                 dirty.append(path)
         require(not dirty, "До candidate запрещены правки кода задачи: " + ", ".join(dirty))
+    if root.parent.name == ".sdlc" and archive_version(state) == CURRENT_CONTRACT:
+        require(state["step"] not in ("contract", "evidencePlan", "controls"),
+                "Перед реализацией завершите контроли и baseline")
+        check_prevention(state, root)
     return True
 
 
@@ -2624,7 +2770,7 @@ def report(state):
         elif isinstance(control, dict) and "deferred" in control:
             saved = control["deferred"]
             lines.append("  deferred сохранён · " + saved.get("reviewerReason", ""))
-    for key in ("controls", "candidate", "evidence", "gates", "review", "decision", "application", "budget"):
+    for key in ("prevention", "controls", "candidate", "evidence", "gates", "review", "decision", "application", "budget"):
         if key in state:
             lines.extend(["", "## " + key, "", "    " + json.dumps(state[key], ensure_ascii=False, sort_keys=True)])
     lines.extend(["", "## usage", "", "    " + json.dumps(state.get("usage"), ensure_ascii=False, sort_keys=True)])
@@ -2653,6 +2799,8 @@ def main():
     parser.add_argument("--advance", action="store_true")
     parser.add_argument("--check-tree", action="store_true")
     parser.add_argument("--check-pre-candidate", action="store_true")
+    parser.add_argument("--prevention-plan", action="store_true",
+                        help="Подготовить разбор плана с открытыми уроками и диагностикой среды")
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--require-slug")
     parser.add_argument("--check-retro", action="store_true")
@@ -2797,6 +2945,10 @@ def main():
             elif any(key in message.casefold() for key in ("гейт", "прогона тестов", "набора тестов")):
                 record_incident(root, "missing-gate", message)
         raise
+    if args.prevention_plan:
+        require(read_only and state["step"] == "evidencePlan", "Запросите разбор отдельно на шаге evidencePlan")
+        print(json.dumps(prevention_plan(state, root), ensure_ascii=False, indent=2))
+        return
     if args.check_tree:
         require(args.base and args.work, "Для проверки дерева нужны --base и --work")
         check_tree(state, args.base, args.work)
@@ -2841,6 +2993,11 @@ def main():
         transition(old, state, root)
     if args.advance:
         target = root / "state.json"
+        if archive_version(state) == CURRENT_CONTRACT and root.parent.name == ".sdlc":
+            if not args.previous:
+                prevention_environment(state["contract"], root)
+            elif state["step"] in ("controls", "candidate"):
+                check_prevention(state, root)
         require(not target.is_symlink() and args.state.resolve() != target, "Нужен отдельный входной файл")
         lock = root / ".proof-lock"
         lock.open("x").close()

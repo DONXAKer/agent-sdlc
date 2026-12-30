@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -100,9 +101,22 @@ class GitCandidateRevisionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "дерево кандидата изменено"):
             proof_cycle["require_git_candidate"](self.state(self.cand), self.run)
 
+    @patch.dict(os.environ, SDLC_AVAILABLE_SKILLS="sdlc-reviewer")
     def test_replay_rejected_candidate_on_new_head(self):
         tool = ROOT / "implementations/codex/skills/sdlc-verify/tools/proof_cycle.py"
         api = runpy.run_path(str(tool))
+        # Реальный переход проверяет исполнимость полного набора до первой попытки.
+        for script in ("scope.py", "anti_bypass.py"):
+            (self.run / script).write_bytes((TOOLS / "gates" / script).read_bytes())
+        self.scope = self.scope.replace("tools/gates/", ".sdlc/cycle-git/")
+        self.anti = self.anti.replace("tools/gates/", ".sdlc/cycle-git/")
+        self.write_gates(scope=True)
+        with (self.run.parent / "gates.md").open("a", encoding="utf8") as gates:
+            gates.write("| Сборка | да | этап 6 | `git --version` |\n"
+                        "| Ревью независимым агентом | да | этап 6 | Встроенный исполнитель `sdlc-reviewer` |\n")
+        (self.run.parent / "gate-context.json").write_text(json.dumps({
+            "version": 1, "commands": [{"command": command, "inputs": {"PATCH": "chunk_patch"}}
+                                        for command in (self.scope, self.anti)]}), encoding="utf8")
         state = json.loads((ROOT / "templates/initial-v2.json").read_bytes())
         state["contract"]["projectGates"] = api["project_gates"](self.run)
         claim = state["contract"]["claims"][0]
@@ -126,12 +140,16 @@ class GitCandidateRevisionTest(unittest.TestCase):
                 previous = hashlib.sha256(api["canonical"](state).encode()).hexdigest()
                 state["procedureRevisions"] = [dict(reason="invalid-procedure",
                     detail="Уточнить наблюдение", previousSha256=previous)]
-                for key in ("controls", "baseline", "candidate"):
+                for key in ("controls", "baseline", "candidate", "prevention"):
                     del state[key]
             advance("evidencePlan", evidencePlan={"format": dict(
                 procedure=f"Проверить вариант {index}", postcondition=dict(id="format"))})
-            advance("controls", controls={"format": dict(status="deferred-to-candidate",
+            review = api["prevention_plan"](state, self.run)
+            review.update(reviewer="reader", approved=True)
+            review["challenges"]["format"] = dict(counterexample="Нет заголовка", detection="Сверить первую строку")
+            advance("controls", prevention=review, controls={"format": dict(status="deferred-to-candidate",
                 reviewerReason="Нужна новая редакция", acceptanceAssertions=["Сверить формат"])})
+            saved_controls = api["load"](target)
             observation = dict(interface=claim["observationInterface"], action=claim["action"],
                                expected=claim["expected"], scenario="open", revision=self.base,
                                inputs=dict(line=1), actual="Нет описания", passed=False)
@@ -139,6 +157,10 @@ class GitCandidateRevisionTest(unittest.TestCase):
             path.write_bytes(api["encoded"](dict(open=False, openObservation=observation)))
             ref = dict(path=path.name, sha256=api["digest"](path), revision=self.base, passed=False)
             advance("baseline", baseline=dict(revision=self.base, results={"format": ref}))
+            for replacement in (None, dict(review, reviewer="author", approved=False)):
+                altered = dict(state, prevention=replacement)
+                with self.assertRaisesRegex(ValueError, "Изменён независимый разбор"):
+                    api["transition"](saved_controls, altered, self.run, historical=True, replay=True)
             revision = self.cand
             if index:
                 (self.project / "app.py").write_text("value = 3\n", encoding="utf-8")

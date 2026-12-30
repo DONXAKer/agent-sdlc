@@ -1113,11 +1113,30 @@ def verify_observation(claim, channel, value):
             check_setup_observation(claim, setup, actual)
 
 
+def check_application_receipt(state, root):
+    """Сверяет revision и appliedRevision квитанции применения с кандидатом."""
+    if archive_version(state) not in CURRENT_CONTRACTS:
+        return
+    result = state.get("application")
+    require(isinstance(result, dict) and result.get("path"), "Нет квитанции применения")
+    receipt = load(root / result["path"])
+    require(isinstance(receipt, dict), "Квитанция применения должна быть объектом JSON")
+    rev = state["candidate"]["revision"]
+    if "revision" not in receipt:
+        require(False, "В квитанции применения нет поля revision")
+    require(receipt.get("revision") == rev,
+            "Конфликт SHA: revision квитанции не совпадает с candidate.revision")
+    if "appliedRevision" not in receipt:
+        require(False, "В квитанции применения нет поля appliedRevision")
+    require(receipt.get("appliedRevision") == rev,
+            "Конфликт SHA: appliedRevision квитанции не совпадает с candidate.revision")
+
+
 def process_incidents(state, root):
     if archive_version(state) not in CURRENT_CONTRACTS:
         return []
+    check_application_receipt(state, root)
     application = load(root / state["application"]["path"])
-    require(application.get("appliedRevision") == state["candidate"]["revision"], "Применена чужая редакция")
     events = review_incidents(state)
     if application.get("recovered"):
         events.append(dict(kind="recovery", detail="Восстановление при применении"))
@@ -1788,6 +1807,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False, 
         result = state["application"]
         require(result["base"] == base["revision"] and result["passed"] is True, "Конфликт применения")
         evidence(result, rev)
+        check_application_receipt(state, root)
     return step
 
 

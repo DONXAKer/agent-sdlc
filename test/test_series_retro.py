@@ -61,7 +61,7 @@ class SeriesTest(unittest.TestCase):
             fixture.store(ref, result)
         self.store = fixture.store
         self.bind_decision()
-        self.store(self.state["application"], {"appliedRevision":"new"})
+        self.store(self.state["application"], {"revision":"new", "appliedRevision":"new"})
         tools["validate"](self.state, self.root)
 
     def test_only_historical_v23_can_lack_exposure_receipt(self):
@@ -119,7 +119,7 @@ class SeriesTest(unittest.TestCase):
         tools["verify_required_gates"](self.state, self.root)
 
     def test_inconsistent_target_requires_incident(self):
-        self.store(self.state["application"],dict(appliedRevision="new",mergedToLocalMain=False,
+        self.store(self.state["application"],dict(revision="new", appliedRevision="new",mergedToLocalMain=False,
                                                   mainBefore="base",mainAfter="other"))
         self.assertEqual("full", tools["retro_mode"](tools["series_summary"](self.state,self.root),
                                                     tools["process_incidents"](self.state,self.root), []))

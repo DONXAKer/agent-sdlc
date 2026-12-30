@@ -148,6 +148,13 @@ def main():
     )
     if args.check:
         identity_changed = old.get('manifest_sha256') != hashlib.sha256(manifest_raw).hexdigest()
+        installed = targets['skills']
+        version = old.get('version') or manifest.get('version')
+        contract = proof_cycle_contract(installed / 'sdlc-verify/tools/proof_cycle.py')
+        print('Путь:', installed)
+        print('Версия:', version)
+        print('Контракт:', contract or 'неизвестен')
+        print('Обновление: python install-codex.py ' + ('--user' if args.user else '--project ' + str(base)))
         print('Расхождений:', len(changes) + len(stale) + int(identity_changed) + int(manifest_changed))
         return int(bool(changes or stale or identity_changed or manifest_changed))
     backup = plain_path(base, '.codex/sdlc-backup-' + str(time.time_ns()))

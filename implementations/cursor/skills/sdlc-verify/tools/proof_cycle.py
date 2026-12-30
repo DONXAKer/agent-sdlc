@@ -831,6 +831,108 @@ def live_git_project(root):
     return project if (project / ".git").exists() else None
 
 
+KIT_LAYOUTS = (
+    (".agents/skills", "python install-codex.py --project {project}"),
+    (".cursor/skills", "python install-cursor.py {project}"),
+    (".kimi-code/skills", "python install-kimi-code.py --project {project}"),
+    (".opencode/skills", "python install-opencode.py {project}"),
+    (".qwen/skills", "python install-qwen-code.py --project {project}"),
+)
+
+
+def proof_cycle_contract_of(path):
+    path = Path(path)
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("CURRENT_CONTRACT = "):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return None
+
+
+def kit_root_from_tool(tool):
+    tool = Path(tool).resolve()
+    if tool.parent.name == "tools" and tool.parent.parent.name == "sdlc-verify":
+        return tool.parent.parent.parent
+    return tool.parent
+
+
+def kit_snapshot(skills_dir):
+    skills_dir = Path(skills_dir)
+    tool = skills_dir / "sdlc-verify/tools/proof_cycle.py"
+    skill = skills_dir / "sdlc-run/SKILL.md"
+    if not tool.is_file():
+        return None
+    return dict(path=str(skills_dir.resolve()), tool=str(tool.resolve()),
+                contract=proof_cycle_contract_of(tool), sha256=digest(tool),
+                skillSha256=digest(skill) if skill.is_file() else None)
+
+
+def installed_kits(project, home=None):
+    project = Path(project)
+    home = Path(home or Path.home())
+    found = []
+    for relative, update in KIT_LAYOUTS:
+        local = kit_snapshot(project / relative)
+        if local:
+            found.append(dict(local, scope="project", layout=relative,
+                              update=update.format(project=project)))
+        user_update = update.replace("--project {project}", "--user").replace(" {project}", " --user")
+        user = kit_snapshot(home / relative)
+        if user:
+            found.append(dict(user, scope="user", layout=relative, update=user_update.format(project=home)))
+    return found
+
+
+def check_kit(project=None, *, active=None, home=None):
+    """Сверяет установленный комплект с активным валидатором до записи состояния витка."""
+    active_tool = Path(active or __file__).resolve()
+    project = Path(project or Path.cwd()).resolve()
+    active_root = kit_root_from_tool(active_tool)
+    active_info = dict(path=str(active_root), tool=str(active_tool),
+                       contract=proof_cycle_contract_of(active_tool) or CURRENT_CONTRACT,
+                       sha256=digest(active_tool) if active_tool.is_file() else None)
+    kits = installed_kits(project, home=home)
+    mismatches = []
+    project_kits = [kit for kit in kits if kit["scope"] == "project"]
+    active_contract = proof_cycle_contract_of(active_tool)
+    for kit in kits:
+        reasons = []
+        peer = next((other for other in kits
+                     if other["layout"] == kit["layout"] and other["scope"] != kit["scope"]), None)
+        relevant = kit["scope"] == "project" or Path(kit["tool"]).resolve() == active_tool
+        if relevant and kit["contract"] != CURRENT_CONTRACT:
+            reasons.append("контракт " + str(kit["contract"]) + " вместо " + CURRENT_CONTRACT)
+        if peer and kit["scope"] == "project" and (
+                kit["sha256"] != peer["sha256"] or kit.get("skillSha256") != peer.get("skillSha256")):
+            reasons.append("локальный комплект расходится с пользовательским")
+        if reasons:
+            mismatches.append(dict(kit, reasons=reasons))
+    compatible = not mismatches and active_contract in (None, CURRENT_CONTRACT)
+    update = next((item["update"] for item in mismatches), None)
+    if not update:
+        update = (project_kits[0]["update"] if project_kits
+                  else "python install-codex.py --project " + str(project))
+    report = dict(active=active_info, kits=kits, mismatches=mismatches, compatible=compatible,
+                  contract=CURRENT_CONTRACT, update=update)
+    if not compatible:
+        detail = "; ".join(
+            item["path"] + ": " + ", ".join(item["reasons"]) for item in mismatches
+        ) or ("активный валидатор имеет контракт " + str(active_info["contract"]))
+        report["reason"] = ("Устаревший комплект навыков до запуска C " + CURRENT_CONTRACT + ". "
+                            + detail + ". Обновите: " + update)
+    else:
+        report["reason"] = ("Комплект " + active_info["path"] + " совместим с контрактом "
+                            + CURRENT_CONTRACT)
+    return report
+
+
+def require_current_kit(project):
+    report = check_kit(project)
+    require(report["compatible"], report["reason"])
+    return report
+
+
 def require_git_candidate(state, root, *, historical=False, replay=False):
     """До дорогих проверок отклоняет снимок SHA-256, если гейты требуют Git-кандидата."""
     if historical or STEPS.index(state["step"]) < STEPS.index("candidate"):
@@ -2812,6 +2914,8 @@ def main():
     parser.add_argument("--export-archive", type=Path)
     parser.add_argument("--verify-archive", type=Path)
     parser.add_argument("--restore-archive", type=Path)
+    parser.add_argument("--check-kit", action="store_true",
+                        help="Показать активный комплект навыков, версию и способ обновления")
     parser.add_argument("--ops-summary", type=Path, help="workDurationSec — работа одной записи, без накопления. Проверяйте workDurationWarnings")
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--base", type=Path)
@@ -2826,6 +2930,14 @@ def main():
         require(read_only and args.work and not args.verify_archive and not args.check_recorded
                 and not args.check_retro and not args.check_history, "Нужен отдельный пустой каталог --work")
         print(restore_archive(args.restore_archive, args.work)["step"])
+        return
+    if args.check_kit:
+        project = args.work or (args.state.parent.parent.parent if args.state else Path.cwd())
+        report = check_kit(project)
+        print(report["reason"], file=sys.stderr)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if not report["compatible"]:
+            raise ValueError(report["reason"])
         return
     require(args.state, "Укажите state.json")
     root = args.state.parent.resolve()
@@ -2927,6 +3039,8 @@ def main():
         return
     if args.advance and not args.previous:
         require(archive_version(state) in CURRENT_CONTRACTS, "Новый виток требует contractVersion " + CURRENT_CONTRACT)
+        if root.parent.name == ".sdlc":
+            require_current_kit(root.parent.parent)
     if args.advance and archive_version(state) in CURRENT_CONTRACTS:
         if state["contract"].get("projectGates") != project_gates(root):
             if args.previous:

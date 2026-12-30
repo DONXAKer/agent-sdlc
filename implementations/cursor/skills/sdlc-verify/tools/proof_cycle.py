@@ -2994,11 +2994,11 @@ def main():
         return
     if args.check_kit:
         project = args.work or (args.state.parent.parent.parent if args.state else Path.cwd())
-        report = check_kit(project)
-        print(report["reason"], file=sys.stderr)
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        if not report["compatible"]:
-            raise ValueError(report["reason"])
+        kit_report = check_kit(project)
+        print(kit_report["reason"], file=sys.stderr)
+        print(json.dumps(kit_report, ensure_ascii=False, indent=2))
+        if not kit_report["compatible"]:
+            raise ValueError(kit_report["reason"])
         return
     require(args.state, "Укажите state.json")
     root = args.state.parent.resolve()

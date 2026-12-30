@@ -284,12 +284,12 @@ class DeferredControlsTest(unittest.TestCase):
         new["attempts"] = old["attempts"] + [{"inputs": "b", "hypothesis": "h2", "revision": "newer"}]
         new["controls"] = {"format": deferred_control()}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root, *, historical=False: 5 if current is old else 4}):
+                                      {"validate": lambda current, root, *, historical=False, replay=False: 5 if current is old else 4}):
             proof_cycle["transition"](old, new, self.root)
         broken = copy.deepcopy(new)
         broken["controls"]["format"] = {}
         with unittest.mock.patch.dict(proof_cycle["transition"].__globals__,
-                                      {"validate": lambda current, root, *, historical=False: 5 if current is old else 4}):
+                                      {"validate": lambda current, root, *, historical=False, replay=False: 5 if current is old else 4}):
             with self.assertRaisesRegex(ValueError, "Повтор candidate должен вернуть"):
                 proof_cycle["transition"](old, broken, self.root)
 

@@ -92,7 +92,7 @@ class PreventionTest(unittest.TestCase):
         folder = self.run_dir.parent
         names = json.loads((ROOT / "sdlc-constants.json").read_text(encoding="utf8"))["mandatory_gates"]
         rows = ["| Гейт | Вкл | Где отчитывается | Чем реализован |", "|---|---|---|---|"]
-        command = '"%s" -c "exit(1)"' % Path(sys.executable).as_posix()
+        command = "python -c \"exit(1)\""
         for name in names[:-1]:
             rows.append(f"| {name} | да — минимум | этап 6 | `{command}` |")
         rows.append(f"| {names[-1]} | да — минимум | этап 6 | Встроенный исполнитель `sdlc-reviewer` |")

@@ -4,7 +4,7 @@
     "agents/sdlc-claims.toml": "52a25c051024c019bc9cda0d6c9af138402a02bd56d90b2fdfcd300897efefd6",
     "agents/sdlc-locator.toml": "5beb06c4f74458b08d6ed502527dc51590bcc85e650ddab4e4cdc1f920965afd",
     "agents/sdlc-methodologist.toml": "99b2d9507b9aff22084c149df1c72ce9d97dbab68cde13ea118552fe0fc5c634",
-    "agents/sdlc-reviewer.toml": "d08505d3143e847afcf5223bc3c6e34a1910040ef2803fc84fa4f89f130a27d0",
+    "agents/sdlc-reviewer.toml": "faf18656fd30273f3650cb7bda04f230e13a986f37f32f0241087cfee0367572",
     "generated-resources.json": "4d3de6b8f5c4f19b1b5608cecbf7a2e0049ad448a91e981c6cf43791c6037d0b",
     "install-codex.py": "99d07a3ab41f3c90e802748c129a1e3b5af392d4d2580b57faa47d756739664f",
     "package.py": "2f695db413d953645f57b582fded90a36c691efd28ab352eef3d501e85a357cb",

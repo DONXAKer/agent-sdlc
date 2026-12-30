@@ -1818,7 +1818,12 @@ def transition(old, state, root, *, historical=False, replay=False):
         before = validate(old, root, historical=historical, stored_plan=True, replay=True)
         step = validate(state, root, historical=historical, stored_plan=True, replay=True)
     else:
-        if old.get("step") == state.get("step") == "evidencePlan":
+        retrying_candidate = (old.get("step") in ("checks", "review")
+                              and state.get("step") == "candidate")
+        if retrying_candidate:
+            # Сохранённый отказ относится к прежней редакции. Живой HEAD сверяется только у нового кандидата.
+            before = validate(old, root, historical=historical, replay=True)
+        elif old.get("step") == state.get("step") == "evidencePlan":
             before = validate(old, root, historical=historical, stored_plan=True)
         else:
             before = validate(old, root, historical=historical)

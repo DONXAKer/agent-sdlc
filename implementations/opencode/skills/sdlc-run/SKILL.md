@@ -23,6 +23,7 @@ description: Запусти или продолжи маршрут C по зад
 
 Если задача расширяет scope или требует файлы вне текущего contract.allowed, не продолжай прежний каталог и не меняй код. Создай новый slug, зафиксируй sourceTextRef, seriesId и previousRuns с sha256 прежнего state.json, затем contract, evidencePlan, controls и baseline. До шага candidate не меняй код задачи. Перед любой правкой выполни python proof_cycle.py state.json --check-pre-candidate. Если новый виток не создан или путь вне allowed, остановись и сообщи причину.
 
+При подготовке сценариев сохраняй исходный порядок критериев. В зависимостях указывай только уже перечисленные ID. Ссылку вперёд, неизвестный ID и цикл не удаляй и не переставляй: запроси уточнение.
 Для нового витка выбери свободный slug. Создай .sdlc/<slug>/next.json по образцу ../sdlc-verify/tools/state_contract/schemas/initial-v2.json.
 Замени пример фактами задачи. Создавай записи шагов contract → evidencePlan → controls → baseline → candidate → checks → review → verified → approved → applied.
 

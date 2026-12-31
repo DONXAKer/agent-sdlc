@@ -1036,6 +1036,107 @@ def check_finding_facts(state, facts):
                 "Находка без ссылки на проверенный факт " + event["detail"])
 
 
+def review_findings(review, slug):
+    items = []
+    claims = review.get("claims", {}) if isinstance(review, dict) else {}
+    if not isinstance(claims, dict):
+        return items
+    for cid, claim in claims.items():
+        if not isinstance(claim, dict):
+            continue
+        defect = claim.get("confirmedFinding", "")
+        require(isinstance(defect, str), "Находка должна содержать описание и ссылку на факт")
+        if defect.strip():
+            items.append(dict(slug=slug, claim=cid, detail=defect.strip()))
+    return items
+
+
+def history_reviews(folder):
+    history = Path(folder) / "history"
+    if not history.is_dir() or history.is_symlink():
+        return []
+    reviews = []
+    for path in sorted(history.glob("*.json")):
+        if path.name.startswith("transition-") or path.is_symlink():
+            continue
+        snapshot = load(path)
+        if isinstance(snapshot, dict) and "review" in snapshot:
+            reviews.append(snapshot["review"])
+    return reviews
+
+
+def series_base(root, archive=None):
+    if archive is not None:
+        return Path(archive)
+    packed = Path(root) / "series"
+    if packed.is_dir() and not packed.is_symlink():
+        return packed
+    return Path(root).parent
+
+
+def series_findings(state, root, archive=None):
+    """Собери подтверждённые находки серии из прошлых витков и сохранённой истории."""
+    found, seen = [], set()
+
+    def add(items):
+        for item in items:
+            if item["detail"] not in seen:
+                seen.add(item["detail"])
+                found.append(item)
+
+    base = series_base(root, archive)
+    for item in state.get("previousRuns") or []:
+        slug = item["slug"]
+        folder = base / slug
+        record = folder / "state.json"
+        if record.is_file() and not record.is_symlink():
+            prior = load(record)
+            add(review_findings(prior.get("review"), slug))
+            for review in history_reviews(folder):
+                add(review_findings(review, slug))
+    current = Path(root).name
+    add(review_findings(state.get("review"), current))
+    for review in history_reviews(root):
+        add(review_findings(review, current))
+    return found
+
+
+def series_prior_incidents(state, root, archive=None):
+    current = {event["detail"].split(" — ", 1)[-1] for event in review_incidents(state)}
+    events = []
+    for item in series_findings(state, root, archive):
+        if item["detail"] in current and item["slug"] == Path(root).name:
+            continue
+        if item["detail"] in current:
+            continue
+        events.append(dict(kind="other",
+                           detail=item["slug"] + "/" + item["claim"] + " — " + item["detail"]))
+    return events
+
+
+def check_series_findings(state, root, facts, text, archive=None):
+    check_finding_facts(state, facts)
+    current = {event["detail"].split(" — ", 1)[-1] for event in review_incidents(state)}
+    for item in series_findings(state, root, archive):
+        if item["detail"] in current:
+            continue
+        require(item["detail"] in text, "Пропущена находка серии " + item["detail"])
+        words = item["detail"].split()
+        bound = any(ref["path"] in words for ref in facts)
+        if not bound:
+            source = None
+            for folder in (series_base(root, archive) / item["slug"], Path(root)):
+                for word in words:
+                    candidate = folder / word
+                    if candidate.is_file() and not candidate.is_symlink():
+                        source = digest(candidate)
+                        break
+                if source:
+                    break
+            bound = source is not None and any(ref["sha256"] == source for ref in facts)
+        require(bound, "Находка без ссылки на проверенный факт " + item["detail"])
+
+
 SETUP_ORIGINS = {"precondition", "product"}
 SETUP_CHECKS = {"create-via-entry", "preserve-on-update", "reject-partial"}
 
@@ -1133,12 +1234,13 @@ def check_application_receipt(state, root):
             "Конфликт SHA: appliedRevision квитанции не совпадает с candidate.revision")
 
 
-def process_incidents(state, root):
+def process_incidents(state, root, archive=None):
     if archive_version(state) not in CURRENT_CONTRACTS:
         return []
     check_application_receipt(state, root)
     application = load(root / state["application"]["path"])
     events = review_incidents(state)
+    events.extend(series_prior_incidents(state, root, archive))
     if application.get("recovered"):
         events.append(dict(kind="recovery", detail="Восстановление при применении"))
     if application.get("foreignBranch"):
@@ -1156,7 +1258,7 @@ def process_incidents(state, root):
     return events
 
 
-def incident_ids(receipt, state, root):
+def incident_ids(receipt, state, root, archive=None):
     events = receipt.get("incidents", [])
     require(isinstance(events, list), "Нет списка инцидентов")
     ids = set()
@@ -1165,7 +1267,7 @@ def incident_ids(receipt, state, root):
                                   "git-mismatch", "other") and event["detail"].strip(),
                 "Не описан инцидент")
         ids.add(event["causeId"])
-    for entry in process_incidents(state, root):
+    for entry in process_incidents(state, root, archive):
         require(any(e["kind"] == entry["kind"] and e["detail"] == entry["detail"] for e in events),
                 "Пропущен инцидент " + entry["kind"])
     require(ids <= {cause["id"] for cause in receipt["causes"]}, "Инцидент без зарегистрированной причины")
@@ -1283,7 +1385,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     require("Редакция: " + receipt["revision"] in text.splitlines(), "Чужая редакция ретро")
     causes = receipt["causes"]
     require(isinstance(causes, list), "Нет списка причин")
-    incidents = incident_ids(receipt, state, root)
+    incidents = incident_ids(receipt, state, root, archive)
     mode = receipt["mode"]
     require(mode in ("brief", "full") and (mode == "full" or retro_mode(summary, incidents, causes) == "brief"),
             "Требуется полное ретро")
@@ -1307,7 +1409,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
         fact(ref)
     check_portable_text(state, root)
     if archive_version(state) in CURRENT_CONTRACTS:
-        check_finding_facts(state, receipt["facts"])
+        check_series_findings(state, root, receipt["facts"], text, archive)
     for rejection in summary["negativeReviews"]:
         require(rejection in text, "Пропущено отрицательное ревью " + rejection)
     if not legacy_archive:
@@ -3060,7 +3162,8 @@ def main():
         summary = series_summary(state, root)
         incidents = process_incidents(state, root)
         print(json.dumps(dict(mode=retro_mode(summary, incidents, []), series=summary,
-                              incidents=incidents), ensure_ascii=False, indent=2))
+                              incidents=incidents, findings=series_findings(state, root)),
+                         ensure_ascii=False, indent=2))
         return
     if args.decision_subject or args.promote:
         require(not any((args.check_recorded,args.check_retro,args.check_history,args.verify_archive)),

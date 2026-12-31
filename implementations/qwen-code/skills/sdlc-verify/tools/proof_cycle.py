@@ -245,7 +245,7 @@ def check_budgets(runs, root, *, archived=False, proposal=False):
     return subject
 
 
-def series_summary(state, root, *, archive=None, proposal=False, archived=False):
+def series_summary(state, root, *, archive=None, proposal=False):
     """Для продолжения в ином slug берём расход из самих прежних состояний."""
     contract = state["contract"]
     series = contract["seriesId"]
@@ -270,7 +270,8 @@ def series_summary(state, root, *, archive=None, proposal=False, archived=False)
     if archive is not None and "increase" in state["budget"]:
         target = load(archive.parent / "manifest.json")["slug"]
     runs.append((target, state))
-    subject = check_budgets(runs, root, archived=archived or archive is not None, proposal=proposal)
+    # Живое дерево считает хеш истории по каталогам. Сокращённые записи архива хранят digest.
+    subject = check_budgets(runs, root, archived=archive is not None, proposal=proposal)
     if proposal:
         return subject
     attempts = sum(len(s["attempts"]) for _, s in runs)
@@ -1243,7 +1244,7 @@ def promote(project, root, branch, expected, revision):
 def completion(state, root, register=False, *, historical=False, legacy_archive=False, archive=None):
     """Фиксируем отчёт той же редакции. Проверка сама ничего не публикует."""
     validate(state, root, historical=historical, archive=archive)
-    verified_chain(state, root, historical=historical)
+    verified_chain(state, root, historical=historical, archive=archive)
     if not historical and archive_version(state) in CURRENT_CONTRACTS:
         require(state["contract"]["projectGates"] == project_gates(root), "Изменён проектный минимум")
     summary = series_summary(state, root, archive=archive)
@@ -1366,7 +1367,7 @@ def completion(state, root, register=False, *, historical=False, legacy_archive=
     return summary
 
 
-def check_history_links(state, root, *, replay=False, historical=False):
+def check_history_links(state, root, *, replay=False, historical=False, archive=None):
     """От последней записи до контракта, включая возвраты и все отклонённые ревью."""
     check_history(root)
     history = root / "history"
@@ -1391,7 +1392,7 @@ def check_history_links(state, root, *, replay=False, historical=False):
         old = load(history / (previous + ".json"))
         require((row["from"],row["to"]) == (old["step"],current["step"]), "Нарушена история шагов")
         if replay:
-            transition(old, current, root, historical=historical, replay=True)
+            transition(old, current, root, historical=historical, replay=True, archive=archive)
         else:
             reason = (current["procedureRevisions"][-1]["reason"] if current["step"] == "evidencePlan"
                       and old["step"] != "contract" and current.get("procedureRevisions") else "advance")
@@ -1407,8 +1408,8 @@ def check_history_links(state, root, *, replay=False, historical=False):
     require(not snapshots and not links and current["step"] == "contract", "Не подтверждена история от контракта")
 
 
-def verified_chain(state, root, *, historical=False):
-    check_history_links(state, root, replay=True, historical=historical)
+def verified_chain(state, root, *, historical=False, archive=None):
+    check_history_links(state, root, replay=True, historical=historical, archive=archive)
 
 
 def check_baseline_regression(contract):
@@ -1550,7 +1551,7 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False, 
         check_hidden(contract, root)
     if "sourceTextRef" in contract:
         source_contract(contract, root)
-        series_summary(state, root, archive=archive, archived=historical and replay)
+        series_summary(state, root, archive=archive)
     if contract.get("verificationProfile") == "independent-v1":
         coverage = contract.get("coverage", {})
         task = contract["task"]
@@ -1836,10 +1837,10 @@ def parse(text):
     return json.loads(text, object_pairs_hook=unique)
 
 
-def transition(old, state, root, *, historical=False, replay=False):
+def transition(old, state, root, *, historical=False, replay=False, archive=None):
     if replay:
-        before = validate(old, root, historical=historical, stored_plan=True, replay=True)
-        step = validate(state, root, historical=historical, stored_plan=True, replay=True)
+        before = validate(old, root, historical=historical, stored_plan=True, replay=True, archive=archive)
+        step = validate(state, root, historical=historical, stored_plan=True, replay=True, archive=archive)
     else:
         retrying_candidate = (old.get("step") in ("checks", "review")
                               and state.get("step") == "candidate")

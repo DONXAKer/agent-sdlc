@@ -2642,6 +2642,7 @@ def sha(data):
 
 def export_archive(state, root, dest):
     files = {}
+    packed_sources = {}
     reserved = {"state.json", "packed-state.json", "manifest.json", "retro.json", "retro-a3.md", "report.md"}
 
     def portable(value):
@@ -2652,7 +2653,6 @@ def export_archive(state, root, dest):
                     "Изменён первоисточник")
             cleaned = copy["contract"]["sourceTextRef"]
             cleaned["sha256"] = sha(cleaned["text"].encode("utf8"))
-        packed_sources = {}
 
         def ensure_packed(ref):
             original = ref["path"]
@@ -2670,13 +2670,15 @@ def export_archive(state, root, dest):
                     "Недопустимый путь архива")
             require(not TRANSCRIPT.search(name), "Сырой транскрипт исключён из архива")
             raw = file.read_bytes()
-            require(sha(raw) == ref["sha256"], "Изменено свидетельство архива")
+            packed_sha = sha(files[name]) if name in files else None
+            require(sha(raw) == ref["sha256"] or packed_sha == ref["sha256"],
+                    "Изменено свидетельство архива")
             ref["path"] = name
             previous = packed_sources.get(name)
             if previous is not None:
-                require(previous == ref["sha256"], "Конфликт путей архива: " + name)
+                require(ref["sha256"] in (previous, packed_sha), "Конфликт путей архива: " + name)
                 return
-            packed_sources[name] = ref["sha256"]
+            packed_sources[name] = sha(raw)
             text = decode_evidence_text(raw, name)
             require(not TRANSCRIPT.search(text), "Сырой транскрипт исключён из архива")
             try:

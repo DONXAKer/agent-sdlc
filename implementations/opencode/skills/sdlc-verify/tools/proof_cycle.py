@@ -693,13 +693,13 @@ def hidden_receipt(project, path, author_uid):
     return dict(hostUid=info.st_uid, authorUid=author_uid, inputSha256=digest(path), isolation="private-host-file")
 
 
-def check_hidden(contract, root):
+def check_hidden(contract, root, *, external_confirmed=False):
     level = contract["independence"]["levels"]["hidden"]
     receipt = level.get("receipt")
     require(not (root / "tools/host-hidden-scenario.json").exists(), "Скрытый вход находится в каталоге витка")
     if level.get("classification") == "additional":
         require(not contract["independence"].get("externalStand") and not receipt
-                and contract["independence"].get("externalValidation") in ("pending", "local-analog"),
+                and (external_confirmed or contract["independence"].get("externalValidation") in ("pending", "local-analog")),
                 "Дополнительная проверка не подтверждает независимый стенд")
         return
     require(level.get("classification") == "hidden" and level["inputAccess"] == "host"
@@ -814,7 +814,7 @@ def external_validation_plan(independence):
                     blocksVerified=True,
                     summary="Ожидается внешняя проверка. Свидетельство даёт независимый внешний стенд. "
                             "Шаг verified блокируется, пока статус не станет passed. "
-                            "Штатное завершение: получить свидетельство внешнего стенда и записать externalValidation: passed.")
+                            "Штатное завершение: при переходе review → verified приложить externalEvidence внешнего стенда и записать externalValidation: passed.")
     if status == "passed":
         return dict(status=status, expectedCheck="external-stand",
                     evidenceFrom="independent-external-stand",
@@ -869,6 +869,10 @@ def kit_snapshot(skills_dir):
                 skillSha256=digest(skill) if skill.is_file() else None)
 
 
+def project_argument(project):
+    return f'"{project}"' if os.name == "nt" else shlex.quote(str(project))
+
+
 def installed_kits(project, home=None):
     project = Path(project)
     home = Path(home or Path.home())
@@ -877,7 +881,7 @@ def installed_kits(project, home=None):
         local = kit_snapshot(project / relative)
         if local:
             found.append(dict(local, scope="project", layout=relative,
-                              update=update.format(project=project)))
+                              update=update.format(project=project_argument(project))))
         user_update = update.replace("--project {project}", "--user").replace(" {project}", " --user")
         user = kit_snapshot(home / relative)
         if user:
@@ -904,6 +908,8 @@ def check_kit(project=None, *, active=None, home=None):
         relevant = kit["scope"] == "project" or Path(kit["tool"]).resolve() == active_tool
         if relevant and kit["contract"] != CURRENT_CONTRACT:
             reasons.append("контракт " + str(kit["contract"]) + " вместо " + CURRENT_CONTRACT)
+        if kit["scope"] == "project" and kit["sha256"] != active_info["sha256"]:
+            reasons.append("локальный комплект расходится с активным валидатором")
         if peer and kit["scope"] == "project" and (
                 kit["sha256"] != peer["sha256"] or kit.get("skillSha256") != peer.get("skillSha256")):
             reasons.append("локальный комплект расходится с пользовательским")
@@ -913,7 +919,7 @@ def check_kit(project=None, *, active=None, home=None):
     update = next((item["update"] for item in mismatches), None)
     if not update:
         update = (project_kits[0]["update"] if project_kits
-                  else "python install-codex.py --project " + str(project))
+                  else "python install-codex.py --project " + project_argument(project))
     report = dict(active=active_info, kits=kits, mismatches=mismatches, compatible=compatible,
                   contract=CURRENT_CONTRACT, update=update)
     if not compatible:
@@ -999,6 +1005,8 @@ def verify_required_gates(state, root):
 def decision_subject(state):
     contract = state["contract"]
     results = {k: state[k] for k in ("controls", "baseline", "candidate", "evidence", "gates", "review")}
+    if "externalEvidence" in state:
+        results["externalEvidence"] = state["externalEvidence"]
     return dict(seriesId=contract["seriesId"], revision=state["candidate"]["revision"],
                 resultsSha256=sha(canonical(results).encode("utf8")),
                 sourceSha256=contract["sourceTextRef"]["sha256"], task=contract["task"],
@@ -1092,6 +1100,9 @@ def series_findings(state, root, archive=None):
         if record.is_file() and not record.is_symlink():
             prior = load(record)
             add(review_findings(prior.get("review"), slug))
+            if base != Path(root).parent:
+                for finding in prior.get("historyFindings", []):
+                    add([dict(slug=slug, claim=finding["claim"], detail=finding["detail"])])
             for review in history_reviews(folder):
                 add(review_findings(review, slug))
     current = Path(root).name
@@ -1649,8 +1660,22 @@ def validate(state, root, *, archive=None, historical=False, stored_plan=False, 
         if revision is not None:
             require(ref["revision"] == revision, "Чужая редакция")
 
+    if "externalEvidence" in state:
+        ref = state["externalEvidence"]
+        require(step >= STEPS.index("verified")
+                and contract.get("independence", {}).get("externalValidation") == "passed"
+                and isinstance(ref, dict) and ref.get("passed") is True
+                and all(_nonblank(ref.get(key)) for key in ("path", "sha256", "revision")),
+                "Некорректное внешнее свидетельство")
+        revision = state["candidate"]["revision"]
+        evidence(ref, revision)
+        receipt = load(root / ref["path"])
+        require(isinstance(receipt, dict) and receipt.get("revision") == revision
+                and receipt.get("passed") is True and _nonblank(receipt.get("executor"))
+                and receipt["executor"].strip().casefold() != contract["author"].strip().casefold(),
+                "Внешнее свидетельство не подтверждает кандидата")
     if strict:
-        check_hidden(contract, root)
+        check_hidden(contract, root, external_confirmed="externalEvidence" in state)
     if "sourceTextRef" in contract:
         source_contract(contract, root)
         series_summary(state, root, archive=archive)
@@ -1954,8 +1979,18 @@ def transition(old, state, root, *, historical=False, replay=False, archive=None
         else:
             before = validate(old, root, historical=historical)
         step = validate(state, root, historical=historical)
+    confirming = (old["step"] == "review" and state["step"] == "verified"
+                  and old["contract"].get("independence", {}).get("externalValidation") == "pending"
+                  and state["contract"].get("independence", {}).get("externalValidation") == "passed")
+    if confirming:
+        require("externalEvidence" in state, "Нет свидетельства внешней проверки кандидата")
+    else:
+        require(old.get("externalEvidence") == state.get("externalEvidence"), "Изменено внешнее свидетельство")
+
     def fixed(s):
         contract = dict(s["contract"])
+        if confirming:
+            contract["independence"] = dict(contract["independence"], externalValidation="passed")
         contract["claims"] = [{k:v for k,v in c.items() if k != "status"} for c in contract["claims"]]
         return contract
     require(state["attempts"] == old["attempts"] or len(state["attempts"]) == len(old["attempts"]) + 1,
@@ -2158,7 +2193,7 @@ def record_applied_tree(state, root):
         previous = compare.get("environmentFiles", {})
         require(isinstance(previous, dict), "Нет перечня локальных файлов сверки")
         environment = {path: current[path] for path in sorted(set(current) - set(candidate_files))}
-        drift = [path for path, digest in environment.items() if previous.get(path) != digest]
+        drift = differing_paths(previous, environment)
         require(not drift, "После сверки изменены локальные файлы: " + ", ".join(drift[:20]))
     elif re.fullmatch(r"[a-f0-9]{64}", revision) and revision_of(current) != revision:
         extras = sorted(current)
@@ -2201,18 +2236,18 @@ def require_snapshot_applied_tree(project, root, revision):
     unexpected = sorted(set(extras) - set(environment))
     require(not unexpected, "После применения изменено дерево проекта: " + ", ".join(unexpected))
     mutated = sorted(path for path, sha in environment.items()
-                     if path in extras and extras[path] != sha)
+                     if extras.get(path) != sha)
     require(not mutated, "После применения изменено дерево проекта: " + ", ".join(mutated))
 
 
 def require_git_applied_tree(project, root, git):
     porcelain = git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).sdlc")
-    if not porcelain:
-        return
     record = load_applied_tree(root)
     environment = (record or {}).get("environmentFiles") or {}
-    dirty = []
+    if not porcelain and not environment:
+        return
     current = snapshot_files(project)
+    dirty = [path for path, sha in environment.items() if current.get(path) != sha]
     for line in porcelain.splitlines():
         path = line[3:].strip()
         if " -> " in path:
@@ -2699,43 +2734,40 @@ def export_archive(state, root, dest):
         for ref in refs:
             ensure_packed(ref)
             ref["sha256"] = sha(files[ref["path"]])
-        if "decision" in copy and copy.get("contract", {}).get("contractVersion") in CURRENT_CONTRACTS:
-            verify_decision(value, root)
-            decision = copy["decision"]
-            subject = decision_subject(copy)
-            decision.update(subject=subject, reason=decision_reason(subject))
-            record = json.loads(files[decision["path"]])
-            record.update(subject=subject, reason=decision["reason"])
-            raw = files[decision["path"]]
-            if record != json.loads(raw):
-                files[decision["path"]] = encoded(record)
-            decision["sha256"] = sha(files[decision["path"]])
+        # Сначала пересчитай вложенные файлы, затем ссылки на них.
+        visiting, done = set(), set()
 
-        def remap_packed_json():
-            for name, data in list(files.items()):
-                try:
-                    parsed = json.loads(data.decode("utf8"))
-                except ValueError:
-                    continue
+        def remap_packed_json(name):
+            if name in done:
+                return
+            require(name not in visiting, "Циклическая ссылка свидетельств: " + name)
+            visiting.add(name)
+            try:
+                parsed = json.loads(files[name].decode("utf8"))
+            except ValueError:
+                pass
+            else:
                 nested = []
                 collect_refs(parsed, nested)
                 changed = False
                 for item in nested:
                     posix = archive_member_name(item["path"])
+                    if posix in files:
+                        remap_packed_json(posix)
+                        checksum = sha(files[posix])
+                        if item["sha256"] != checksum:
+                            item["sha256"] = checksum
+                            changed = True
                     if item["path"] != posix:
                         item["path"] = posix
                         changed = True
-                    packed = files.get(item["path"])
-                    if packed is None:
-                        continue
-                    digest_packed = sha(packed)
-                    if item["sha256"] != digest_packed:
-                        item["sha256"] = digest_packed
-                        changed = True
                 if changed:
                     files[name] = encoded(parsed)
+            visiting.remove(name)
+            done.add(name)
 
-        remap_packed_json()
+        for name in packed_sources:
+            remap_packed_json(name)
 
         def remap_tree(node):
             if isinstance(node, dict):
@@ -2764,7 +2796,20 @@ def export_archive(state, root, dest):
                         return json.dumps(remapped, ensure_ascii=False)
             return node
 
-        return remap_tree(copy)
+        remap_tree(copy)
+        if "decision" in copy and copy.get("contract", {}).get("contractVersion") in CURRENT_CONTRACTS:
+            verify_decision(value, root)
+            decision = copy["decision"]
+            subject = decision_subject(copy)
+            decision.update(subject=subject, reason=decision_reason(subject))
+            record = json.loads(files[decision["path"]])
+            record.update(subject=subject, reason=decision["reason"])
+            raw = files[decision["path"]]
+            if record != json.loads(raw):
+                files[decision["path"]] = encoded(record)
+            decision["sha256"] = sha(files[decision["path"]])
+
+        return copy
 
     def rebind_budget(record):
         # Архив содержит очищенные сводки. Их хеши отличаются от исходных.
@@ -2785,6 +2830,10 @@ def export_archive(state, root, dest):
             old = load(root.parent / slug / "state.json")
             summary = {k: old[k] for k in ("contract", "budget", "attempts", "envRetries", "review",
                                           "procedureRevisions", "rejectedReviews") if k in old}
+            summary["historyFindings"] = [
+                finding for review in history_reviews(root.parent / slug)
+                for finding in review_findings(review, slug)
+            ]
             summary["previousRuns"] = packed["previousRuns"]
             summary["historySha256"] = history_digest(root.parent / slug)
             summary["contract"]["sourceTextRef"]["sha256"] = packed["contract"]["sourceTextRef"]["sha256"]

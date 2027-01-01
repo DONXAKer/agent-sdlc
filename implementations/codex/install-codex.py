@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import json
+import os
+import shlex
 import shutil
 import stat
 import sys
@@ -154,7 +156,8 @@ def main():
         print('Путь:', installed)
         print('Версия:', version)
         print('Контракт:', contract or 'неизвестен')
-        print('Обновление: python install-codex.py ' + ('--user' if args.user else '--project ' + str(base)))
+        project_arg = f'"{base}"' if os.name == "nt" else shlex.quote(str(base))
+        print('Обновление: python install-codex.py ' + ('--user' if args.user else '--project ' + project_arg))
         print('Расхождений:', len(changes) + len(stale) + int(identity_changed) + int(manifest_changed))
         return int(bool(changes or stale or identity_changed or manifest_changed))
     backup = plain_path(base, '.codex/sdlc-backup-' + str(time.time_ns()))
